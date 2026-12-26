@@ -1,0 +1,296 @@
+/* Only integration additions, original chat/login typography is style.css. */
+body>.db-sprite{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+[hidden]{display:none!important}
+.otp-link{display:block;margin:12px auto 0;border:0;background:none;color:var(--accent-2);cursor:pointer;font:inherit}
+#otpStatus{margin-top:14px;min-height:20px}
+body.login-page{min-height:100dvh;overflow:auto;display:flex;align-items:center;justify-content:center}
+#adminNav{margin-top:3px}
+.admin-invite-content{padding:24px;overflow:auto;min-height:0}.admin-invite-content form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.admin-invite-content input{background:var(--bg-inset);border:1px solid var(--border);color:var(--text-primary);padding:8px;border-radius:7px}.admin-invite-content label{display:flex;flex-direction:column;gap:5px;color:var(--text-secondary);font-size:13px}.admin-invite-content h1{font-size:22px;margin-bottom:18px}
+/* Match the measured original desktop shell geometry without transferring its
+   withheld provenance-bearing dashboard stylesheet. */
+@media(min-width:761px){
+ #chatLayout{grid-template-columns:300px minmax(0,1fr)}
+ #chatLayout.is-collapsed{grid-template-columns:76px minmax(0,1fr)}
+ #chatLayout .db-sidebar{padding:24px 20px;gap:28px}
+ #chatLayout .db-brand-row{padding:0}
+ #chatLayout .db-brand-logo{width:40px;height:40px;object-fit:contain}
+ #chatLayout .db-brand-name{font-size:20px;font-weight:600;letter-spacing:.2px}
+ #chatLayout .db-brand-sub{font-size:12px;margin-top:2px;color:var(--text-muted)}
+ #chatLayout .db-nav-label{padding:0 12px 8px;font-weight:500;letter-spacing:.6px}
+ #chatLayout .db-nav-item{font-size:14px;font-weight:500;padding:10px 12px}
+ #chatLayout .db-collapse-btn{position:fixed;top:16px;left:300px;transform:translateX(-50%);width:32px;height:32px;border-radius:50%}
+ #chatLayout.is-collapsed .db-collapse-btn{left:76px;transform:translateX(-50%) rotate(180deg)}
+}
+.login-methods{display:flex;gap:4px;margin:0 0 20px;padding:4px;border:1px solid var(--border);border-radius:8px;background:var(--bg-inset)}
+.login-methods button{flex:1;min-width:0;border:0;border-radius:5px;padding:9px 6px;font:inherit;font-size:14px;font-weight:500;color:var(--text-secondary);background:transparent;cursor:pointer}
+.login-methods button[aria-selected=true]{background:var(--bg-card);color:var(--text-primary);box-shadow:0 1px 5px #0003}
+.login-methods button:focus-visible{outline:2px solid var(--accent-2)}
+/* Navigation items belong to the compact vertical nav, not the flex column
+   that reserves remaining height for chat history and footer. */
+#chatLayout .db-nav{flex:0 0 auto;align-items:stretch;gap:4px}
+#chatLayout .db-nav-item{flex:0 0 auto;min-height:40px;display:flex;align-items:center;line-height:20px;gap:10px}
+#chatLayout .db-nav-row{flex:0 0 auto;display:flex;align-items:center}
+#chatLayout .db-nav-row>.db-nav-item{flex:1 1 auto;min-width:0}
+#chatLayout .db-nav-item .db-nav-icon{display:block;width:18px;height:18px;flex:0 0 18px;align-self:center}
+#chatLayout .db-nav-text{display:block;line-height:20px;min-width:0}
+#chatLayout #adminNav{margin:0}
+#chatLayout .db-user{display:flex;align-items:center;gap:10px}
+#chatLayout .db-avatar{width:36px;height:36px;flex:0 0 36px;display:flex;align-items:center;justify-content:center;position:relative;line-height:1;font-size:13px;font-weight:600}
+#chatLayout .db-user-text{min-width:0;display:flex;flex-direction:column;justify-content:center}
+#chatLayout .db-user-name,#chatLayout .db-user-role{line-height:18px}
+#chatLayout .db-nav-inline-btn,#chatLayout .db-logout-btn{display:flex;align-items:center;justify-content:center;line-height:20px}
+#chatLayout .db-nav-inline-btn .db-ico,#chatLayout .db-logout-btn .db-ico{display:block;align-self:center}
+#chatLayout.is-collapsed .db-nav-text,#chatLayout.is-collapsed .db-user-text{display:none}
+@media(max-width:760px){#chatLayout .db-nav-text,#chatLayout .db-user-text{display:none}#chatLayout .db-nav-item{justify-content:center;padding:8px 4px}}
+/* Invitations uses the same 36px control geometry across all field types. */
+#inviteCreate{display:grid;grid-template-columns:minmax(180px,2fr) minmax(85px,1fr) minmax(110px,1fr) auto auto;gap:12px;align-items:end}
+#inviteCreate label{min-width:0;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;margin:0;line-height:18px;font-size:13px}
+#inviteCreate label input,#inviteCreate label select{display:block;box-sizing:border-box;width:100%;min-width:0;height:36px;min-height:36px;margin:0;padding:0 10px;line-height:20px;font:inherit}
+#inviteCreate>.db-btn{height:36px;min-height:36px;align-self:end;display:flex;align-items:center;justify-content:center;white-space:nowrap;padding:0 12px;line-height:20px;margin:0}
+@media(max-width:1100px){#inviteCreate{grid-template-columns:minmax(180px,2fr) minmax(80px,1fr) minmax(110px,1fr);align-items:end}}
+@media(max-width:760px){#inviteCreate{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#inviteCreate label:first-child{grid-column:1/-1}#inviteCreate>.db-btn{width:100%;white-space:normal}}
+/* Fixed invitation field baselines, independent of autofill/extension wrappers.
+   Labels share a single 60px box; inputs are anchored to its bottom edge. */
+#inviteCreate>label{position:relative;display:block!important;box-sizing:border-box;height:60px!important;min-height:60px!important;max-height:60px!important;padding:0!important;margin:0!important;line-height:18px!important;align-self:end}
+#inviteCreate>label>input,#inviteCreate>label>select,#inviteCreate>label>input[type=email]{position:absolute!important;inset:auto 0 0 0!important;display:block!important;box-sizing:border-box;width:100%!important;height:36px!important;min-height:36px!important;max-height:36px!important;margin:0!important;margin-block:0!important;padding:0 10px!important;line-height:20px!important;transform:none!important}
+#inviteCreate>.db-btn{align-self:end;height:36px!important;min-height:36px!important;margin:0!important;line-height:20px!important}
+/* Neutral equivalent of the existing dashboard KPI/section layout; original
+   shared shell/heading typography is reused, no corporate dashboard asset. */
+.demo-admin-content .db-page-title{font-size:24px;font-weight:600;margin:0 0 4px}
+.demo-admin-content .db-page-sub{color:var(--text-secondary);margin:0 0 24px}
+.demo-admin-content .db-section-title{font-size:16px;font-weight:600;margin:22px 0 10px}
+.demo-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.demo-admin-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-card);padding:16px;margin-bottom:12px;min-width:0}
+.demo-kpi .db-kpi-label{color:var(--text-secondary);font-size:13px}
+.demo-kpi-value{font-size:27px;font-weight:600;margin-top:8px}
+.demo-admin-row{display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,2fr);gap:12px;padding:7px 0;border-bottom:1px solid var(--border)}
+.demo-admin-row:last-child{border-bottom:0}.demo-admin-label{color:var(--text-secondary)}.demo-admin-value{overflow-wrap:anywhere;word-break:break-word}
+.demo-source-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0}.demo-source-form label{display:flex;flex-direction:column;gap:5px;color:var(--text-secondary)}
+.demo-source-form input,.demo-source-form select{height:36px;border:1px solid var(--border);background:var(--bg-inset);color:var(--text-primary);border-radius:7px;padding:0 9px}.demo-source-form .db-btn{height:36px}
+@media(max-width:1000px){.demo-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.demo-kpi-grid{grid-template-columns:1fr}.demo-admin-row{grid-template-columns:1fr;gap:2px}}
+/* Original dialog palette and controls; no chat/input mutation when Help opens. */
+.demo-help-dialog{width:min(680px,calc(100vw - 32px));max-height:85dvh;padding:0;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--bg-card);color:var(--text-primary);margin:auto;overflow:hidden;box-shadow:0 14px 50px #0007}
+.demo-help-dialog::backdrop{background:rgba(0,0,0,.58)}
+.demo-help-header,.demo-help-footer{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border)}.demo-help-footer{justify-content:flex-end;border-bottom:0;border-top:1px solid var(--border)}
+.demo-help-header h2{font-size:18px;font-weight:600}.demo-help-body{overflow:auto;max-height:calc(85dvh - 120px);padding:18px 22px;line-height:1.55;color:var(--text-secondary)}.demo-help-body h3{font-size:15px;color:var(--text-primary);margin:18px 0 7px}.demo-help-body ul{padding-left:22px;margin:6px 0}.demo-help-body li{margin:5px 0}.demo-help-body strong{color:var(--text-primary)}
+#dbUser[role=button]{cursor:pointer}#dbUser[role=button]:focus-visible{outline:2px solid var(--accent-2);border-radius:7px}
+.demo-profile-field{display:flex;flex-direction:column;gap:6px;margin:10px 0;color:var(--text-secondary)}.demo-profile-field select{height:36px;max-width:320px;background:var(--bg-inset);color:var(--text-primary);border:1px solid var(--border);border-radius:7px;padding:0 10px}
+.demo-file-dialog{width:min(1000px,calc(100vw - 32px));max-height:88dvh;padding:0;margin:auto;background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:var(--radius-panel);overflow:hidden}.demo-file-dialog::backdrop{background:rgba(0,0,0,.58)}
+.demo-file-dialog .demo-help-header h2{min-width:0;overflow-wrap:anywhere}.demo-file-meta{font-size:12px;color:var(--text-secondary);padding:10px 20px;border-bottom:1px solid var(--border)}.demo-file-text{padding:16px 20px;max-height:calc(88dvh - 160px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg-inset);font:13px/1.5 monospace}
+.project-brain-login-logo{display:inline-block;width:34px;height:34px;object-fit:contain;vertical-align:middle;margin-right:3px}
+.demo-help-header h2{display:flex;align-items:center;gap:8px}.project-brain-dialog-logo{width:28px;height:28px;object-fit:contain;flex:0 0 28px}
+#chatLayout .db-brand-logo{object-fit:contain}
+/* Email OTP uses six individually accessible cells inside the original card. */
+.otp-cells{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.otp-cells .otp-cell{width:100%;min-width:0;height:46px;padding:0;text-align:center;font-size:21px;font-weight:600;border-radius:7px;line-height:1}
+.otp-cells .otp-cell:focus{border-color:var(--accent-2);outline:2px solid var(--accent-3);outline-offset:1px}
+.login-methods button:disabled{opacity:.5;cursor:not-allowed}
+.login-access-info{margin-top:18px;padding:10px 12px;border-left:3px solid var(--accent-2);border-radius:5px;background:rgba(0,194,255,.09);color:var(--text-secondary);font-size:13px;line-height:1.5}
+@media(max-width:360px){.otp-cells{gap:4px}.otp-cells .otp-cell{height:40px;font-size:18px}}
+/* Reuse the original chat scrollbar geometry and colors in modal content. */
+.demo-help-body,.demo-file-text{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.1) transparent;overscroll-behavior:contain}
+.demo-help-body::-webkit-scrollbar,.demo-file-text::-webkit-scrollbar{width:6px}
+.demo-help-body::-webkit-scrollbar-track,.demo-file-text::-webkit-scrollbar-track{background:transparent}
+.demo-help-body::-webkit-scrollbar-thumb,.demo-file-text::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:3px}
+.demo-help-body::-webkit-scrollbar-thumb:hover,.demo-file-text::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.2)}
+.demo-help-body:focus-visible,.demo-file-text:focus-visible{outline:2px solid var(--accent-2);outline-offset:-2px}
+/* Native dialogs retain original footer padding; only the content scrolls. */
+.demo-help-dialog[open],.demo-file-dialog[open]{display:flex;flex-direction:column;max-height:85dvh;overflow:hidden}
+.demo-help-dialog .demo-help-header,.demo-help-dialog .demo-help-footer,.demo-file-dialog .demo-help-header,.demo-file-dialog .demo-help-footer,.demo-file-dialog .demo-file-meta{flex:0 0 auto}
+.demo-help-dialog .demo-help-body,.demo-file-dialog .demo-file-text{flex:1 1 auto;min-height:0;max-height:none;overflow:auto}
+.demo-help-dialog .demo-help-footer,.demo-file-dialog .demo-help-footer{padding:16px 20px;margin:0;box-sizing:border-box}
+.demo-help-footer>.db-btn{margin:0;align-self:center;min-height:36px}
+/* Original chat-list classes and icons are provided by style.css. */
+#renameChatDialog .demo-profile-field input{height:36px;background:var(--bg-inset);color:var(--text-primary);border:1px solid var(--border);border-radius:7px;padding:0 10px}
+#renameChatDialog .demo-help-footer,#deleteChatDialog .demo-help-footer{gap:8px}
+/* Original primary button token and admin control spacing; Refresh is neutral. */
+:root{--accent-grad:linear-gradient(90deg,#6366F1 0%,#06B6D4 100%)}
+.db-btn.db-btn-primary{background:var(--accent-grad);border-color:transparent;color:#fff;font-weight:500}
+.db-btn.db-btn-primary:disabled{background:var(--bg-inset);border-color:var(--border);color:var(--text-muted);cursor:not-allowed}
+#adminStatus{display:block;margin:12px 0 0;line-height:20px;color:var(--text-secondary)}
+#adminRefresh{margin-top:10px}
+#inviteStatus,#sourceNote{margin:10px 0;line-height:20px}
+.demo-source-action{margin-top:12px;min-height:36px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center}
+
+/* Actual original Shoelace controls use the measured application theme tokens. */
+.sl-theme-dark{--sl-input-height-medium:36px;--sl-input-background-color:var(--bg-inset);--sl-input-border-color:var(--border);--sl-input-color:var(--text-primary);--sl-input-label-color:var(--text-secondary);--sl-panel-background-color:var(--bg-card);--sl-panel-border-color:var(--border);--sl-border-radius-medium:var(--radius-card);--sl-color-primary-600:var(--accent);--sl-focus-ring-color:var(--accent-3)}
+.db-dialog::part(panel){width:min(520px,calc(100vw - 48px));background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-panel);color:var(--text-primary);box-shadow:0 24px 70px rgba(0,0,0,.45)}
+.db-dialog::part(title){color:var(--text-primary);font-family:var(--font)}.db-dialog::part(footer){border-color:var(--border);padding:16px 20px}
+.db-about-dialog::part(panel){width:min(680px,calc(100vw - 32px))}.db-artifact-dialog::part(panel){width:min(1000px,calc(100vw - 32px))}
+.db-dialog::part(body){scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.1) transparent}.db-dialog::part(body)::-webkit-scrollbar{width:6px}.db-dialog::part(body)::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:3px}
+.db-layout sl-select::part(listbox){width:max-content;min-width:100%;max-width:min(520px,calc(100vw - 32px))}
+.db-layout sl-select::part(display-input){white-space:nowrap}
+.db-dialog sl-input,.db-dialog sl-select,.db-dialog sl-textarea{display:block;margin:0 0 12px}
+sl-button[variant=primary]::part(base){background:var(--accent-grad);color:#fff;border-color:transparent}
+sl-button[variant=primary][disabled]::part(base){background:var(--bg-inset);color:var(--text-muted);border-color:var(--border)}
+#inviteCreate>sl-input,#inviteCreate>sl-select{width:100%;min-width:0;align-self:end}
+#inviteCreate>sl-button{align-self:end}
+.demo-source-form>sl-select{min-width:200px;flex:1 1 200px}
+.demo-source-form>sl-input{min-width:160px;flex:1 1 160px}
+#requestAccessOpen{display:block;margin:14px auto 0}
+.access-honeypot{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+#notificationStatus{margin:12px 0;color:var(--text-secondary)}#notificationList pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.db-refresh-meta{display:flex;align-items:center;gap:12px;margin:14px 0}
+.db-refresh-meta #adminRefresh{margin:0;flex:0 0 auto;width:36px;height:36px;display:flex;align-items:center;justify-content:center;padding:0}
+.db-refresh-meta #adminStatus{margin:0;line-height:20px}
+/* Project dialog tokens override the vendor theme even on the login page,
+   whose vendor stylesheet follows auth.css.  Existing Shoelace parts only. */
+html.sl-theme-dark .db-dialog{
+ --sl-input-background-color:var(--bg-inset);
+ --sl-input-background-color-hover:var(--bg-inset);
+ --sl-input-background-color-focus:var(--bg-inset);
+ --sl-input-border-color:var(--border);
+ --sl-input-border-color-hover:var(--accent);
+ --sl-input-border-color-focus:var(--accent);
+ --sl-input-color:var(--text-primary);
+ --sl-input-color-hover:var(--text-primary);
+ --sl-input-color-focus:var(--text-primary);
+ --sl-input-label-color:var(--text-secondary);
+ --sl-input-border-radius-medium:var(--radius-card);
+ --sl-input-height-medium:36px;
+}
+html.sl-theme-dark .db-dialog::part(footer){gap:0;padding:16px 20px}
+html.sl-theme-dark .db-dialog sl-button[slot=footer]+sl-button[slot=footer]{margin-inline-start:15px}
+html.sl-theme-dark .db-dialog sl-button[variant=neutral]::part(base){background:var(--bg-inset);border:1px solid var(--border);color:var(--text-primary)}
+html.sl-theme-dark .db-dialog sl-button[variant=neutral]:hover::part(base){border-color:var(--accent);color:var(--text-primary)}
+html.sl-theme-dark .db-dialog sl-button[variant=primary]::part(base){background:var(--accent-grad);border-color:transparent;color:#fff}
+html.sl-theme-dark .db-dialog sl-button[variant=primary][disabled]::part(base){background:var(--bg-inset);color:var(--text-muted);border-color:var(--border)}
+html.sl-theme-dark .db-dialog sl-input::part(form-control-label),html.sl-theme-dark .db-dialog sl-textarea::part(form-control-label),html.sl-theme-dark .db-dialog sl-select::part(form-control-label){margin-bottom:8px}
+html.sl-theme-dark .db-dialog sl-input::part(base),html.sl-theme-dark .db-dialog sl-textarea::part(base),html.sl-theme-dark .db-dialog sl-select::part(combobox){background:var(--bg-inset);border-color:var(--border);color:var(--text-primary)}
+html.sl-theme-dark #requestAccessOpen::part(base){background:var(--bg-inset);border:1px solid var(--border);color:var(--text-primary)}
+html.sl-theme-dark #requestAccessOpen:hover::part(base){border-color:var(--accent);color:var(--text-primary)}
+#otpStatus:empty,#accessRequestStatus:empty{display:none}
+
+/* Login actions use the same solid blue styling as existing .btn-login
+   (style.css), not the dashboard/chat gradient. */
+html.sl-theme-dark #accessRequestDialog #requestAccessSubmit::part(base){background:#3874ff;color:#fff;border-color:transparent}
+html.sl-theme-dark #accessRequestDialog #requestAccessSubmit:hover::part(base){background:#2a5fd7}
+html.sl-theme-dark #accessRequestDialog #requestAccessSubmit[disabled]::part(base){background:#2d3139;color:#748194;border-color:transparent}
+
+/* Authentication feedback: information is blue; errors use project danger. */
+#otpStatus[data-state=error],#accessRequestStatus[data-state=error]{color:var(--danger);border:1px solid var(--danger);background:rgba(255,90,101,.08);border-radius:5px;padding:8px 12px;line-height:1.5}
+#otpStatus[data-state=info],#accessRequestStatus[data-state=info]{color:var(--text-secondary);border:1px solid rgba(0,194,255,.4);background:rgba(0,194,255,.09);border-radius:5px;padding:8px 12px;line-height:1.5}
+
+/* Existing profile dialog provider controls retain the established action row. */
+#profileProviderSettings .settings-form-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+#profileProviderSettings .app-header-static-field{margin-bottom:12px}
+#profileProviderChoice:not([hidden]){margin-bottom:16px}
+#profileProviderChoice[hidden],#profilePersonalCredential[hidden]{display:none}
+
+/* Original sidebar inline pencil and tooltip, adjacent to the avatar button. */
+#chatLayout .db-profile-row{display:flex;align-items:center;gap:8px;min-width:0}
+#chatLayout .db-profile-row .db-user{flex:1 1 auto;min-width:0}
+#chatLayout .db-profile-row .db-avatar{flex:0 0 auto}
+#chatLayout .db-profile-row .db-user-name,#chatLayout .db-profile-row .db-user-role{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chatLayout .db-profile-edit-tooltip{flex:0 0 auto;display:flex;align-items:center}
+#chatLayout .db-profile-edit{width:32px;height:32px;padding:6px}
+#chatLayout .db-profile-edit .db-ico{width:16px;height:16px}
+#chatLayout .db-profile-edit:focus-visible{outline:2px solid var(--accent-2)}
+#chatLayout.is-collapsed .db-profile-edit-tooltip{display:none}
+@media(max-width:760px){#chatLayout .db-profile-edit-tooltip{display:none}}
+
+.demo-readonly-badge{display:inline-block;margin-inline-start:12px;padding:4px 9px;border:1px solid var(--accent-2);border-radius:var(--radius-card);color:var(--accent-2);font-size:12px;font-weight:600;vertical-align:middle;white-space:nowrap}
+
+/* Balance the two existing login actions in separate project-styled cards. */
+body.login-page{padding:16px;box-sizing:border-box}
+body.login-page .login-container{width:min(420px,100%);box-sizing:border-box;padding:28px;margin:auto}
+body.login-page .login-header{margin-bottom:22px}
+.login-auth-block,.login-demo-block{border:1px solid var(--border);border-radius:var(--radius-panel);padding:16px;background:var(--bg-inset)}
+.login-demo-block{margin-top:16px}
+.login-section-title{font-size:15px;line-height:1.4;color:var(--text-primary);font-weight:600;margin:0 0 12px}
+.login-demo-block .login-access-info{margin-top:0}
+.login-credit{font-size:12px;color:var(--text-muted);text-align:center;line-height:1.5;margin-top:18px}
+.login-credit a{color:var(--text-secondary);text-decoration:none}
+.login-credit a:hover,.login-credit a:focus-visible{color:var(--accent-2);text-decoration:underline}
+@media(max-width:380px){body.login-page .login-container{padding:16px}.login-auth-block,.login-demo-block{padding:12px}}
+
+/* Compact notification history uses the existing GridJS dark palette, not mail bodies. */
+#notificationList,#inviteList,#inviteArchive { max-width: 100%; min-width: 0; margin-top: 12px; }
+#notificationList .gridjs-wrapper,#inviteList .gridjs-wrapper,#inviteArchive .gridjs-wrapper { overflow-x: auto; max-width: 100%; background: var(--bg-card); border-color: var(--border); box-shadow: none; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+#notificationList .gridjs-table,#inviteList .gridjs-table,#inviteArchive .gridjs-table { background: var(--bg-card); table-layout: fixed; min-width: 950px; width:100%; }
+#notificationList .gridjs-th,#inviteList .gridjs-th,#inviteArchive .gridjs-th { background: var(--bg-inset); border-color: var(--border); color: var(--text-muted); }
+#notificationList .gridjs-td,#inviteList .gridjs-td,#inviteArchive .gridjs-td { background: var(--bg-card); border-color: var(--border); color: var(--text-soft); padding: 10px 14px; overflow: hidden; }
+#notificationList .source-value,#inviteList .source-value,#inviteArchive .source-value { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#notificationList .source-actions,#inviteList .source-actions,#inviteArchive .source-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:flex-end; }
+#notificationDetailsBody { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.55; margin-top:16px; background:var(--bg-inset); padding:12px; border:1px solid var(--border); border-radius:var(--radius-card); }
+#notificationDetailsRetry[hidden] { display:none; }
+#inviteCreate { gap: 12px; align-items: end; }
+#inviteCreate sl-button[variant=primary]:not([disabled])::part(base) { background: #3874ff; border-color: #3874ff; color: #fff; }
+#inviteCreate sl-button[variant=primary]:not([disabled]):hover::part(base) { background: #2a5fd7; border-color: #2a5fd7; }
+#inviteCreate sl-button[variant=neutral]::part(base) { background: var(--bg-inset); border: 1px solid var(--border); color: var(--text-primary); }
+#inviteCreate sl-button[variant=neutral]:hover::part(base) { border-color: var(--accent); }
+#notificationList sl-button[variant=primary]:not([disabled])::part(base), #notificationDetailsRetry:not([disabled])::part(base) { background:#3874ff; border-color:#3874ff; color:#fff; }
+#notificationList sl-button[variant=primary]:not([disabled]):hover::part(base), #notificationDetailsRetry:not([disabled]):hover::part(base) { background:#2a5fd7; border-color:#2a5fd7; }
+#notificationList .gridjs-table { min-width: 970px; }
+/* Original invitation sections need breathing room; notification details align left. */
+#notificationList .source-actions { justify-content: flex-start; }
+#inviteList + .db-section-title, #inviteArchive + .db-section-title { margin-top: 28px; }
+#inviteList, #inviteArchive { margin-bottom: 18px; }
+#inviteArchive:not(:has(.gridjs-container)) { padding: 6px 0 12px; color: var(--text-secondary); }
+.chat-mode-picker { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin-bottom:10px; color:var(--text-secondary); font-size:12px; }
+.chat-mode-picker sl-select { min-width: 170px; max-width: 230px; }
+.chat-mode-picker sl-select::part(combobox) { background:var(--bg-inset); border-color:var(--border); color:var(--text-primary); }
+.chat-mode-note { color:var(--text-muted); }
+.message-formatted { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.message-formatted pre { white-space:pre; overflow-x:auto; }
+.message-formatted .msg-actions-wrap { margin-bottom: -8px; }
+.source-disclosure { margin-top:12px; }
+.source-disclosure-body { display:flex; flex-direction:column; gap:6px; padding:8px 0 0; }
+.source-list-link { text-align:left; overflow-wrap:anywhere; max-width:100%; }
+.message-mermaid { max-width:100%; overflow:auto; padding:12px 0; }
+.message-mermaid > svg { display:block; max-width:100%; width:auto; height:auto; max-height:420px; }
+.message-mermaid svg text { fill:var(--text-primary); }
+.message-mermaid svg .node rect,.message-mermaid svg .node polygon,.message-mermaid svg .node circle { fill:var(--bg-inset); stroke:var(--accent-3); }
+.message-mermaid svg .flowchart-link { stroke:var(--text-secondary); fill:none; }
+.msg-action-btn:focus-visible,.suggestion-btn:focus-visible { outline:2px solid var(--accent-2); }
+#artifactOverlay::part(panel) { width:min(1100px,98vw);max-width:none;height:min(88vh,900px); }
+#artifactOverlay.artifact-expanded::part(panel) { width:calc(100vw - 36px); }
+#artifactOverlay::part(body) { padding:0;overflow:hidden;min-height:0; }
+#artifactRenderHost svg text { fill:var(--text-primary); }
+#artifactRenderHost svg .node rect,#artifactRenderHost svg .node polygon,#artifactRenderHost svg .node circle { fill:var(--bg-inset);stroke:var(--accent-3); }
+#artifactRenderHost svg .flowchart-link { stroke:var(--text-secondary);fill:none; }
+#artifactRenderHost svg { max-width:none; }
+.turn-select-check[hidden] { display:none; }
+@media(max-width:760px){#artifactOverlay .artifact-modal-header{flex-wrap:wrap;}#artifactOverlay .artifact-controls{flex-wrap:wrap;}#artifactOverlay .artifact-modal-body{grid-template-columns:1fr;grid-template-rows:2fr 1fr;}#artifactOverlay .artifact-modal-body.source-hidden{grid-template-rows:1fr;}}
+.message-mermaid .msg-action-btn { gap:6px;margin-top:6px; }
+.message-mermaid .msg-action-btn .db-ico { width:16px;height:16px; }
+.message-mermaid .arrowMarkerPath,#artifactRenderHost .arrowMarkerPath { fill:var(--text-secondary); }
+
+.message-mermaid svg .node .label text,#artifactRenderHost svg .node .label text { text-anchor:middle; }
+
+.message-mermaid .artifact-chip { margin-top:8px; }
+.message-mermaid .artifact-chip .db-ico { width:16px;height:16px; }
+
+/* Answer mode lives beside the verified profile; collapsed sidebar exposes its existing toggle. */
+#chatLayout .sidebar-mode-picker { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; margin:0; padding:0 4px; }
+#chatLayout .sidebar-mode-picker sl-select { min-width:0; max-width:none; width:100%; }
+#chatLayout .sidebar-mode-picker .chat-mode-note { font-size:11px; line-height:1.4; }
+#chatLayout .response-detail-current[hidden] { display:none!important; }
+#chatLayout .collapsed-mode-button { display:none; }
+#chatLayout.is-collapsed .sidebar-mode-picker { display:none; }
+#chatLayout.is-collapsed .collapsed-mode-button { display:flex; justify-content:center; align-items:center; width:100%; }
+
+/* Read-only access facts are informational, not form controls. */
+#profileDialog::part(panel){max-width:calc(100vw - 24px);box-sizing:border-box;min-width:0}
+#profileDialog::part(body){overflow-x:hidden;min-width:0}
+#profileDialog .profile-access-information{min-width:0;max-width:100%;box-sizing:border-box;margin-top:12px;padding:14px 16px;background:var(--bg-inset);border-radius:6px;display:grid;gap:12px;white-space:normal;overflow-wrap:anywhere}
+#profileDialog .profile-access-information h3{margin:0;font-size:14px;font-weight:600;color:var(--text-primary)}
+#profileDialog .profile-access-information .app-header-static-field{border:0;background:transparent;padding:0;min-width:0;width:auto;display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+#profileDialog .profile-access-information .app-header-static-field :is(span){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#profileDialog .profile-access-information .app-header-static-field-label{color:var(--text-muted);font-size:12px}
+#profileDialog .profile-access-information .app-header-static-field-value{font-size:14px;color:var(--text-primary)}
+#profileDialog .profile-access-information .app-header-static-field-hint{font-size:12px;color:var(--text-muted);line-height:1.5}
+
+/* Original app-header primary text contrast on the system-instructions modal. */
+html.sl-theme-dark #systemInstructionsSave:not([disabled])::part(base){color:var(--text-primary)}
+
+.otp-actions{display:flex;align-items:center;justify-content:center;gap:8px 16px;flex-wrap:wrap;margin-top:12px}.otp-actions .otp-link{display:inline-flex;align-items:center;justify-content:center;margin:0;padding:4px 0;font-size:13px;min-height:28px}.otp-actions .otp-link[hidden],#otpClipboardHint[hidden]{display:none!important}
+
+#otpClipboardHint:not([hidden]){margin:12px 0 0;line-height:1.5}
+
+.message-formatted pre[hidden],.message-formatted .msg-actions-wrap[hidden],#artifactSourcePanel[hidden]{display:none!important}
+#artifactSourcePanel{min-width:0;min-height:0;display:flex;flex-direction:column;background:#111827;border-left:1px solid var(--border-color)}
+#artifactSourcePanel .artifact-source{flex:1;min-height:0;border-left:0}
+.artifact-source-toolbar{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border-color)}
+.artifact-source-toolbar .artifact-chip .db-ico{width:16px;height:16px}
+@media(max-width:760px){#artifactSourcePanel{border-left:0;border-top:1px solid var(--border-color)}}

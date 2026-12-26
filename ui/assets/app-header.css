@@ -1,0 +1,545 @@
+.app-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.app-header-status {
+	min-height: 36px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 0 0 11px;
+	border-left: 1px solid var(--border);
+	color: var(--neutral);
+	cursor: default;
+}
+
+.app-header-status.is-green { color: var(--success); }
+.app-header-status.is-yellow { color: var(--warning); }
+.app-header-status.is-grey { color: var(--neutral); }
+.app-header-status.is-unknown { color: var(--neutral); }
+.app-header-icon-btn {
+	width: 34px;
+	height: 34px;
+	display: inline-grid;
+	place-items: center;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-card);
+	background: var(--bg-card);
+	color: var(--text-secondary);
+	cursor: pointer;
+	transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.app-header-icon-btn:hover,
+.app-header-icon-btn:focus-visible {
+	color: var(--text-primary);
+	border-color: var(--accent-3);
+	outline: none;
+}
+
+.app-header-modal-close {
+	width: 32px;
+	height: 32px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: none;
+	background: transparent;
+	border-radius: 50%;
+	cursor: pointer;
+	transition: color 0.15s ease;
+	position: relative;
+}
+
+.app-header-modal-close::before,
+.app-header-modal-close::after {
+	content: "";
+	position: absolute;
+	width: 14px;
+	height: 1.5px;
+	border-radius: 1px;
+	background: var(--text-secondary);
+	transition: background-color 0.15s ease;
+}
+
+.app-header-modal-close::before {
+	transform: rotate(45deg);
+}
+
+.app-header-modal-close::after {
+	transform: rotate(-45deg);
+}
+
+.app-header-modal-close:hover::before,
+.app-header-modal-close:hover::after,
+.app-header-modal-close:focus-visible::before,
+.app-header-modal-close:focus-visible::after {
+	background: var(--text-primary);
+}
+
+.app-header-modal-close:active {
+	opacity: 0.9;
+}
+
+.app-header-modal-close:focus-visible {
+	outline: 2px solid var(--accent-3);
+	outline-offset: 2px;
+}
+
+.app-header-icon {
+	width: 18px;
+	height: 18px;
+	flex: 0 0 auto;
+	vertical-align: -4px;
+	/* <use> does not inherit presentation attributes from the sprite root,
+	   so stroke styling must be applied here or icons render as black fills. */
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.app-header-actions .app-header-icon {
+	width: 20px;
+	height: 20px;
+	vertical-align: 0;
+}
+
+.app-header-status .app-header-icon {
+	width: 36px;
+	height: 36px;
+	vertical-align: 0;
+}
+
+.app-header-menu-wrap {
+	position: relative;
+}
+
+.app-header-menu {
+	position: absolute;
+	top: calc(100% + 8px);
+	right: 0;
+	z-index: var(--db-layer-popover, 40);
+	min-width: 190px;
+	width: max-content;
+	max-width: min(320px, calc(100vw - 32px));
+	margin: 0;
+	padding: 6px;
+	list-style: none;
+	background: var(--bg-card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-card);
+	box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
+	display: none;
+}
+
+.app-header-menu.is-open { display: block; }
+
+.app-header-menu button,
+.app-header-menu a {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 10px;
+	border: 0;
+	border-radius: var(--radius-chip);
+	background: transparent;
+	color: var(--text-secondary);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+	/* Menu labels must stay on one line; the menu widens to the longest item. */
+	white-space: nowrap;
+}
+
+.app-header-menu a {
+	text-decoration: none;
+}
+
+.app-header-menu button .app-header-icon,
+.app-header-menu a .app-header-icon {
+	flex: 0 0 auto;
+}
+
+.app-header-menu button .app-header-icon,
+.app-header-menu a .app-header-icon {
+	width: 16px;
+	height: 16px;
+	vertical-align: 0;
+}
+
+.app-header-menu-divider {
+	height: 1px;
+	margin: 6px 4px;
+	background: var(--border);
+}
+
+.app-header-menu button:hover,
+.app-header-menu button:focus-visible,
+.app-header-menu a:hover,
+.app-header-menu a:focus-visible {
+	background: var(--bg-inset);
+	color: var(--text-primary);
+	outline: none;
+}
+
+.app-header-menu a.is-active {
+	background: var(--accent-grad);
+	color: #fff;
+}
+
+.app-header-modal-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: var(--db-layer-dialog, 800);
+	display: none;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	background: rgba(3, 8, 25, 0.78);
+}
+
+.app-header-modal-overlay.is-open { display: flex; }
+
+.app-header-modal {
+	width: min(760px, 100%);
+	max-height: min(720px, 90vh);
+	overflow: auto;
+	background: var(--bg-card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-panel);
+	box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+}
+
+#appHeaderTokens .app-header-modal {
+	width: min(810px, 100%);
+}
+
+#appHeaderTokens .app-header-modal-head {
+	border-bottom: none;
+	padding-bottom: 8px;
+}
+
+.app-header-modal-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 18px 20px;
+	border-bottom: 1px solid var(--border);
+}
+
+.app-header-modal-head h3 {
+	margin: 0;
+	font-size: 18px;
+}
+
+.app-header-modal-body { padding: 20px; }
+.app-header-modal-body p { color: var(--text-secondary); }
+#appHeaderTokensList {
+	margin-top: 10px;
+}
+.app-header-user-info-error {
+	color: var(--danger);
+	background: var(--danger-bg);
+	border: 1px solid var(--danger);
+	border-radius: var(--radius-chip);
+	padding: 8px 10px;
+}
+
+.app-header-profile-reminder {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	width: 100%;
+	margin: 0 0 22px;
+	padding: 12px 16px;
+	border: 1px solid var(--warning);
+	border-radius: var(--radius-card);
+	background: var(--warning-bg);
+	color: var(--text-primary);
+}
+
+.app-header-profile-reminder[hidden] {
+	display: none;
+}
+
+.app-header-profile-reminder p {
+	margin: 0;
+	color: var(--text-secondary);
+}
+
+.app-header-profile-reminder-actions {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 8px;
+}
+
+.app-header-profile-reminder-later {
+	padding: 9px 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-card);
+	background: var(--bg-inset);
+	color: var(--text-secondary);
+	cursor: pointer;
+}
+.app-header-modal-body textarea,
+.app-header-modal-body input,
+.app-header-modal-body select {
+	width: 100%;
+	padding: 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-chip);
+	background: var(--bg-inset);
+	color: var(--text-primary);
+	font: inherit;
+}
+
+.db-about-content .about-markdown img {
+	display: block;
+	max-width: 120px;
+	margin: 0 auto 16px;
+}
+
+.app-header-modal-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.app-header-modal-actions button,
+.app-header-primary {
+	padding: 9px 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-card);
+	background: var(--bg-inset);
+	color: var(--text-secondary);
+	cursor: pointer;
+}
+
+.app-header-modal-actions .app-header-primary,
+.app-header-primary {
+	border-color: transparent;
+	background: var(--accent-grad);
+	color: var(--text-primary);
+}
+
+.app-header-token-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 190px auto;
+	align-items: end;
+	gap: 10px;
+	padding: 0;
+	color: var(--text-secondary);
+}
+
+.app-header-token-create-card {
+	margin-top: 14px;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-card);
+	background: var(--bg-inset);
+}
+
+.app-header-token-row sl-input,
+.app-header-token-row sl-select {
+	width: 100%;
+}
+
+.app-header-token-row > .app-header-primary {
+	height: 42px;
+	box-sizing: border-box;
+	flex: 0 0 auto;
+}
+
+.app-header-token-mask {
+	color: var(--text-soft);
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+.app-header-token-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.app-header-token-table th,
+.app-header-token-table td { padding: 9px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+.app-header-token-table th { color: var(--text-muted); font-weight: 500; }
+.app-header-danger { color: var(--danger); border-color: var(--danger); }
+
+.app-header-revoke-btn {
+	padding: 6px 10px;
+	border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border));
+	border-radius: var(--radius-chip);
+	background: rgba(230, 55, 87, 0.12);
+	color: var(--danger);
+	cursor: pointer;
+}
+
+.app-header-revoke-btn:hover {
+	background: rgba(230, 55, 87, 0.2);
+}
+
+.app-header-token-result {
+	margin-top: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-chip);
+	background: color-mix(in srgb, var(--bg-card) 70%, var(--bg-inset));
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+}
+
+.app-header-token-result-label {
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.app-header-token-result-code {
+	font-family: var(--font-mono);
+	color: var(--text-soft);
+	user-select: text;
+	-webkit-user-select: text;
+	overflow-wrap: anywhere;
+}
+
+.app-header-token-copy {
+	padding: 6px 12px;
+}
+
+.app-header-token-copy.is-copy-failed {
+	background: rgba(230, 55, 87, 0.16);
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+.app-header-token-copy-hint {
+	grid-column: 1 / -1;
+	color: var(--danger);
+	font-size: 12px;
+}
+
+@media (max-width: 760px) {
+	.app-header-token-row {
+		grid-template-columns: 1fr;
+	}
+
+	.app-header-token-row > .app-header-primary {
+		width: 100%;
+	}
+
+	.app-header-token-result {
+		grid-template-columns: 1fr;
+	}
+}
+
+sl-tooltip {
+	--max-width: 320px;
+	--sl-tooltip-background-color: var(--text-soft);
+	--sl-tooltip-color: var(--bg-app);
+	--sl-tooltip-border-radius: var(--radius-chip);
+	--sl-tooltip-font-size: 12px;
+	--sl-tooltip-padding: 6px 8px;
+}
+
+/* The arrow is a separate element that cannot carry the same border, so a border
+   on the body draws a visible seam across the arrow base. A shadow separates the
+   tooltip from the page without that artefact. */
+sl-tooltip::part(body) {
+	box-shadow: 0 6px 18px rgba(3, 8, 25, 0.45);
+}
+
+/* Chat messages and panels create their own stacking contexts, so a hoisted
+   tooltip still slides underneath them without an explicit level. */
+sl-tooltip {
+	--sl-z-index-tooltip: var(--db-layer-tooltip, 900);
+}
+
+sl-tooltip::part(base__popup) {
+	z-index: var(--db-layer-tooltip, 900);
+}
+
+.db-form.inline .app-header-static-field {
+	display: grid;
+	grid-template-columns: 167px minmax(0, 1fr);
+	align-items: center;
+	column-gap: var(--db-section-gap);
+	row-gap: 6px;
+}
+
+.db-form.inline .app-header-static-field-label {
+	grid-column: 1;
+	grid-row: 1;
+	color: var(--text-primary);
+	font-size: var(--sl-input-label-font-size-medium, 14px);
+	font-family: var(--sl-input-font-family, inherit);
+	font-weight: var(--sl-font-weight-normal, 400);
+	line-height: var(--sl-line-height-normal, 1.4);
+}
+
+.db-form.inline .app-header-static-field-value {
+	grid-column: 2;
+	grid-row: 1;
+	min-height: 42px;
+	display: inline-flex;
+	align-items: center;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-chip);
+	background: var(--bg-inset);
+	color: var(--text-primary);
+}
+
+.db-form.inline .app-header-static-field-hint {
+	grid-column: 2;
+	grid-row: 2;
+	color: var(--text-soft);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.db-form.inline #appHeaderResponseDetailLevel {
+	width: 100%;
+}
+
+.db-form.inline #appHeaderResponseDetailLevel::part(form-control-input) {
+	grid-column: 2;
+	width: 100%;
+}
+
+.db-form.inline #appHeaderResponseDetailLevel::part(form-control-help-text) {
+	grid-column: 2;
+	margin-top: 4px;
+	margin-bottom: 10px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+	.db-form.inline .app-header-static-field {
+		grid-template-columns: 1fr;
+		row-gap: var(--db-subsection-content-gap);
+	}
+
+	.db-form.inline .app-header-static-field-label,
+	.db-form.inline .app-header-static-field-value,
+	.db-form.inline .app-header-static-field-hint {
+		grid-column: 1;
+		grid-row: auto;
+	}
+
+	.db-form.inline #appHeaderResponseDetailLevel::part(form-control-input) {
+		grid-column: 1;
+	}
+
+	.db-form.inline #appHeaderResponseDetailLevel::part(form-control-help-text) {
+		grid-column: 1;
+	}
+}

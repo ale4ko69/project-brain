@@ -1,0 +1,133 @@
+<p align="center">
+  <a href="ui/assets/project-brain.svg"><img src="ui/assets/project-brain.svg" alt="Project Brain logo" width="96" height="96"></a>
+</p>
+
+# Project Brain
+
+**Your project's knowledge, connected.**  
+An intelligent assistant that understands software projects through their source code, documentation, and code relationships.
+
+[Try the demo](https://ai.isravip.com/) · [Key capabilities](#key-capabilities) · [How it works](#how-it-works) · [Documentation](#documentation)
+
+## What is Project Brain?
+
+A software project contains far more knowledge than its source files alone. Architecture, technical decisions, API documentation, implementation details, dependencies, and operational procedures are often spread across many files. Finding a relevant document is helpful, but understanding how several parts of a system work together can require hours of reading.
+
+Project Brain brings that knowledge together into one searchable workspace. It indexes approved project material, searches it through three complementary knowledge stores, and uses the combined evidence to answer questions about the project. Rather than simply returning a list of files, it explains the relevant mechanisms and lets you inspect the sources behind its conclusions.
+
+It is designed for developers learning an unfamiliar codebase, architects reviewing how a system is structured, technical leads investigating dependencies, QA engineers exploring behavior, and teams sharing project knowledge. A new engineer can ask where a feature lives and how it works; an experienced engineer can trace a design decision or investigate the responsibilities of several components.
+
+## Key capabilities
+
+### Three complementary knowledge stores
+
+| Knowledge store | What it contributes |
+| --- | --- |
+| **SQLite FTS5 – full-text search** | Finds exact words, identifiers, configuration names, and relevant text in indexed source files and documentation. |
+| **Chroma – semantic search** | Finds related passages by meaning, even when the question uses different wording from the original material. Local embeddings turn text into searchable vectors. |
+| **CodeGraph – structural search** | Independently finds files and code symbols, then explores verified relationships between them. This brings relevant implementation evidence that text or semantic search alone may miss. |
+
+Project Brain searches these channels independently, combines and ranks their results, removes duplicates, and reads the relevant source excerpts. The resulting context includes the origin of the evidence, selected code-symbol locations and verified relationships. It supports a single coherent answer based on the combined evidence instead of three separate search-result lists.
+
+### Two answer modes
+
+- **Knowledge retrieval:** Search the three indexes and inspect combined evidence, source paths, excerpts and code relationships without a generative AI request.
+- **AI answer:** Ask a configured AI model to explain, summarize, compare or reason about the retrieved evidence in a grounded response. It streams validated sections, cites the source material, and suggests relevant follow-up questions. If the evidence is insufficient, the answer should say so rather than invent project details.
+
+### A conversational project workspace
+
+- Create, revisit, rename, pin, search and delete your own private conversations.
+- Choose an answer mode and the level of detail, from a straightforward explanation to engineering details.
+- Ask follow-up questions that use recent conversation context together with fresh project evidence.
+- Read formatted Markdown and code, copy responses, view Mermaid diagrams, and explore cited files on demand.
+- Use contextual **Related questions** and **Quick hints** to continue exploring a project.
+
+### Configuration, administration and project knowledge
+
+- **User profile / System Instructions:** Personal profile, work specialization, preferred level of explanation, and private instructions that guide AI answers across all your chats.
+- **AI settings:** Independent Chat and Researcher workload settings, configured provider/model, enable/disable controls, and usage budgets. The current implementation has an OpenAI-compatible model adapter.
+- **Sources and indexing:** Inspect the authorized repository, exact indexed revision, index status, and statistics for full-text, vector, and code-graph knowledge stores. The hosted demo uses a manually prepared, approved snapshot.
+- **Access and administration:** Verified identity, role- and source-scoped access, invitation management, request quotas, read-only guest views, and email notifications. Knowledge stores and embedding services stay private; a guest does not receive other users' conversations, private sources, or administrator records.
+- **Researcher:** A separately configured workload for project analysis and knowledge enrichment. It is independent of the interactive Chat workload.
+
+## How it works
+
+1. **Build knowledge:** Read code and documentation from an approved project source. Index its text, compute semantic embeddings, and extract supported code symbols and relationships.
+2. **Ask a question:** Verify identity and check source permissions before processing the request.
+3. **Retrieve evidence:** Search SQLite FTS5, Chroma and CodeGraph independently, then merge and rank their relevant results.
+4. **Assemble context:** Combine verified excerpts and selected graph facts with the question and relevant recent dialogue.
+5. **Return an answer:** Either show the unified evidence directly or ask the selected AI model to produce one grounded answer, with citations and related questions.
+6. **Continue the conversation:** Save the completed turn in private chat history so the next question can build on it.
+
+[![Project Brain architecture: three independently searched knowledge stores feeding a unified context and one grounded AI answer](docs/images/project-brain-workflow.png)](docs/images/project-brain-workflow.png)
+
+[Read the architecture guide](docs/architecture.md)
+
+## Project Brain in action
+
+The screenshot below shows a real AI-generated answer to a technical question about the public [AI Agent Fabric](https://github.com/ale4ko69/ai-agent-fabric) repository. The expanded **Sources** panel identifies contributions from full-text search, semantic vector search, and CodeGraph. The answer includes evidence that was discovered exclusively by the structural search, as well as contextual follow-up questions.
+
+[![Project Brain chat showing a grounded AI Agent Fabric answer, three-channel source evidence, and related questions](docs/images/project-brain-chat.png)](docs/images/project-brain-chat.png)
+
+
+## Try the demo
+
+**[Open the Project Brain live demonstration](https://ai.isravip.com/)**
+
+The hosted demonstration lets you experience the application using a real open-source project, AI Agent Fabric, without installing anything. You can explore its architecture and agent responsibilities, ask technical questions, compare the two answer modes, and inspect the sources behind a response.
+
+Access is by invitation rather than open registration:
+
+1. Open the demonstration and click **Request access**.
+2. Enter your email address and a short message explaining what you would like to try or learn.
+3. Submit your request. It is sent to the project administrator for review.
+4. If approved, you receive access by email and sign in using a one-time verification code. Demo access is time-limited, with a daily AI request allowance.
+
+Here are some questions to try:
+
+- How is AI Agent Fabric organized, and what are the responsibilities of its agents?
+- Why is Socrates the sole durable writer, and what invariant does it protect?
+- How does the project recover from a failed or repeated task?
+- How do its tools, commands, memory and harness fit into the agent workflow?
+
+Follow up with questions about the implementing modules, files, relationships, or invariants. Open **Sources** to verify the answer.
+
+## Project status and roadmap
+
+Project Brain has a working hosted demonstration with three-way retrieval, AI answers, chat history, source exploration, access management, and independent workload configuration.
+
+The current demo deliberately uses a fixed, approved source revision. The broader self-hosted installation and additional capabilities are being developed. Planned work includes:
+
+- Connecting and managing Git repositories and local documentation folders, with branch selection.
+- Incremental indexing of changed files, versioned snapshots and rollback.
+- Automated Researcher scheduling, queues, progress, and structured knowledge-page generation.
+- Richer cross-language CodeGraph analysis, including additional call and implementation relationships.
+- Additional provider adapters, configurable integrations and MCP access.
+- A reproducible standalone installation, backup and restore workflow.
+
+The available demo is an opportunity to explore the current product, not a guarantee that every planned capability is already available.
+
+## Documentation
+
+Detailed component and configuration guides are kept in the [documentation directory](docs/README.md).
+
+| Guide | Description |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Application structure and the processing flow |
+| [Chat and source exploration](docs/chat.md) | Answer modes, conversation context, streaming and citations |
+| [Knowledge stores and retrieval](docs/knowledge.md) | Full-text, semantic and CodeGraph retrieval |
+| [Researcher and repository lifecycle](docs/researcher.md) | Project sources, indexing, and research workflows |
+| [Models and workloads](docs/models.md) | Chat and Researcher model settings |
+| [Authentication and access](docs/access.md) | Identity, permissions, roles and guest access |
+| [Administration and statistics](docs/administration.md) | Project administration and observability |
+| [Installation and operations](docs/operations.md) | Deployment requirements and operational status |
+| [Configuration](docs/configuration.md) | Environment settings and their purpose |
+| [Third-party notices](docs/third-party.md) | Bundled libraries, runtime components and licenses |
+
+## Author
+
+Created by **Alexey Kagansky** - [Connect on LinkedIn](https://www.linkedin.com/in/alexey-kagansky-047143178/).
+
+## License
+
+Project Brain's own code approved for distribution is offered under the [MIT License](LICENSE). Third-party components retain their respective licenses and copyright notices; see [Third-party notices](docs/third-party.md). The MIT License does not cover retained historical material or other third-party code for which distribution rights have not been verified.

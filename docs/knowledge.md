@@ -1,0 +1,9 @@
+# Knowledge and retrieval
+
+SQLite FTS provides lexical matching, Chroma stores semantic embeddings, and CodeGraph represents code relationships. The demonstration holds an approved, pinned public source snapshot, with actual counts reported in statistics. The embedding service does not need a local generative model. Query retrieval validates source membership and revision, uses bounded evidence and returns explicit citation paths. A source viewer reads only a known indexed snapshot and does not accept arbitrary paths or fetch unindexed files.
+
+The shared index does not imply common visibility: owner and group permissions apply before retrieval and model dispatch. Changes to allowed sources must invalidate access to later retrieval and caches. Full changed/deleted/renamed-file lifecycle, automatic reconciliation and multilingual quality evaluation are future work.
+
+Current R12 retrieval: independent FTS5 lexical search, Chroma semantic search, and CodeGraph file-path/symbol search with bounded same-revision import expansion. Candidates are deduplicated/ranked, with separate room for graph-only evidence. One AI prompt receives authorized excerpts with channel provenance, bounded symbol locations and import relations between selected files, plus bounded own dialogue. The viewer opens exact cited snapshots, not arbitrary filesystem paths.
+
+The derived graph indexes Python declarations using standard-library AST without executing source, conservative JS/TS declaration matches, and verified local import relationships. It is not a full cross-language calls/implements/references CodeGraph, complete symbol resolver or runtime call graph; richer relations remain future work. In the current public snapshot 278 paths are present in all stores, all 91 Python files parsed, and the derived graph contains 1,795 search entries and 278 import edges.

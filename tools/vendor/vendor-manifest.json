@@ -1,0 +1,515 @@
+{
+  "schemaVersion": 1,
+  "assets": [
+    {
+      "path": "ui/assets/vendor/dompurify-LICENSE.txt",
+      "url": "https://unpkg.com/dompurify@3.1.6/LICENSE",
+      "bytes": 27729,
+      "sha256": "sha256-feZY4kAf424qOWWloRpWDS//52gZSElxiktYx1v4S9o="
+    },
+    {
+      "path": "ui/assets/vendor/dompurify.min.js",
+      "url": "https://unpkg.com/dompurify@3.1.6/dist/purify.min.js",
+      "bytes": 21496,
+      "sha256": "sha256-wIRQlqfEpnQfNirFBslMHH0n3GA7zBv2Slh/dvLb46E="
+    },
+    {
+      "path": "ui/assets/vendor/gridjs/LICENSE",
+      "url": "https://unpkg.com/gridjs@6.2.0/LICENSE",
+      "bytes": 1091,
+      "sha256": "sha256-R5qa0L0BUOyIkvZ+sLrRD+lpntsGxdf4lo5eRkyEJr0="
+    },
+    {
+      "path": "ui/assets/vendor/gridjs/gridjs.umd.js",
+      "url": "https://unpkg.com/gridjs@6.2.0/dist/gridjs.umd.js",
+      "bytes": 53178,
+      "sha256": "sha256-90AvNHcVVoxz8GF4Ht2Ofc7uzdfiUDwooQErfMvBJQk="
+    },
+    {
+      "path": "ui/assets/vendor/gridjs/mermaid.min.css",
+      "url": "https://unpkg.com/gridjs@6.2.0/dist/theme/mermaid.min.css",
+      "bytes": 7774,
+      "sha256": "sha256-q5WF45g6VyZ6jyL3CP5ArXD4wb1WiOv7ox0RoMfMozE="
+    },
+    {
+      "path": "ui/assets/vendor/marked-LICENSE.txt",
+      "url": "https://unpkg.com/marked@15.0.12/LICENSE.md",
+      "bytes": 2942,
+      "sha256": "sha256-jjo/gvWaYJWPVsoI9EVkfDKkcz3HymwsRvbriYRxq5w="
+    },
+    {
+      "path": "ui/assets/vendor/marked.min.js",
+      "url": "https://unpkg.com/marked@15.0.12/marked.min.js",
+      "bytes": 39903,
+      "sha256": "sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw="
+    },
+    {
+      "path": "ui/assets/vendor/mermaid-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/mermaid-js/mermaid/49c1a1c7d1faa995b07cc7224543bd0d9a7a9e70/LICENSE",
+      "bytes": 1089,
+      "sha256": "sha256-7J+2fcsl7MxBbtVuGquBkiLIBaKkv+TLGedVa/L/3oA="
+    },
+    {
+      "path": "ui/assets/vendor/mermaid.min.js",
+      "url": "https://unpkg.com/mermaid@10.9.8/dist/mermaid.min.js",
+      "bytes": 3337857,
+      "sha256": "sha256-jWB9fvHQd6iqIC4Y5iISv6mSxov+q8XPRdUaEo/mZ10="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/LICENSE.md",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/LICENSE.md",
+      "bytes": 1065,
+      "sha256": "sha256-rJ/6y/yHe29CU6SBs8DtutDAGaw1BqO1FBWzNvSgwFQ="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.22MHKQYS.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.22MHKQYS.js",
+      "bytes": 838,
+      "sha256": "sha256-k2sB4V3qxhA/oZdocR2mRafnTTL1sMnKKsunppYoyOs="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.25TVLSB6.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.25TVLSB6.js",
+      "bytes": 1492,
+      "sha256": "sha256-hiJWY7Au4serJVyCoi0zo5ZO2BaKmr0ZH5i6b/WYNSI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.2SU6QBUU.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.2SU6QBUU.js",
+      "bytes": 319,
+      "sha256": "sha256-jn2ieUCucL7FEHpIOtlGctCQ/FwOzQ4TgUxP56E2VhQ="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.3RBSSBZT.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.3RBSSBZT.js",
+      "bytes": 1438,
+      "sha256": "sha256-N+Mep5uc9VRuuDWxGBgUiVilXisvVEzeYNkuXwnPvuY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.3TFKS637.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.3TFKS637.js",
+      "bytes": 7807,
+      "sha256": "sha256-FPgvYyCJ7BpoeEqKo2rsHkpxNiN0mtiA+70BGfeNoEM="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.3Y6SB6QS.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.3Y6SB6QS.js",
+      "bytes": 894,
+      "sha256": "sha256-8c6hcF4Ml4gGvlPInyBunEvpysU0jXf652uNdZ/yqck="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.56E2RK64.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.56E2RK64.js",
+      "bytes": 1382,
+      "sha256": "sha256-DmWg3wTvS1+HZqnqxwhTuArJr/98rAcw/gcBRVRQ1Lw="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.6LXYZX3W.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.6LXYZX3W.js",
+      "bytes": 25944,
+      "sha256": "sha256-+pXguPuBpFDNBlHaPpC70l9X6ocHccCUZeJLTltQkWo="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.6QB6HC7Y.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.6QB6HC7Y.js",
+      "bytes": 2664,
+      "sha256": "sha256-ppILYS6RJ0b5LFwoAr9ntqDV6y1ICyfFUdIoVnBLrk0="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.6R646567.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.6R646567.js",
+      "bytes": 2083,
+      "sha256": "sha256-Stjt+1kMr95DlALeFB+I8xRIeRHEffRP0tN6qeNYUXs="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.6TYFC5KB.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.6TYFC5KB.js",
+      "bytes": 177,
+      "sha256": "sha256-VluKtLP4cIoTGZhGS/PnGc3L6s4OrImR0ocQZxnSFWg="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.6VP72EQR.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.6VP72EQR.js",
+      "bytes": 2838,
+      "sha256": "sha256-0qS5Nxr5UupKfi8MJK62XcsCOkODPFMRuPqiTXIHX7M="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.72VMG2TH.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.72VMG2TH.js",
+      "bytes": 185,
+      "sha256": "sha256-vmsXcDSdIMhUhZWKkslqfNsCiZcweuwAnGzRIJ60uDE="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.7R3XBKDP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.7R3XBKDP.js",
+      "bytes": 15585,
+      "sha256": "sha256-+aCLQbfBTqW5uzJ2loJ8jx0oxkm9bYg7J/MCgsyhyak="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.AGWHFEOF.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.AGWHFEOF.js",
+      "bytes": 4793,
+      "sha256": "sha256-hf4yfLgy3yK98CZWk5QrmYutUwJd8H3cWMvZqXm7Ggw="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ATDIJH4E.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ATDIJH4E.js",
+      "bytes": 4689,
+      "sha256": "sha256-fYXyia4ucDWYyDcGmUmUUPZ4aL05mFwSjATqhNK+gkM="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.B4BZKR24.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.B4BZKR24.js",
+      "bytes": 320,
+      "sha256": "sha256-i9uLS/iGdzSJ6bhDaq85pj3icAcwAv9iNBZJ2FfqJ80="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.BCIBWPWZ.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.BCIBWPWZ.js",
+      "bytes": 3580,
+      "sha256": "sha256-qkyD/UL+7e6ZuoP0OQjlFyQq0wZyYISBQbPbjJIWlYA="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.D4SUTPHP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.D4SUTPHP.js",
+      "bytes": 11316,
+      "sha256": "sha256-avjcaRtnvWWCtOTiah8L7MSZ9cabz2zBXKsZkIo6CTA="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.DT2WPFWO.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.DT2WPFWO.js",
+      "bytes": 1077,
+      "sha256": "sha256-la3ltgpYv2r6DttIvXpaonXnryLGViAKQFsxXWaJnZc="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.E5624Z63.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.E5624Z63.js",
+      "bytes": 10476,
+      "sha256": "sha256-npGEEo2sqPWGDGZBAFzTDLoiE+oiuFTLKvo9LDbYkHA="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.E7U2HBHY.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.E7U2HBHY.js",
+      "bytes": 3227,
+      "sha256": "sha256-nP4hJDnwxklTsUzS6GXRtAXM+WW3dJblrxV/o+8ZZ/8="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ESLGNPIU.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ESLGNPIU.js",
+      "bytes": 177,
+      "sha256": "sha256-OKpAB39Oa1n8JcGgsG87k944y3fcfXypU040Vtrd8EQ="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.HCAVMRBP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.HCAVMRBP.js",
+      "bytes": 177,
+      "sha256": "sha256-Dp88YoyTlLUluaoxT8N9reYmS5+UC4zByroePeOSiso="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.INZSKSLC.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.INZSKSLC.js",
+      "bytes": 324,
+      "sha256": "sha256-hwOePfPR2pYvlw89Y74iFwdh7xpCt58wt6KrJlgDWMs="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.IUUAGFZ3.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.IUUAGFZ3.js",
+      "bytes": 4071,
+      "sha256": "sha256-Hst0nMe4qgtps14D43M4OkEJ5I97Wu8T9YyhgzGYuTg="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.J6I4XZDR.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.J6I4XZDR.js",
+      "bytes": 7724,
+      "sha256": "sha256-Xw6cIdiNg1mFYYDrzanOwhuz6E1Fm8JvkkJLhZDfDlc="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.JMZM2TDT.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.JMZM2TDT.js",
+      "bytes": 911,
+      "sha256": "sha256-w/G3XUjg6NKrEWT4aRKAR1ebSfZaZeMGWe+nwHtB+/E="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.KINKNNIL.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.KINKNNIL.js",
+      "bytes": 15920,
+      "sha256": "sha256-oFbyWbFJq3HEU8zmuCzP0CXbEKW5D/P12gXfaggEoio="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.KMHRSCRM.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.KMHRSCRM.js",
+      "bytes": 516,
+      "sha256": "sha256-BoRkYl48DvHPEItGd83qdwowPTOK4J+GF9xyn07mbXU="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.LD4M4QGE.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.LD4M4QGE.js",
+      "bytes": 279,
+      "sha256": "sha256-14dlV0BAt9eLqdDuy53HdG331aaWLirDA7osLWU0/TI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.MRAPBIDX.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.MRAPBIDX.js",
+      "bytes": 177,
+      "sha256": "sha256-SUDkiPZAe0iVn/M0ne54W0Wqf+FdmhaC4c5eb60dJuA="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.MYGIJ4XX.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.MYGIJ4XX.js",
+      "bytes": 193,
+      "sha256": "sha256-9WgVLeGqQarmpIVm6O30wECnDXvfSJqs8wmjO9sAAn8="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.NDC2Y3JV.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.NDC2Y3JV.js",
+      "bytes": 62275,
+      "sha256": "sha256-209Q7EJY0TgeiXX7eCTsulWImXGk/rsIDglkorECcXM="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.NLZKSRIS.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.NLZKSRIS.js",
+      "bytes": 331,
+      "sha256": "sha256-3zsMpdL6rAVeNaON6souyHOwbhwQq4+5W0a6dk2CCdw="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.NYIIDP5N.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.NYIIDP5N.js",
+      "bytes": 1698,
+      "sha256": "sha256-MncreLymEhCZK8Olk2ac4mIdIT5ysLOC5gzAnd2HpTk="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.OGQ452CI.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.OGQ452CI.js",
+      "bytes": 7449,
+      "sha256": "sha256-Ii16J+96BuKL9UXQmiL8/PEdSMsZhv1xE3avSg/46fY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.OOP2EFQH.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.OOP2EFQH.js",
+      "bytes": 24167,
+      "sha256": "sha256-FNIRj32QZQkF+b7WWoZJ53DuDVbcSuq0JxHejBRaASY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.OVAK6FI5.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.OVAK6FI5.js",
+      "bytes": 161,
+      "sha256": "sha256-hHwL90iAJ5usGqplhwAnZtXwYuRgjzlxO5irE1W9UJo="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.P7ZG6EMR.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.P7ZG6EMR.js",
+      "bytes": 274,
+      "sha256": "sha256-EdqeEnqhswsJab9dkL++ti4MbjXH4MFl011xcTWLBtU="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.PCO44S4V.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.PCO44S4V.js",
+      "bytes": 9005,
+      "sha256": "sha256-HlqToeG2cIVB/wFIBZTUranmrE4H1sUweesN6bOnFWQ="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.QVLAF6A7.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.QVLAF6A7.js",
+      "bytes": 1006,
+      "sha256": "sha256-vHbywy+WrrDqkPvvUXuCpZ6A/VlkenxFPcup7O5EzuU="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.R2PKWA6V.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.R2PKWA6V.js",
+      "bytes": 193,
+      "sha256": "sha256-F4skCS0WoXcL8wdbCK2CmkpltkorB8vWEdLzdbDHZXY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.RWUUFNUL.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.RWUUFNUL.js",
+      "bytes": 2848,
+      "sha256": "sha256-uXscArg2+CWid2b655N4Gqe9HDFUi5Mzbgw1XjjbzPw="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.SRECDZMQ.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.SRECDZMQ.js",
+      "bytes": 1581,
+      "sha256": "sha256-85okHy9m70SHQbA+tW2RrLf5z3a70lSwtVw8NgXoNMI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.TC2QSLMZ.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.TC2QSLMZ.js",
+      "bytes": 4277,
+      "sha256": "sha256-UO245KJeiczR/cvmYTxlfYEPZqSnggfpTueSl9WSFks="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.TD36ASEP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.TD36ASEP.js",
+      "bytes": 7683,
+      "sha256": "sha256-XDfn1A9iQPcxITkxKFaAGSNVj6TC8pqYpRN+OyAQ/Uw="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.TDEXDIPB.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.TDEXDIPB.js",
+      "bytes": 3820,
+      "sha256": "sha256-TDXMW0pO250hS7AugfBbVArfWWjq0x+e+Facti99RRE="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.TWN6XJ74.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.TWN6XJ74.js",
+      "bytes": 2420,
+      "sha256": "sha256-39rCi/auGFdoyJ7RGKIApktlrJHBib8uVAFTQ77X49U="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.UBADX4L7.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.UBADX4L7.js",
+      "bytes": 1304,
+      "sha256": "sha256-jtuGZjNF747DxjBaSsxBze3oNTRTy3Wbr84pAq24WZ4="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.UP75L23G.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.UP75L23G.js",
+      "bytes": 657,
+      "sha256": "sha256-EFa6pDL4R+E36/HJyfGqVxd7cI8rkaXieZXWvlKNst4="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.V4KCW2CR.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.V4KCW2CR.js",
+      "bytes": 4701,
+      "sha256": "sha256-lij2qGZnLmzgRKkJ3zmi/kxPMtyNXq+k9pHvQRCgWCg="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.VGK3WMAH.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.VGK3WMAH.js",
+      "bytes": 1856,
+      "sha256": "sha256-KhDsftyanTui/We+PC0VNy9vONubAxgd3sdZV50msrc="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.VMDRFYXT.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.VMDRFYXT.js",
+      "bytes": 1168,
+      "sha256": "sha256-f9v/I2ZORWUQlJVbHT9AuYTIGEjf9swZ2BF+qqNmH0I="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.VZQEICZP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.VZQEICZP.js",
+      "bytes": 8431,
+      "sha256": "sha256-VzC8M/hsZzb0Ut3VLL+EZP3/OOxj59bm3hty0kIrEyY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.W27M6RDR.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.W27M6RDR.js",
+      "bytes": 3738,
+      "sha256": "sha256-aQRPBHzYJi3dZZ3jTkaCuKsXl8U9IZLuTASVgnlBYk0="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.XVNSTSE6.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.XVNSTSE6.js",
+      "bytes": 7759,
+      "sha256": "sha256-01VGMrNpCNfwHeNfcC3GSZVHbseiyzKjjsJFzIr9uv0="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.YA5FISEV.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.YA5FISEV.js",
+      "bytes": 2044,
+      "sha256": "sha256-er1S8dsmighnew/+QSLfFXOPmjsDfgJ+a8J4/DaKP0c="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.YNTJR3K4.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.YNTJR3K4.js",
+      "bytes": 9036,
+      "sha256": "sha256-hcVuBQLc5COtRa9lXmKQY0wNmFR1Hm+K5o7TTZuSe9U="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.Z3B46XM3.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.Z3B46XM3.js",
+      "bytes": 1740,
+      "sha256": "sha256-EYFSfEWDaCtcdi+ab3DkVzucyRggDaKBk/8bqj6dwyI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ZL53POKZ.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ZL53POKZ.js",
+      "bytes": 1004,
+      "sha256": "sha256-HwyCDugejNeDzvy6GyjwdbZAFPcpMoI8E0z71FruYcE="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ZLRQFEYA.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ZLRQFEYA.js",
+      "bytes": 1217,
+      "sha256": "sha256-UsVvuMdEr32vRMzxUSrbGLjN35JqF6XVrmkyKI5dPVI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ZRGBTBXP.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ZRGBTBXP.js",
+      "bytes": 169,
+      "sha256": "sha256-jxruauUj7i/L5M3yy+dfcduUDSC0nh9bzGZR0la/39Q="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/chunks/chunk.ZTHCIXLL.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/chunks/chunk.ZTHCIXLL.js",
+      "bytes": 320,
+      "sha256": "sha256-KV0qqdz+iH3KUbBQkhI8sU+deAcIWdrL2dVhVc6OjRs="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/button/button.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/button/button.js",
+      "bytes": 1132,
+      "sha256": "sha256-dvE8UUVzTjbYLdd0jstNRWBzU8/O49eiUDNowQzqiCc="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/checkbox/checkbox.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/checkbox/checkbox.js",
+      "bytes": 972,
+      "sha256": "sha256-7lnta6BWtbB2tnukIZ2Rc4y6KJD/MOP//iNskKcAZ8M="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/dialog/dialog.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/dialog/dialog.js",
+      "bytes": 1378,
+      "sha256": "sha256-hC5U3YjK/h4cetLed6JltKP5CsTyjUd1TGjDEfcU4ZY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/icon/icon.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/icon/icon.js",
+      "bytes": 595,
+      "sha256": "sha256-367cGoc+PMqKus1D/QuQoBc7g4ysX2Ak9/r8JiLD150="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/input/input.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/input/input.js",
+      "bytes": 1089,
+      "sha256": "sha256-i9kIdoYNBS6wVT+sFTxNmHdBC5SaAnUtAI0qPFcr1h8="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/option/option.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/option/option.js",
+      "bytes": 886,
+      "sha256": "sha256-CmNJrkgF50a5Ebfz44ltPj/Dh07mX3mdwWCVihW+2og="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/select/select.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/select/select.js",
+      "bytes": 1542,
+      "sha256": "sha256-xQ5og8RrmT2FY2FFY1ea+/XXR2aXVdMxcaDHUpSn/cY="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/textarea/textarea.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/textarea/textarea.js",
+      "bytes": 726,
+      "sha256": "sha256-aw3txiqIGHa5E91N6SoUfDe/YjwynWzVTt0Ou3JWmzI="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/components/tooltip/tooltip.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/components/tooltip/tooltip.js",
+      "bytes": 806,
+      "sha256": "sha256-jS4yorKSCoBOKPCCuwRSyp2I7rwRHXbeiK4aO9gC/1I="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/themes/dark.css",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/themes/dark.css",
+      "bytes": 19432,
+      "sha256": "sha256-0o9OmQ+EEJ7RqGzYqGbtsvi7BdIrahywpCfIEaTZRWU="
+    },
+    {
+      "path": "ui/assets/vendor/shoelace/utilities/base-path.js",
+      "url": "https://unpkg.com/@shoelace-style/shoelace@2.20.1/cdn/utilities/base-path.js",
+      "bytes": 155,
+      "sha256": "sha256-lHWxUusVZ6dk+91dxG8sxEPLEH9Qa7jNCiw6mbGqC0k="
+    }
+  ]
+}

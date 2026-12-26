@@ -1,0 +1,102 @@
+"use strict";
+const {DatabaseSync}=require("node:sqlite");
+const {createHash}=require("node:crypto");
+const path=require("node:path");
+const {updateWikiIndex}=require("../researcher/src/pipeline/incremental-wiki-index");
+const {retrieveAuthorizedWiki}=require("./fts");const {createGraphSearch,body,excerpt}=require("./graph-search");
+const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
+const {createSourceAccessPolicy}=require("../shared/source-access-policy");
+// Dedicated demo database, never the original production schema or baseline DB.
+// Module graph: relative JS/TS import/require relationships only; not a call graph.
+function lexicalVector(text){
+ const vector=Array(256).fill(0);
+ for(const word of text.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu)||[]){
+  const hash=createHash("sha256").update(word).digest();
+  vector[hash.readUInt16BE(0)%256]+=hash[2]&1?1:-1;
+ }
+ const norm=Math.hypot(...vector);if(!norm)vector[0]=1;
+ return norm?vector.map(v=>v/norm):vector;
+}
+function prepareSnapshot(slug,files,ref){
+ if(!Array.isArray(files)||files.length>1000||files.reduce((n,f)=>n+Buffer.byteLength(f.content),0)>8*1024*1024)throw Error("Demo source budget exceeded; no partial index");
+ const names=new Set(files.map(f=>f.relativePath));
+ const nodes=files.map(f=>({id:slug+"/"+f.relativePath,file_path:slug+"/"+f.relativePath}));
+ const edges=[];
+ for(const f of files){
+  if(!/\.[cm]?[jt]sx?$/.test(f.relativePath))continue;
+  const pattern=/(?:\b(?:import|export)\s+[^;\n]*?\bfrom\s*|\bimport\s*|\brequire\s*\(\s*)["'](\.[^"'\n]+)["']/g;
+  for(const match of f.content.matchAll(pattern)){
+   const base=path.posix.normalize(path.posix.join(path.posix.dirname(f.relativePath),match[1]));
+   if(base.startsWith("../"))continue;
+   const resolved=[base,...[".js",".mjs",".cjs",".ts",".tsx",".jsx","/index.js","/index.ts"].map(e=>base+e)].find(x=>names.has(x));
+   if(resolved)edges.push({source:slug+"/"+f.relativePath,target:slug+"/"+resolved});
+  }
+ }
+ const pages=files.map(f=>({path:slug+"/"+f.relativePath,title:f.relativePath,category:slug,teams:",demo,",content:"Source ref: "+ref+"\nSHA256: "+f.hash+"\n\n"+f.content}));
+ return {pages,nodes,edges};
+}
+function createKnowledge(db,{vectorAdapter}={}){
+ db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
+ const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db);
+ function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
+ async function index(slug,files,ref){
+  const snapshot=prepareSnapshot(slug,files,ref);
+  if(!vectorAdapter)throw Error("Private Chroma adapter required");
+  return checkpoint.reconcile({slug,ref,snapshot:[snapshot],stores:{
+   wiki:async()=>{updateWikiIndex(db,slug,snapshot.pages,{complete:true});return {ref,complete:true};},
+   graph:async()=>{
+    db.exec("BEGIN IMMEDIATE");
+    try{
+     db.prepare("DELETE FROM demo_graph_search_state WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_nodes WHERE slug=?").run(slug);
+     for(const n of snapshot.nodes)db.prepare("INSERT INTO demo_graph_nodes VALUES(?,?,?)").run(n.id,slug,n.file_path);
+     for(const e of snapshot.edges)db.prepare("INSERT OR IGNORE INTO demo_graph_edges VALUES(?,?,?)").run(slug,e.source,e.target);
+     db.exec("COMMIT");return {ref,complete:true};
+    }catch(e){db.exec("ROLLBACK");throw e;}
+   },
+   vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}
+  }});
+ }
+ async function search(slug,question,{authorized=()=>true,signal=null}={}){
+  const revision=checkpoint.get(slug)?.ref;
+  const unavailable=()=>({status:"unavailable",citations:[],graph:[],answer:null});
+  const before=scope(slug);if(signal?.aborted||!before.permittedSourceSlugs.length||!await authorized()||signal?.aborted)return unavailable();
+  const rows=retrieveAuthorizedWiki(db,question,before,{limit:8,maxBytes:65536}).filter(r=>body(r,revision)!==null);
+  let hits=[],vectorStatus="ready";try{hits=await vectorAdapter.search(slug,question,revision,{signal});}catch{vectorStatus="unavailable";}
+  const final=scope(slug);if(signal?.aborted||!final.permittedSourceSlugs.length||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
+  const cache=new Map();const read=p=>{if(typeof p!=="string"||!final.canReadPath(p)||!p.startsWith(slug+"/"))return null;if(cache.has(p))return cache.get(p);const row=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(p);const usable=row&&final.canReadWikiRow(row)&&body(row,revision)!==null?row:null;cache.set(p,usable);return usable;};
+  const candidates=new Map(),lists={fts:[],vector:[],graph:[]};
+  function add(p,channel,match=null){const row=read(p);if(!row)return;let c=candidates.get(p);if(!c){c={row,ranks:{},match:null};candidates.set(p,c);}if(c.ranks[channel]==null){lists[channel].push(p);c.ranks[channel]=lists[channel].length;}if(match&&!c.match)c.match=match;}
+  for(const r of rows)add(r.path,"fts");
+  for(const p of Array.isArray(hits)?hits.slice(0,30):[])add(p,"vector");
+  let gs={status:"unavailable",matches:[],edges:[]};
+  try{gs=graphSearch.search(slug,revision,question,final,p=>Boolean(read(p)));for(const m of gs.matches)add(m.path,"graph",m);}catch{/* Honest degraded retrieval, never fabricated graph evidence. */}
+  if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision)return unavailable();
+  const picked=[],seen=new Set();
+  function take(p){if(p&&picked.length<8&&!seen.has(p)&&candidates.has(p)){seen.add(p);picked.push(p);}}
+  // Preserve strongest independent channel candidates, with reserved graph-only room.
+  take(lists.fts[0]);take(lists.vector.find(p=>!seen.has(p)));
+  take(lists.graph.find(p=>!seen.has(p)&&candidates.get(p).match?.depth===0&&!candidates.get(p).ranks.fts&&!candidates.get(p).ranks.vector)||lists.graph.find(p=>!seen.has(p)&&candidates.get(p).match?.depth===0));
+  take(lists.graph.find(p=>!seen.has(p)&&candidates.get(p).match?.depth===0&&!candidates.get(p).ranks.fts&&!candidates.get(p).ranks.vector));
+  const ranked=[...candidates.entries()].sort((a,b)=>Object.values(b[1].ranks).reduce((n,r)=>n+1/(30+r),0)-Object.values(a[1].ranks).reduce((n,r)=>n+1/(30+r),0)||a[0].localeCompare(b[0]));
+  for(const [p] of ranked)take(p);
+  const citations=picked.map(p=>{const c=candidates.get(p),m=c.match;const snippet=excerpt(c.row,revision,m,2000);return {path:p,title:c.row.title,excerpt:snippet,ref:revision,channels:Object.keys(c.ranks),...(m?.line?{symbol:{name:m.name,kind:m.kind,line:m.line}}:{})};}).filter(c=>typeof c.excerpt==="string");
+  let graph=[];if(gs.status==="ready")graph=graphSearch.edgesForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p)));
+  const graphContext={symbols:citations.filter(c=>c.symbol).slice(0,6).map(c=>({path:c.path,...c.symbol})),relations:graph.slice(0,8)};
+  if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
+  return {status:"retrieval-only",answer:null,citations,graph,graphContext,retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorAdapter.mode||"injected"};
+ }
+ function readIndexedFile(slug,requestedPath,ref){
+  const state=checkpoint.get(slug);
+  if(state?.state!=="ready"||typeof ref!=="string"||state.ref!==ref||typeof requestedPath!=="string"||requestedPath.length>512)throw Error("Indexed source unavailable");
+  const permitted=scope(slug);
+  if(!permitted.canReadPath(requestedPath))throw Error("Indexed source unavailable");
+  const row=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(requestedPath);
+  if(!row||!permitted.canReadWikiRow(row)||typeof row.content!=="string"||body(row,ref)===null)throw Error("Indexed source unavailable");
+  // Read only the stored approved snapshot; no filesystem, Git or external read.
+  const cap=64*1024;let text=row.content;
+  if(Buffer.byteLength(text,"utf8")>cap){let end=Math.min(text.length,cap);while(Buffer.byteLength(text.slice(0,end),"utf8")>cap)end=Math.floor(end*.9);text=text.slice(0,end);}
+  return {path:row.path,title:row.title,ref,text,truncated:text.length!==row.content.length,snapshotLineStart:1,snapshotLineEnd:text.split("\n").length,kind:"indexed-snapshot"};
+ }
+ return {index,search,checkpoint,readIndexedFile};
+}
+module.exports={createKnowledge,prepareSnapshot,lexicalVector};

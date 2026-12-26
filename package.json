@@ -1,0 +1,23 @@
+{
+  "name": "project-brain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Project Brain standalone knowledge exploration runtime",
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "index": "node demo/index.js index",
+    "start": "node demo/index.js serve",
+    "embedding": "node demo/bge-worker.mjs",
+    "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
+    "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",
+    "vendor:test": "node --test tools/vendor/vendor-install.test.mjs"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "3.8.1"
+  }
+}

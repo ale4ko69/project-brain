@@ -1,0 +1,151 @@
+/**
+ * Metadata
+ * File: ui/assets/researcher-settings.css
+ * Purpose: Researcher settings-specific layout and Grid.js styling.
+ */
+
+.settings-form-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+}
+
+.settings-form-grid.db-form {
+	row-gap: 0;
+	column-gap: var(--sl-spacing-3x-large);
+}
+
+.settings-form-actions,
+.model-action {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.settings-form-actions { margin-top: var(--db-section-gap); }
+.settings-status { color: var(--text-secondary); min-height: 22px; margin-right: auto; }
+.settings-status.is-error { color: var(--danger); }
+.model-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sl-spacing-2x-large); }
+.model-setting-card { min-width: 0; padding: var(--sl-spacing-2x-large); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--bg-inset); }
+.model-setting-row { display: grid; grid-template-columns: 1fr; gap: var(--db-subsection-content-gap); }
+.model-setting-row sl-select { width: 100%; max-width: 420px; }
+.model-setting-row.db-form {
+	row-gap: var(--sl-spacing-2x-large);
+}
+.model-setting-row.db-form.inline > sl-select {
+	max-width: 100%;
+}
+.model-setting-row.db-form.inline .model-action {
+	/* The row is a single-column grid; placing actions in column 2 would create an
+	   implicit column and steal width from the field. */
+	grid-column: 1;
+	grid-row: 2;
+	min-width: 0;
+}
+.model-action { min-height: 40px; }
+.model-action .settings-status { margin-left: 4px; }
+
+.gridjs-th-sort {
+	padding-right: 18px !important;
+}
+
+.gridjs-th-sort .gridjs-th-content {
+	float: left !important;
+	width: auto !important;
+	max-width: none;
+	overflow: visible;
+	text-overflow: clip;
+}
+
+#sourcesGrid { min-height: 80px; }
+#sourcesGrid .gridjs-table { width: 100%; min-width: 820px; }
+#sourcesGrid .gridjs-wrapper { overflow-x: auto; overflow-y: auto; }
+#sourcesGrid .gridjs-th,
+#sourcesGrid .gridjs-td { white-space: nowrap; }
+#sourcesGrid .gridjs-td > *:not(sl-tooltip),
+#sourcesGrid .gridjs-td > sl-tooltip > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sourcesGrid .source-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sourcesGrid .source-actions { display: flex; gap: 6px; }
+#sourcesGrid .gridjs-td > .source-actions,
+#sourcesGrid .gridjs-td > sl-tooltip > .source-actions { max-width: none; overflow: visible; }
+#sourcesGrid .source-actions sl-button::part(base) { min-width: 32px; }
+#sourcesGrid .source-status { display: inline-block; padding: 3px 8px; border-radius: var(--radius-chip); }
+#sourcesGrid .source-status.is-enabled { color: var(--success); background: var(--success-bg); }
+#sourcesGrid .source-status.is-disabled { color: var(--text-muted); background: var(--neutral-bg); }
+
+@media (max-width: 760px) {
+	.settings-form-grid,
+	.model-settings-grid,
+	.model-setting-row { grid-template-columns: 1fr; }
+	.model-setting-row.db-form.inline > sl-select::part(form-control) {
+		grid-template-columns: 1fr !important;
+	}
+	.model-setting-row.db-form.inline > sl-select::part(form-control-label),
+	.model-setting-row.db-form.inline > sl-select::part(form-control-input) {
+		grid-column: 1;
+		grid-row: auto;
+	}
+	.model-setting-row.db-form.inline .model-action {
+		grid-column: 1;
+		grid-row: 2;
+	}
+	.model-action { justify-content: flex-start; }
+	.settings-form-actions { margin-top: 16px; }
+}
+
+/* Reuse the existing dashboard GridJS palette and settings action spacing. */
+.demo-admin-card .db-grid { min-width: 0; max-width: 100%; }
+.demo-admin-card .db-grid .gridjs-container { width: 100%; min-width: 0; color: var(--text-soft); font-family: var(--font); }
+.demo-admin-card .db-grid .gridjs-wrapper { background: var(--bg-card); border-color: var(--border); box-shadow: none; max-width: 100%; overflow-x: auto; }
+.demo-admin-card .db-grid table.gridjs-table, .demo-admin-card .db-grid .gridjs-tbody { background: var(--bg-card); }
+.demo-admin-card .db-grid th.gridjs-th { background: var(--bg-inset); border-color: var(--border); color: var(--text-muted); }
+.demo-admin-card .db-grid th.gridjs-th-sort:focus, .demo-admin-card .db-grid th.gridjs-th-sort:hover { background: var(--bg-card); }
+.demo-admin-card .db-grid td.gridjs-td { background: transparent; border-color: var(--border); color: var(--text-soft); overflow-wrap: anywhere; }
+.demo-admin-card .db-grid .gridjs-tr:hover .gridjs-td { background: var(--bg-inset); }
+#sourcesGrid .gridjs-table { table-layout: fixed; min-width: 1095px; }
+#sourcesGrid .gridjs-td { min-width: 0; overflow: hidden; }
+#sourcesGrid .source-value { width: 100%; max-width: 100%; }
+#sourcesGrid .source-actions { max-width: 100%; flex-wrap: wrap; align-items: center; }
+#demoSourcesGrid .gridjs-table { table-layout: fixed; min-width: 520px; }
+#demoSourcesGrid .gridjs-td { white-space: normal; overflow-wrap: anywhere; }
+.team-settings-form.db-form { row-gap: 16px; column-gap: 16px; margin: 16px 0; }
+.team-settings-form .team-settings-actions { grid-column: 1/-1; margin-top: 0; justify-content: flex-end; }
+.team-settings-form .team-settings-actions sl-button { width: auto; justify-self: end; }
+.team-settings-actions sl-button[variant=primary]::part(base),
+.model-action sl-button[variant=primary]::part(base) { background: #3874ff; border-color: #3874ff; }
+.team-settings-actions sl-button[variant=primary][disabled]::part(base),
+.model-action sl-button[variant=primary][disabled]::part(base) { background: var(--bg-inset); border-color: var(--border); }
+.settings-info { background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text-secondary); font-size: 12px; line-height: 1.5; padding: 12px 14px 12px 28px; margin: 12px 0 0; }
+.settings-info-list { padding-left: 14px; margin: 0; display: grid; gap: 4px; }
+.settings-info li+li { margin-top: 3px; }
+.settings-info.settings-status { width: 100%; margin: 0; padding: 12px 14px; }
+.settings-info strong { color: var(--text-soft); font-weight: 500; }
+.model-action { row-gap: 12px; }
+@media(max-width:760px){ .team-settings-form .team-settings-actions { justify-content: flex-start; } }
+.team-settings-actions sl-button[variant=primary]:not([disabled]):hover::part(base), .model-action sl-button[variant=primary]:not([disabled]):hover::part(base) { background: #2a5fd7; border-color: #2a5fd7; }
+.team-settings-form sl-input::part(base), .team-settings-form sl-select::part(combobox), .model-setting-row sl-select::part(combobox) { background: var(--bg-inset); border-color: var(--border); color: var(--text-primary); }
+#sourcesGrid .gridjs-td:nth-child(5) .source-value { white-space: normal; overflow-wrap: anywhere; }
+.demo-admin-card .db-grid .gridjs-wrapper { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+/* Repository reference uses existing sidebar icon sizing and project tooltip. */
+.repository-value { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repository-link { color: var(--accent-2); display: inline-flex; align-items: center; padding: 2px; border-radius: var(--radius-card); }
+.repository-link .db-ico { width: 16px; height: 16px; }
+.repository-link:hover, .repository-link:focus-visible { color: var(--text-primary); outline: 1px solid var(--accent-2); }
+.metric-explanation { display: block; font-size: 12px; line-height: 1.45; color: var(--text-muted); margin-top: 4px; }
+
+.team-access-heading { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.team-access-heading .db-card-hint { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.team-access-heading p { margin: 4px 0 0; }
+#teamCount { margin: 12px 0 4px; font-size: 12px; color: var(--text-secondary); }
+#teamHelpDialog::part(body) { font-size: 14px; line-height: 1.6; }
+#teamHelpDialog .settings-info-list { margin-top: 12px; gap: 8px; }
+#sourceRegister { margin-top: 16px; }
+#sourceRegister .settings-form-grid { row-gap: 12px; column-gap: 16px; }
+#sourceRegister .settings-form-actions { margin-top: 16px; gap: 12px; }
+#sourceRegister .settings-status { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+#sourceRegister sl-input::part(base), #sourceRegister sl-select::part(combobox) { background:var(--bg-inset); border-color:var(--border); color:var(--text-primary); }
+#btnAddSource:not([disabled])::part(base), #sourceRegisterButton:not([disabled])::part(base) { background:#3874ff; border-color:#3874ff; color:#fff; }
+#btnAddSource:not([disabled]):hover::part(base), #sourceRegisterButton:not([disabled]):hover::part(base) { background:#2a5fd7; border-color:#2a5fd7; }
+#btnResetForm::part(base) { background:var(--bg-inset); border:1px solid var(--border); color:var(--text-primary); }

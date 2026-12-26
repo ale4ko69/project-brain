@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1080" viewBox="0 0 1600 1080" role="img" aria-labelledby="title desc">
+<title id="title">How Project Brain works</title>
+<desc id="desc">Approved repository is manually indexed into full-text search, vector search and code graph stores. A verified user's question is scoped to authorized sources, matched independently against all three indexes, merged and deduplicated, and combined with bounded private chat history. Knowledge retrieval returns evidence without a model; AI answer streams validated, cited sections and related questions. The final chat turn is stored privately.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#10182e"/><stop offset="1" stop-color="#0b1120"/></linearGradient>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8ba2ca"/></marker>
+  <marker id="teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#39d7c7"/></marker>
+  <style>
+    text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:#e9f0ff}
+    .title{font-size:42px;font-weight:750;letter-spacing:-1px}.sub{font-size:21px;fill:#aabbda}
+    .lane{font-size:17px;font-weight:750;letter-spacing:1.7px;fill:#8fb2ef}
+    .head{font-size:24px;font-weight:700}.body{font-size:19px;fill:#b9c9e6}.small{font-size:17px;fill:#b9c9e6}
+    .num{font-size:18px;font-weight:800;fill:#08161e;text-anchor:middle}
+    .card{fill:#17233c;stroke:#394c70;stroke-width:1.5}.panel{fill:#131e34;stroke:#34486a;stroke-width:1.5}
+    .arrow{fill:none;stroke:#8ba2ca;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#a)}
+    .link{fill:none;stroke:#39d7c7;stroke-width:2.6;stroke-dasharray:7 7;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#teal)}
+  </style>
+</defs>
+<rect width="1600" height="1080" rx="28" fill="url(#bg)"/>
+<rect x="60" y="45" width="9" height="52" rx="4.5" fill="#39d7c7"/>
+<text x="86" y="76" class="title">How Project Brain works</text>
+<text x="86" y="108" class="sub">From project knowledge to a grounded, traceable answer</text>
+<text x="60" y="151" class="lane">01  /  BUILD THE KNOWLEDGE BASE</text>
+<rect x="60" y="172" width="260" height="152" rx="16" class="card"/>
+<circle cx="89" cy="202" r="15" fill="#55c0ff"/><text x="89" y="208" class="num">1</text>
+<text x="113" y="209" class="head">Project source</text>
+<text x="83" y="245" class="body">Approved repository</text><text x="83" y="271" class="body">Pinned revision</text><text x="83" y="297" class="body">Code + documentation</text>
+<path d="M320 248H360" class="arrow"/>
+<rect x="360" y="172" width="290" height="152" rx="16" class="card"/>
+<circle cx="389" cy="202" r="15" fill="#55c0ff"/><text x="389" y="208" class="num">2</text>
+<text x="413" y="209" class="head">Indexing</text>
+<text x="383" y="245" class="body">Parse and index files</text><text x="383" y="271" class="body">Create embeddings</text><text x="383" y="297" class="body">Extract code relationships</text>
+<path d="M650 248H690" class="arrow"/>
+<rect x="690" y="160" width="850" height="176" rx="16" class="panel"/>
+<text x="714" y="188" class="lane" fill="#39d7c7">PERSISTENT KNOWLEDGE STORES</text>
+<rect x="714" y="202" width="252" height="112" rx="12" fill="#143b42" stroke="#2f897f"/>
+<text x="731" y="235" class="head" fill="#70e8d5">SQLite FTS5</text><text x="731" y="263" class="body">Full-text search</text><text x="731" y="289" class="small">File text + metadata</text>
+<rect x="978" y="202" width="264" height="112" rx="12" fill="#29284d" stroke="#746acb"/>
+<text x="996" y="235" class="head" fill="#bbadff">Chroma</text><text x="996" y="263" class="body">Semantic vector search</text><text x="996" y="289" class="small">BGE embeddings</text>
+<rect x="1254" y="202" width="262" height="112" rx="12" fill="#303442" stroke="#b5954d"/>
+<text x="1272" y="235" class="head" fill="#ffdb8a">CodeGraph</text><text x="1272" y="263" class="body">Symbols + relationships</text><text x="1272" y="289" class="small">Searchable code graph</text>
+<text x="60" y="354" class="small">Current demo: manually indexed source. AI Researcher is a separate workload.</text>
+<line x1="60" x2="596" y1="378" y2="378" stroke="#34486a"/>
+<text x="60" y="415" class="lane">02  /  PROCESS AN AUTHORIZED QUESTION</text>
+<path d="M840 314V376H832V440" fill="none" stroke="#39d7c7" stroke-width="2.6" stroke-linecap="round" marker-end="url(#teal)"/>
+<path d="M1110 314V376H840" fill="none" stroke="#ad9bff" stroke-width="2.6" stroke-linecap="round"/>
+<path d="M1385 314V376H1110" fill="none" stroke="#ffcf70" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="840" cy="376" r="5" fill="#39d7c7"/><circle cx="1110" cy="376" r="5" fill="#ad9bff"/>
+<text x="881" y="405" class="small">Three independent search channels</text>
+<rect x="60" y="440" width="220" height="144" rx="16" class="card"/>
+<circle cx="89" cy="470" r="15" fill="#55c0ff"/><text x="89" y="476" class="num">3</text>
+<text x="113" y="477" class="head">User asks</text>
+<text x="83" y="516" class="body">Chat question</text><text x="83" y="542" class="body">Selected answer mode</text>
+<path d="M280 512H326" class="arrow"/>
+<rect x="326" y="440" width="250" height="144" rx="16" class="card"/>
+<circle cx="355" cy="470" r="15" fill="#55c0ff"/><text x="355" y="476" class="num">4</text>
+<text x="379" y="477" class="head">Check access</text><text x="349" y="516" class="body">Verify identity</text><text x="349" y="542" class="body">Apply source permissions</text>
+<path d="M576 512H622" class="arrow"/>
+<rect x="622" y="440" width="420" height="144" rx="16" class="card" stroke="#39d7c7"/>
+<circle cx="651" cy="470" r="15" fill="#39d7c7"/><text x="651" y="476" class="num">5</text>
+<text x="675" y="477" class="head">Fuse fresh evidence</text>
+<text x="645" y="516" class="body">FTS5 + Chroma + CodeGraph matches</text><text x="645" y="542" class="body">Rank, deduplicate, read source excerpts</text>
+<path d="M1042 512H1088" class="arrow"/>
+<rect x="1088" y="440" width="452" height="144" rx="16" class="card"/>
+<circle cx="1117" cy="470" r="15" fill="#55c0ff"/><text x="1117" y="476" class="num">6</text>
+<text x="1141" y="477" class="head">Build answer context</text>
+<text x="1111" y="516" class="body">Question + verified excerpts + graph facts</text><text x="1111" y="542" class="body">Relevant recent private dialogue</text>
+<text x="60" y="634" class="lane">03  /  CHOOSE THE ANSWER MODE</text>
+<path d="M1314 584V619H408V657" class="arrow"/>
+<path d="M1314 619V657" class="arrow"/>
+<rect x="60" y="657" width="700" height="155" rx="16" fill="#11383c" stroke="#339e8c" stroke-width="1.6"/>
+<rect x="82" y="678" width="180" height="29" rx="14" fill="#22776b"/><text x="172" y="698" text-anchor="middle" font-size="16" font-weight="700">NO MODEL CALL</text>
+<text x="83" y="742" class="head">Knowledge retrieval</text>
+<text x="83" y="772" class="body">Unified evidence from three channels; citations and code links.</text>
+<rect x="840" y="657" width="700" height="155" rx="16" fill="#28254a" stroke="#8b7ddd" stroke-width="1.6"/>
+<rect x="862" y="678" width="210" height="29" rx="14" fill="#5c4ca3"/><text x="967" y="698" text-anchor="middle" font-size="16" font-weight="700">CONFIGURED AI MODEL</text>
+<text x="863" y="742" class="head">AI answer</text><text x="863" y="770" class="body">One quota-checked model call using the fused evidence.</text><text x="863" y="796" class="body">Validated streaming + contextual Related Questions.</text>
+<path d="M410 812V859" class="arrow"/><path d="M1190 812V835H862V859" class="arrow"/>
+<rect x="60" y="859" width="1000" height="140" rx="16" fill="#1a2b48" stroke="#55c0ff" stroke-width="1.8"/>
+<circle cx="89" cy="891" r="15" fill="#55c0ff"/><text x="89" y="897" class="num">7</text>
+<text x="114" y="898" class="head">Answer in the chat</text>
+<text x="83" y="937" class="body">Readable Markdown and code, Sources on demand, follow-up questions (AI mode).</text>
+<text x="83" y="963" class="small">Only authorized, indexed files can be opened from source citations.</text>
+<path d="M1060 929H1105" class="arrow"/>
+<rect x="1105" y="859" width="435" height="140" rx="16" class="panel"/>
+<circle cx="1134" cy="891" r="15" fill="#39d7c7"/><text x="1134" y="897" class="num">8</text>
+<text x="1158" y="898" class="head">Private chat history</text>
+<text x="1128" y="937" class="body">Separate owner-scoped SQLite</text><text x="1128" y="963" class="small">Completed turns saved for context</text>
+<path d="M1540 929H1564V555Q1564 535 1540 535" class="link"/>
+<text x="60" y="1040" font-size="18" fill="#8fa6cd">PROJECT BRAIN  /  KNOWLEDGE → EVIDENCE → ANSWER</text>
+<text x="1540" y="1040" text-anchor="end" font-size="17" fill="#8fa6cd">Scheduled and incremental indexing: planned</text>
+</svg>

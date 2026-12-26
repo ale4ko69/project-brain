@@ -1,0 +1,9 @@
+# Architecture
+
+One application contains the browser UI, authenticated backend, private knowledge stores, Chat provider adapter, and an independent Researcher workload. Only the application ingress is exposed; storage and embeddings remain private. Authentication verifies identity via a configured authority; local authorization controls repository access, projects, groups, guest grants and quotas.
+
+The working demonstration uses a Node backend serving the original-style UI with local components. SQLite stores full-text and graph data plus a separate owner-scoped chat database; Chroma stores semantic vectors; a CPU embedding service supplies vectors. Chat searches approved sources and validates citation paths before returning answers. Researcher has a separate role, budget and provider assignment and is not dependent on a logged-in user. An independent full delta pipeline and a reproducible Compose deployment are planned, not yet available as a complete public installer.
+
+Current R12 retrieval: independent FTS5 lexical search, Chroma semantic search, and CodeGraph file-path/symbol search with bounded same-revision import expansion. Candidates are deduplicated/ranked, with separate room for graph-only evidence. One AI prompt receives authorized excerpts with channel provenance, bounded symbol locations and import relations between selected files, plus bounded own dialogue. The viewer opens exact cited snapshots, not arbitrary filesystem paths.
+
+The derived graph indexes Python declarations using standard-library AST without executing source, conservative JS/TS declaration matches, and verified local import relationships. It is not a full cross-language calls/implements/references CodeGraph, complete symbol resolver or runtime call graph; richer relations remain future work. In the current public snapshot 278 paths are present in all stores, all 91 Python files parsed, and the derived graph contains 1,795 search entries and 278 import edges.
