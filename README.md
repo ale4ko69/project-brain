@@ -74,7 +74,7 @@ The screenshot below shows a real AI-generated answer to a technical question ab
 
 **[Open the Project Brain live demonstration](https://ai.isravip.com/)**
 
-The hosted demonstration lets you experience the application using a real open-source project, AI Agent Fabric, without installing anything. You can explore its architecture and agent responsibilities, ask technical questions, compare the two answer modes, and inspect the sources behind a response.
+The hosted demonstration lets you explore [AI Agent Fabric](https://github.com/ale4ko69/ai-agent-fabric), another open-source project I developed, without installing anything. You can explore its architecture and agent responsibilities, ask technical questions, compare the two answer modes, and inspect the sources behind a response.
 
 Access is by invitation rather than open registration:
 
