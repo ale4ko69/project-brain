@@ -78,7 +78,7 @@ admission system. End-to-end installed login, private transport setup, persisten
 rate controls for hosted use remain separate work.
 
 Native SMTP and a compatible external Auth Center are different deployments:
-a future native SMTP adapter must be explicitly configured with the operator's
+the optional native SMTP adapter must be explicitly configured with the operator's
 own server, TLS and private credentials and implement the above mail transport
 contract. A compatible Auth Center must instead implement the verified existing
 identity-provider protocol; a generic SMTP service cannot substitute for it.
@@ -140,3 +140,81 @@ OTP-only setup path that retires the temporary key, actual password/setup UI,
 private SMTP adapter configuration and first-run Chat/Researcher settings
 or installer remain separate integration work. The hosted authentication
 adapter is unchanged and cannot access the local password routes.
+
+## Optional native SMTP adapter for independent owner OTP
+
+The self-hosted SMTP transport is optional, independent of the hosted Auth
+Center and disabled by default. It has an isolated exact dependency lock so
+an ordinary retrieval/password-only installation need not install it.
+To provision the optional SMTP runtime, the installer/operator can run:
+
+```sh
+npm ci --prefix shared/smtp-runtime --ignore-scripts
+```
+
+This installs the pinned Nodemailer 11.4.1 dependency (zero runtime
+dependencies); package-lock integrity is checked by npm. Consult the
+[Nodemailer SMTP documentation](https://nodemailer.com/smtp) and
+[security advisories](https://github.com/nodemailer/nodemailer/security/advisories)
+when upgrading the pin. The package was verified against the npm registry
+and audited with zero reported advisories at the time this slice was tested.
+No SMTP connection or test message is sent by installation or configuration.
+
+A trusted operator configures their already-initialized local owner mailbox,
+then constructs `createLocalOwnerSmtp({settings, ownerEmail, env, credentialDirectory})`.
+Only the resulting transport should be passed as mailTransport to the local
+owner authentication adapter. A disabled settings record is simply
+`{enabled:false}`, which returns null. An example enabled configuration:
+
+```json
+{
+  "enabled": true,
+  "host": "smtp.example.invalid",
+  "port": 587,
+  "tlsMode": "starttls",
+  "sender": "notifications@example.invalid",
+  "username": "your-smtp-account",
+  "credential": "environment",
+  "timeoutMs": 8000
+}
+```
+
+Replace the example host/sender/username with explicitly authorized details.
+Use tlsMode "starttls" for mandatory STARTTLS (commonly port 587), or
+"implicit" for TLS from connection start (commonly port 465). A bare DNS
+hostname and explicit port are required; no SMTP URLs, arbitrary transport
+options, unauthenticated/plain connections, certificate bypass, opportunistic
+TLS, proxy, custom CA, or OAuth2 are accepted in this slice. TLS peer and
+hostname validation is mandatory, minimum TLS 1.2. SMTP AUTH PLAIN is allowed
+only after that TLS connection succeeds. The transport requires a trusted
+certificate and a server supporting that authentication contract.
+
+Credential mode "environment" resolves only SMTP_AUTH_PASSWORD from the
+operator-provided environment; mode "private-file" resolves only the
+canonical owner-only POSIX runtime directory's smtp.credential file
+(owner-only regular single-link file, no symlinks). Store credentials outside
+the source checkout; never pass a password in command arguments, URLs or
+committed settings. Neither inspected configuration nor error responses
+contain passwords or OTP codes. The separate Chat/Researcher credentials
+are not read. A failed new configuration must leave working password login
+and any previously configured sign-in method unchanged.
+
+The transport sends only the generated six-digit code to the exact
+operator-bound owner mailbox, using a fixed plain-text message and explicit
+single-recipient envelope. There are no attachments, remote file access,
+automatic retries or diagnostic mail sends. It accepts only a bounded
+1–8 second deadline, requires SMTP acceptance of exactly that recipient, and
+aborts the pinned client's active connection at timeout. An acceptance
+response is not proof of delivery to the inbox; a late acceptance after
+an abort cannot authenticate the owner. The existing local OTP challenge
+maintains its independent expiration, resend and attempt limits.
+
+This is a tested optional server-side transport contract, not a deployed SMTP
+service or verified real mail account. Tests use mocked accepted delivery,
+a synthetic loopback SMTP server refusing TLS, and real local owner
+authentication with no external email. The standalone installer/settings UI
+must wire the configuration and provide an explicitly authorized live
+verification step before making OTP the only durable sign-in method.
+Password sign-in remains independent from SMTP. A compatible external Auth
+Center is an entirely separate verified identity protocol, not this SMTP
+delivery adapter.

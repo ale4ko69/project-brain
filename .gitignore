@@ -202,3 +202,9 @@
 !/standalone/ui-password-setup.html
 !/standalone/ui-password-setup.js
 !/standalone/install.js
+
+!/shared/local-owner-smtp.js
+!/shared/smtp-runtime/
+!/shared/smtp-runtime/package.json
+!/shared/smtp-runtime/package-lock.json
+!/tests/local-owner-smtp.test.js
