@@ -61,7 +61,7 @@ function createLocalChat({db,auth,knowledge,source,workloads,clock=()=>new Date(
    usage=response.usage||null;
    if(onStage)await onStage("validating");
    if(!await isCurrent()||response.citations.some(p=>!paths.has(p)))throw error("AI_UNAVAILABLE");
-   const cited=new Set(response.citations),output={...result,status:"grounded-ai",answer:response.text,citations:result.citations.filter(c=>cited.has(c.path)),provider:runner.provider,model:runner.model,...(response.relatedQuestions?{relatedQuestions:response.relatedQuestions}:{})};
+   const cited=new Set(response.citations),output={...result,status:"grounded-ai",answer:response.text,citations:result.citations.filter(c=>cited.has(c.path)),symbolRelations:(result.symbolRelations||[]).filter(r=>cited.has(r.source)&&cited.has(r.target)),provider:runner.provider,model:runner.model,...(response.relatedQuestions?{relatedQuestions:response.relatedQuestions}:{})};
    proofs.set(output,{prepared,subject:userId});complete=true;return output;
   }catch(e){if(e?.usage)usage=e.usage;throw error("AI_UNAVAILABLE");}
   finally{ledger.finalize(reservation,complete?"complete":"failed",usage);}

@@ -350,3 +350,18 @@ test("local official Chat streams only grounded sections before final, preserves
  }finally{await workspace.close();}
  const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,status FROM local_workload_ledger ORDER BY rowid").all();assert.equal(rows.length,6);assert(rows.every(x=>x.role==="chat"));assert.deepEqual(rows.map(x=>x.status),["complete","complete","failed","failed","failed","failed"]);}finally{db.close();}
 });
+
+test("standalone owner retrieval HTTP exposes citation-scoped static Python relationships without provider calls",async t=>{
+ const {config,accessKey}=await fixture(t);const cwd=config.source.checkoutDir;
+ fs.mkdirSync(path.join(cwd,"pkg"));fs.writeFileSync(path.join(cwd,"pkg/core.py"),"from .helpers import target as alias\ndef orchidCaller():\n    alias()\n");
+ fs.writeFileSync(path.join(cwd,"pkg/helpers.py"),"def target():\n    pass\n");
+ git(cwd,"add",".");git(cwd,"commit","-qm","python relation fixture");config.source.ref=git(cwd,"rev-parse","HEAD");
+ const workspace=await startLocalWorkspace(config);t.after(()=>workspace.close());
+ const client=requests(config.origin);await client.finishSetup(accessKey);
+ const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+ const query={question:"orchidCaller target",mode:"retrieval",chatId:chat.id,requestId:randomUUID()};const result=await (await client.post("/search",query)).json();
+ assert.equal(result.status,"retrieval-only");assert.deepEqual(result.symbolRelations,[{source:"orchid-project/pkg/core.py",sourceSymbol:"orchidCaller",sourceLine:2,line:3,column:4,target:"orchid-project/pkg/helpers.py",targetSymbol:"target",targetLine:1,kind:"python-static-call",ref:config.source.ref}]);
+ assert(result.symbolRelations.every(r=>result.citations.some(c=>c.path===r.source&&c.ref===config.source.ref)&&result.citations.some(c=>c.path===r.target&&c.ref===config.source.ref)));
+ assert.deepEqual(result.symbolRelationCoverage,{calls:1,inheritance:0,dynamic:0,unresolved:0,resolved:1});assert.deepEqual(await (await client.post("/search",query)).json(),result);assert.deepEqual((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns[0].result.symbolRelations,result.symbolRelations);
+ await workspace.close();
+});

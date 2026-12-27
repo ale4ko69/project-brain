@@ -81,3 +81,27 @@ test("Git restore on exact pinned checkout works; tampered, partial, symlink, wr
  assert.deepEqual(files(f.backup),backup);const result=await restoreWorkspace(args);assert.equal(result.status,"restored");assert.deepEqual(files(f.backup),backup);
  const restored=JSON.parse(fs.readFileSync(result.configFile));await f.start(restored);const o=client(restored.origin);await o.login(PASSWORD);assert.equal((await o.post("/source/read",{path:"orchid/README.md",ref:restored.source.ref})).status,200);await f.close();
 });
+
+
+test("pre-relation local backup retains exact legacy digest offline and upgrades atomically after verified restore",options,async t=>{
+ const f=await fixture(t);
+ const {storageDigest}=require("../shared/local-index-manifest"),db=new DatabaseSync(dbFile(f.runtime));
+ let legacyDigest;
+ try{
+  // Represent the actual old schema, with original storage-digest algorithm
+  // (no relation tables or relation stats) and unchanged approved source.
+  db.exec("DROP TABLE local_graph_symbol_relations; DROP TABLE local_graph_symbol_relation_stats");
+  legacyDigest=storageDigest(db,"orchid");db.prepare("UPDATE local_index_manifest SET storage_digest=? WHERE slug='orchid'").run(legacyDigest);
+ }finally{db.close();}
+ const original=files(f.runtime);
+ await backupWorkspace({configFile:f.configFile,destination:f.backup,...APPROVE});const saved=files(f.backup);
+ const restore=await restoreWorkspace({backup:f.backup,destination:f.restored,port:await port(),...APPROVE});
+ const config=JSON.parse(fs.readFileSync(restore.configFile));
+ const old=new DatabaseSync(dbFile(f.restored),{readOnly:true});try{assert.equal(storageDigest(old,"orchid"),legacyDigest);assert(!old.prepare("SELECT name FROM sqlite_master WHERE name='local_graph_symbol_relations'").get());}finally{old.close();}
+ await f.start(config);await f.close();
+ const upgraded=new DatabaseSync(dbFile(f.restored),{readOnly:true});try{
+  assert.equal(upgraded.prepare("SELECT ref FROM local_graph_symbol_relation_stats WHERE slug='orchid'").get().ref,config.source.ref);
+  assert.notEqual(storageDigest(upgraded,"orchid"),legacyDigest);assert.equal(storageDigest(upgraded,"orchid"),upgraded.prepare("SELECT storage_digest FROM local_index_manifest WHERE slug='orchid'").get().storage_digest);
+ }finally{upgraded.close();}
+ assert.deepEqual(files(f.runtime),original);assert.deepEqual(files(f.backup),saved);
+});

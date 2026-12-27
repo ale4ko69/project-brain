@@ -26,10 +26,10 @@ function resolveJsImports(rows,importsFor){
  }
  return edges;
 }
-function parsePython(rows){
+function parsePython(rows,{relations=false}={}){
  if(!rows.length)return new Map();
  const command=process.platform==="win32"?"python":"python3";
- const response=spawnSync(command,[path.join(__dirname,"graph-symbols.py")],{input:JSON.stringify(rows.map(r=>({path:r.path,content:r.body}))),encoding:"utf8",timeout:10000,maxBuffer:8*1024*1024,windowsHide:true});
+ const response=spawnSync(command,[path.join(__dirname,"graph-symbols.py"),...(relations?["--relations"]:[])],{input:JSON.stringify(rows.map(r=>({path:r.path,content:r.body}))),encoding:"utf8",timeout:10000,maxBuffer:8*1024*1024,windowsHide:true});
  if(response.status!==0||response.error)throw Error("Python AST parser unavailable");
  const data=JSON.parse(response.stdout);if(!Array.isArray(data)||data.length!==rows.length)throw Error("Invalid Python parser response");
  return new Map(data.map(r=>[r.path,r]));
@@ -51,7 +51,9 @@ function validDescriptor(value,kind,body){
  const lines=body.split("\n").length;
  if(!value.symbols.every(x=>x&&typeof x.name==="string"&&x.name.length>0&&typeof x.kind==="string"&&Number.isSafeInteger(x.line)&&x.line>=1&&x.line<=lines&&Number.isSafeInteger(x.end)&&x.end>=x.line&&x.end<=lines))return false;
  if(kind==="js")return value.parsed&&value.imports.every(x=>typeof x==="string"&&x.startsWith(".")&&x.length<=MAX_BYTES);
- return value.imports.length<=300&&value.imports.every(x=>x&&typeof x.module==="string"&&Number.isSafeInteger(x.level)&&x.level>=0&&Number.isSafeInteger(x.line)&&x.line>=1&&x.line<=lines);
+ const validLine=n=>Number.isSafeInteger(n)&&n>=1&&n<=lines,validName=n=>typeof n==="string"&&n.length>0&&n.length<=180,validKind=k=>["class","function","async-function"].includes(k),validExport=x=>x&&validName(x.name)&&validKind(x.kind)&&validLine(x.line),validTarget=x=>validExport(x)||Boolean(x&&validName(x.name)&&typeof x.module==="string"&&x.module.length<=180&&Number.isSafeInteger(x.level)&&x.level>0&&validLine(x.line));
+ const coverage=value.relationCoverage;
+ return value.imports.length<=300&&value.imports.every(x=>x&&typeof x.module==="string"&&Number.isSafeInteger(x.level)&&x.level>=0&&validLine(x.line))&&Array.isArray(value.exports)&&value.exports.length<=300&&value.exports.every(validExport)&&Array.isArray(value.relations)&&value.relations.length<=600&&value.relations.every(x=>x&&["python-static-call","python-static-inheritance"].includes(x.kind)&&validName(x.sourceSymbol)&&validLine(x.sourceLine)&&validLine(x.line)&&Number.isSafeInteger(x.column)&&x.column>=0&&validTarget(x.target))&&coverage&&["calls","inheritance","dynamic","unresolved"].every(k=>Number.isSafeInteger(coverage[k])&&coverage[k]>=0)&&coverage.calls+coverage.inheritance===coverage.dynamic+coverage.unresolved+value.relations.length;
 }
 function createLocalGraphParseCache(db){
  db.exec("CREATE TABLE IF NOT EXISTS local_graph_parse_cache(slug TEXT NOT NULL,parser TEXT NOT NULL,body_hash TEXT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,PRIMARY KEY(slug,parser,body_hash)); CREATE TABLE IF NOT EXISTS local_graph_parse_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,parsed INTEGER NOT NULL,reused INTEGER NOT NULL,skipped INTEGER NOT NULL)");
@@ -59,7 +61,7 @@ function createLocalGraphParseCache(db){
   if(!db.isTransaction)throw Error("Local graph cache requires publication transaction");
   const rows=files.map(f=>({path:f.relativePath,body:f.content})),kind=r=>r.path.endsWith(".py")?"py":/\.[cm]?[jt]sx?$/.test(r.path)?"js":null;
   const pyVersion=rows.some(r=>kind(r)==="py")?pythonVersion():null;
-  const versions={js:parserVersion+":js",py:parserVersion+":py:"+pyVersion};
+  const versions={js:parserVersion+":js",py:"graph-descriptors-v2:py:"+pyVersion};
   const groups=new Map(),byPath=new Map(),currentKeys=new Set();
   for(const r of rows){
    const k=kind(r);if(!k)continue;
@@ -84,8 +86,8 @@ function createLocalGraphParseCache(db){
    if(cached){accept(g,cached,true);continue;}
    if(g.k==="py")missingPy.push(g);else accept(g,{parsed:true,symbols:jsSymbols(g.body),imports:jsImports(g.body)},false);
   }
-  const py=parsePython(missingPy);
-  for(const g of missingPy){const value=py.get(g.path);if(!value)throw Error("Python parser output missing");accept(g,{parsed:value.parsed,symbols:value.symbols,imports:value.imports},false);}
+  const py=parsePython(missingPy,{relations:true});
+  for(const g of missingPy){const value=py.get(g.path);if(!value)throw Error("Python parser output missing");accept(g,{parsed:value.parsed,symbols:value.symbols,imports:value.imports,exports:value.exports,relations:value.relations,relationCoverage:value.relationCoverage},false);}
   // Bound storage to the current published set of unique successful bodies.
   // Obsolete derivative cache entries are not prior revision snapshots.
   const remove=db.prepare("DELETE FROM local_graph_parse_cache WHERE slug=? AND parser=? AND body_hash=?");
@@ -104,12 +106,37 @@ function relativeModule(row,module,level,allPaths){
  else for(const f of allPaths){if(f.endsWith("/"+tail+".py")||f.endsWith("/"+tail+"/__init__.py"))candidates.push(f);}
  const valid=[...new Set(candidates.filter(f=>allPaths.has(f)&&canonicalSourcePath(f)===canonicalSourcePath(row.path)))];return valid.length===1?valid[0]:null;
 }
-function createGraphSearch(db){
+function resolvePythonRelations(ready,descriptors,paths){
+ const edges=[],coverage={calls:0,inheritance:0,dynamic:0,unresolved:0,resolved:0};
+ for(const row of ready){
+  if(!row.path.endsWith(".py"))continue;
+  const value=descriptors.get(row.path);
+  if(!value)throw Error("Missing local Python descriptors");
+  for(const key of ["calls","inheritance","dynamic","unresolved"])coverage[key]+=value.relationCoverage[key];
+  for(const rel of value.relations){
+   const source=value.symbols.find(x=>x.name===rel.sourceSymbol&&x.line===rel.sourceLine);
+   let targetPath=row.path;
+   if(rel.target.module){const directoryDepth=row.path.split("/").length-2;targetPath=rel.target.level<=directoryDepth?relativeModule(row,rel.target.module,rel.target.level,paths):null;}
+   const target=targetPath&&descriptors.get(targetPath)?.exports?.filter(x=>x.name===rel.target.name);
+   if(!source||!target||target.length!==1||rel.kind==="python-static-inheritance"&&target[0].kind!=="class"||!paths.has(targetPath)){coverage.unresolved++;continue;}
+   edges.push({source:row.path,sourceSymbol:rel.sourceSymbol,sourceLine:rel.sourceLine,line:rel.line,column:rel.column,target:targetPath,targetSymbol:target[0].name,targetLine:target[0].line,kind:rel.kind});
+   coverage.resolved++;
+   if(edges.length>MAX_ENTRIES)throw Error("Local Python relation limit");
+  }
+ }
+ return {edges,coverage};
+}
+function createGraphSearch(db,{localRelations=false}={}){
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS demo_graph_search USING fts5(slug UNINDEXED,ref UNINDEXED,file_path UNINDEXED,name,kind UNINDEXED,signature,terms,line UNINDEXED,end_line UNINDEXED); CREATE TABLE IF NOT EXISTS demo_graph_search_state(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,entries INTEGER NOT NULL,python_parsed INTEGER NOT NULL,python_skipped INTEGER NOT NULL,files INTEGER NOT NULL,version INTEGER NOT NULL CHECK(version=1)); CREATE TABLE IF NOT EXISTS demo_graph_search_edges(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,target,kind));");
+ if(localRelations)db.exec("CREATE TABLE IF NOT EXISTS local_graph_symbol_relations(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,source_symbol TEXT NOT NULL,source_line INTEGER NOT NULL,line INTEGER NOT NULL,column_no INTEGER NOT NULL,target TEXT NOT NULL,target_symbol TEXT NOT NULL,target_line INTEGER NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,source_symbol,source_line,line,column_no,target,target_symbol,target_line,kind)); CREATE TABLE IF NOT EXISTS local_graph_symbol_relation_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,calls INTEGER NOT NULL,inheritance INTEGER NOT NULL,dynamic INTEGER NOT NULL,unresolved INTEGER NOT NULL,resolved INTEGER NOT NULL)");
+ function relationCoverage(slug,ref){return localRelations?db.prepare("SELECT calls,inheritance,dynamic,unresolved,resolved FROM local_graph_symbol_relation_stats WHERE slug=? AND ref=?").get(slug,ref)||null:null;}
  function ensure(slug,ref,scope,{transactionManaged=false,materialize=null,localDescriptors=null}={}){
   if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true||materialize!==null&&typeof materialize!=="function")throw Error("Explicit caller transaction required");
   const prior=db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
-  if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n)return prior;
+  if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n){
+   if(!localRelations||relationCoverage(slug,ref))return prior;
+  }
+  if(localRelations&&!localDescriptors)throw Error("Local graph requires approved publication");
   const rows=db.prepare("SELECT w.path,w.title,w.content,w.teams FROM demo_graph_nodes n JOIN wiki_search w ON w.path=n.file_path WHERE n.slug=? ORDER BY w.path LIMIT ?").all(slug,MAX_FILES+1);
   if(!rows.length||rows.length>MAX_FILES)throw Error("Graph snapshot file count outside bound");
   let bytes=0;const ready=[];
@@ -126,13 +153,21 @@ function createGraphSearch(db){
    for(const item of symbols){if(typeof item.name!=="string"||!item.name||item.name.length>180||!Number.isSafeInteger(item.line)||item.line<1||item.line>lines.length)continue;
     const signature=lines[item.line-1].trim().slice(0,240);records.push({file:r.path,name:item.name,kind:item.kind,signature,terms:words(item.name+" "+r.path).join(" "),line:item.line,end:Number.isSafeInteger(item.end)?Math.min(lines.length,item.end):item.line});if(records.length>MAX_ENTRIES)throw Error("Graph entry limit");}
   }
-  // Existing verified JS relative-import edges retained; no inferred calls.
+  const staticRelations=localRelations?resolvePythonRelations(ready,localDescriptors,paths):null;
+  // Existing verified JS relative-import edges retained; no inferred JS calls.
   for(const e of db.prepare("SELECT source,target FROM demo_graph_edges WHERE slug=? LIMIT 5000").all(slug))if(paths.has(e.source)&&paths.has(e.target))edges.push({...e,kind:"relative-js-import"});
   if(!transactionManaged)db.exec("BEGIN IMMEDIATE");try{
    db.prepare("DELETE FROM demo_graph_search WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search_edges WHERE slug=?").run(slug);
    const ins=db.prepare("INSERT INTO demo_graph_search(slug,ref,file_path,name,kind,signature,terms,line,end_line) VALUES(?,?,?,?,?,?,?,?,?)");
    for(const r of records)ins.run(slug,ref,r.file,r.name,r.kind,r.signature,r.terms,r.line,r.end);
    const add=db.prepare("INSERT OR IGNORE INTO demo_graph_search_edges VALUES(?,?,?,?,?)");for(const e of edges)add.run(slug,ref,e.source,e.target,e.kind);
+   if(staticRelations){
+    db.prepare("DELETE FROM local_graph_symbol_relations WHERE slug=?").run(slug);
+    const addRel=db.prepare("INSERT OR IGNORE INTO local_graph_symbol_relations VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+    for(const r of staticRelations.edges)addRel.run(slug,ref,r.source,r.sourceSymbol,r.sourceLine,r.line,r.column,r.target,r.targetSymbol,r.targetLine,r.kind);
+    const c=staticRelations.coverage;
+    db.prepare("INSERT INTO local_graph_symbol_relation_stats VALUES(?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,calls=excluded.calls,inheritance=excluded.inheritance,dynamic=excluded.dynamic,unresolved=excluded.unresolved,resolved=excluded.resolved").run(slug,ref,c.calls,c.inheritance,c.dynamic,c.unresolved,c.resolved);
+   }
    db.prepare("INSERT INTO demo_graph_search_state VALUES(?,?,?,?,?,?,1) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,entries=excluded.entries,python_parsed=excluded.python_parsed,python_skipped=excluded.python_skipped,files=excluded.files,version=excluded.version").run(slug,ref,records.length,pythonParsed,pythonSkipped,ready.length);if(!transactionManaged)db.exec("COMMIT");
   }catch(e){if(!transactionManaged)db.exec("ROLLBACK");throw e;}
   return db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
@@ -155,7 +190,15 @@ function createGraphSearch(db){
   return {status:"ready",matches,edges,coverage:state};
  }
  function edgesForPaths(slug,ref,paths,canRead){const set=new Set(paths),out=[],seen=new Set();for(const p of set){for(const e of db.prepare("SELECT source,target,kind FROM demo_graph_search_edges WHERE slug=? AND ref=? AND (source=? OR target=?) ORDER BY source,target LIMIT 12").all(slug,ref,p,p)){const k=e.source+"|"+e.target+"|"+e.kind;if(set.has(e.source)&&set.has(e.target)&&canRead(e.source)&&canRead(e.target)&&!seen.has(k)){seen.add(k);out.push(e);if(out.length>=30)return out;}}}return out;}
- return {search,edgesForPaths,reconcile:ensure};
+ function symbolRelationsForPaths(slug,ref,paths,canRead){
+  if(!localRelations||!relationCoverage(slug,ref))return [];
+  const set=new Set(paths),out=[],seen=new Set();
+  for(const p of set)for(const e of db.prepare("SELECT source,source_symbol AS sourceSymbol,source_line AS sourceLine,line,column_no AS \"column\",target,target_symbol AS targetSymbol,target_line AS targetLine,kind FROM local_graph_symbol_relations WHERE slug=? AND ref=? AND (source=? OR target=?) ORDER BY source,source_line,line,column_no,target,target_line,kind LIMIT 30").all(slug,ref,p,p)){
+   const key=JSON.stringify(e);if(set.has(e.source)&&set.has(e.target)&&canRead(e.source)&&canRead(e.target)&&!seen.has(key)){seen.add(key);out.push(e);if(out.length>=30)return out;}
+  }
+  return out;
+ }
+ return {search,edgesForPaths,symbolRelationsForPaths,relationCoverage,reconcile:ensure};
 }
 function excerpt(row,ref,match,max=2000){const text=body(row,ref);if(text===null)return null;if(!match?.line)return row.content.slice(0,max);
  const lines=text.split("\n"),start=Math.max(0,match.line-4),end=Math.min(lines.length,Math.max(match.line+12,match.endLine||0),start+26);const prefix="Source ref: "+ref+"\nMatched source line "+match.line+" (bounded excerpt)\n\n";return prefix+lines.slice(start,end).join("\n").slice(0,max-prefix.length);}
