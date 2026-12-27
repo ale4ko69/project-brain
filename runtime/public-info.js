@@ -12,7 +12,7 @@ const NOTICE_FILES = Object.freeze([
   ["/about/notices/gridjs", "Grid.js — original license", "ui/assets/vendor/gridjs/LICENSE"],
   ["/about/notices/shoelace", "Shoelace — original license", "ui/assets/vendor/shoelace/LICENSE.md"]
 ]);
-const SHARED_IDENTITY_FILES = ["package.json", "runtime/http-handler.js", "runtime/public-info.js", "demo/ui-chat.html", "demo/ui-chat.js"];
+const SHARED_IDENTITY_FILES = ["package.json", "runtime/http-handler.js", "runtime/public-info.js", "ui/ui-chat.html", "ui/assets/ui-chat.js"];
 const PROFILE_IDENTITY_FILES = Object.freeze({
   production: Object.freeze(["standalone/index.js", "standalone/ui.js", "standalone/ui-login.html", "standalone/ui-login.js", "standalone/ui-password-setup.html", "standalone/ui-password-setup.js"]),
   demo: Object.freeze(["demo/index.js", "demo/retrieval-admission.js", "demo/ui-login.html", "demo/ui-login.js"])

@@ -8,10 +8,9 @@ const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createAuthHttp}=require("./auth-http");
 const {safeText,containsCredential}=require("./history");
 const {createPublicInfo}=require("./public-info");
-// Shared browser assets remain at their historical locations until a separate
-// migration. Only the existing fixed route map / pinned Shoelace list resolves
-// paths from this constant; no request-controlled directory is accepted.
-const assetRoot=path.resolve(__dirname,"../demo");
+// Shared browser assets resolve only by the fixed project-rooted route map
+// and pinned Shoelace list; standalone needs no historical demo directory.
+const assetRoot=path.resolve(__dirname,"..");
 const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 function digest(value){return createHash("sha256").update(String(value)).digest();}
 function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null,hostedPageRenderer=null,hostedAdmissionRoutes=null}){
@@ -52,27 +51,27 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
    if(req.url==="/preview"&&!identity)return redirect("/login");
    if(req.url==="/login"&&identity)return redirect("/");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{let html=identity?fs.readFileSync(path.join(assetRoot,"ui-chat.html"),"utf8"):localWorkspace.loginHtml;if(identity)html=setupRequired?localWorkspace.setupHtml:localWorkspace.renderChat(html);return send(200,publicInfo.renderShell(html),"text/html");}
+   try{let html=identity?fs.readFileSync(path.join(assetRoot,"ui/ui-chat.html"),"utf8"):localWorkspace.loginHtml;if(identity)html=setupRequired?localWorkspace.setupHtml:localWorkspace.renderChat(html);return send(200,publicInfo.renderShell(html),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url.startsWith("/preview-assets/shoelace/")){
    const relative=req.url.slice("/preview-assets/shoelace/".length);
    if(!shoelaceAssets.has(relative))return send(404,{error:"Not found"});
    const type=relative.endsWith(".css")?"text/css":"application/javascript";
-   try{return send(200,fs.readFileSync(path.join(assetRoot,"../ui/assets/vendor/shoelace",relative),"utf8"),type);}catch{return send(404,{error:"Component unavailable"});}
+   try{return send(200,fs.readFileSync(path.join(assetRoot,"ui/assets/vendor/shoelace",relative),"utf8"),type);}catch{return send(404,{error:"Component unavailable"});}
   }
   if(req.method==="GET"){
    const previewFiles=new Map([
-    ["/preview-assets/shell.css",["../ui/assets/ui-shell.css","text/css"]],
-    ["/preview-assets/preview.css",["ui-preview.css","text/css"]],
-    ["/preview-assets/style.css",["../ui/assets/style.css","text/css"]],
-    ["/preview-assets/app-header.css",["../ui/assets/app-header.css","text/css"]],["/preview-assets/researcher-settings.css",["../ui/assets/researcher-settings.css","text/css"]],["/preview-assets/gridjs.css",["../ui/assets/vendor/gridjs/mermaid.min.css","text/css"]],["/preview-assets/gridjs.js",["../ui/assets/vendor/gridjs/gridjs.umd.js","application/javascript"]],["/preview-assets/marked.js",["../ui/assets/vendor/marked.min.js","application/javascript"]],["/preview-assets/dompurify.js",["../ui/assets/vendor/dompurify.min.js","application/javascript"]],["/preview-assets/mermaid.js",["../ui/assets/vendor/mermaid.min.js","application/javascript"]],
-    ["/preview-assets/auth.css",["../ui/assets/ui-auth.css","text/css"]],
-    ["/preview-assets/components.js",["../ui/assets/ui-components.js","application/javascript"]],
-    ["/preview-assets/chat.js",["ui-chat.js","application/javascript"]],
-    ["/preview-assets/project-brain.svg",["../ui/assets/project-brain.svg","image/svg+xml"]],
-    ["/preview-assets/project-brain-favicon.svg",["../ui/assets/project-brain-favicon.svg","image/svg+xml"]],
-    ["/preview-assets/project-brain-favicon.png",["../ui/assets/project-brain-favicon.png","image/png"]]
+    ["/preview-assets/shell.css",["ui/assets/ui-shell.css","text/css"]],
+    ["/preview-assets/preview.css",["ui/assets/ui-preview.css","text/css"]],
+    ["/preview-assets/style.css",["ui/assets/style.css","text/css"]],
+    ["/preview-assets/app-header.css",["ui/assets/app-header.css","text/css"]],["/preview-assets/researcher-settings.css",["ui/assets/researcher-settings.css","text/css"]],["/preview-assets/gridjs.css",["ui/assets/vendor/gridjs/mermaid.min.css","text/css"]],["/preview-assets/gridjs.js",["ui/assets/vendor/gridjs/gridjs.umd.js","application/javascript"]],["/preview-assets/marked.js",["ui/assets/vendor/marked.min.js","application/javascript"]],["/preview-assets/dompurify.js",["ui/assets/vendor/dompurify.min.js","application/javascript"]],["/preview-assets/mermaid.js",["ui/assets/vendor/mermaid.min.js","application/javascript"]],
+    ["/preview-assets/auth.css",["ui/assets/ui-auth.css","text/css"]],
+    ["/preview-assets/components.js",["ui/assets/ui-components.js","application/javascript"]],
+    ["/preview-assets/chat.js",["ui/assets/ui-chat.js","application/javascript"]],
+    ["/preview-assets/project-brain.svg",["ui/assets/project-brain.svg","image/svg+xml"]],
+    ["/preview-assets/project-brain-favicon.svg",["ui/assets/project-brain-favicon.svg","image/svg+xml"]],
+    ["/preview-assets/project-brain-favicon.png",["ui/assets/project-brain-favicon.png","image/png"]]
    ]);
    const shared=previewFiles.get(req.url);
    const asset=shared?{type:shared[1],read:()=>fs.readFileSync(path.join(assetRoot,shared[0]),shared[1]==="image/png"?undefined:"utf8")}:hostedAssetResolver?.(req.url);

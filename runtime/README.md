@@ -174,3 +174,16 @@ owner routes do not load either extension and unsupported administrator
 URLs remain inaccessible. No shared history, profile, local settings or
 provider selection logic has changed. Include this extension only in the
 hosted release allowlist.
+
+## Neutral shared Chat UI
+
+The shared Chat template `ui/ui-chat.html`, controller
+`ui/assets/ui-chat.js`, and preview stylesheet `ui/assets/ui-preview.css`
+are relocated byte-for-byte. Shared asset resolution is now project-rooted
+and no longer requires the historical demo directory. Browser URLs,
+existing Shoelace components, selected-source controls and hosted single
+source behavior remain unchanged. The hosted renderer loads the same
+neutral Chat template after its existing authorization checks. About's
+shared attestation requires the new exact template/controller paths;
+the old paths are not accepted or retained. Replace all three source
+paths in both profile release allowlists.

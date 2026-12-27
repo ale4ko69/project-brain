@@ -21,7 +21,7 @@ function createHostedPageRenderer({auth,adminApi,guestObservability,originalLogi
    if(req.url==="/login"&&identity)return redirect("/");
    const pageMap={"/admin":"ui-admin.html","/dashboard":"ui-dashboard.html","/researcher":"ui-researcher.html","/researcher-stats":"ui-researcher-stats.html"};
    if(adminPage&&req.url!=="/admin"&&!adminApi)return send(503,{error:"Administration unavailable"});
-   const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"ui-chat.html":"ui-login.html");
+   const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"../ui/ui-chat.html":"ui-login.html");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
    try{const html=fs.readFileSync(path.join(__dirname,file),"utf8");return send(200,publicInfo.renderShell(html),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}

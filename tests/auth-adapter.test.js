@@ -147,7 +147,7 @@ test("original GitHub visual snapshot private opt-in only; no scripts; OTP login
 });
 test("admin page shares original chat shell, styles and sidebar collapse",async()=>{
  const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
- const read=name=>fs.readFileSync(path.join(__dirname,"../demo",name),"utf8");
+ const read=name=>fs.readFileSync(path.join(__dirname,name==="ui-chat.html"?"../ui":name==="ui-chat.js"?"../ui/assets":"../demo",name),"utf8");
  const chat=read("ui-chat.html"),admin=read("ui-admin.html");
  const aside=s=>s.match(/<aside[\s\S]*?<\/aside>/)[0].replace(' aria-current="page"',"");
  const header=s=>s.match(/<div class="db-topbar chat-header">[\s\S]*?<div class="db-topbar-actions chat-header-actions">[\s\S]*?<\/div>\s*<\/div>/)[0].replace('id="chatHeaderTitle">Invitations','id="chatHeaderTitle">Chat').replace(' aria-current="page"','').replace(' style="visibility:hidden" aria-hidden="true" inert','');
@@ -167,7 +167,7 @@ test("admin page shares original chat shell, styles and sidebar collapse",async(
 });
 test("original Quick Hints and Help are available with public Fabric prompts; admin search hidden without layout changes",()=>{
  const fs=require("node:fs"),path=require("node:path");
- const read=n=>fs.readFileSync(path.join(__dirname,"../demo",n),"utf8");
+ const read=n=>fs.readFileSync(path.join(__dirname,n==="ui-chat.html"?"../ui":n==="ui-chat.js"?"../ui/assets":"../demo",n),"utf8");
  const chat=read("ui-chat.html"),admin=read("ui-admin.html"),js=read("ui-chat.js");
  assert(chat.includes('id="btnQuickHints" aria-expanded="false"'));
  assert(!chat.includes('id="btnQuickHints" disabled'));
@@ -196,14 +196,14 @@ test("source viewer HTTP route requires OTP session and CSRF, checks ref after a
  assert.equal((await request(headers,"../private")).status,404);assert.equal((await request(headers)).status,200);
 });
 test("profile and Help dialogs do not fabricate editable identity or append help into conversation",()=>{
- const fs=require("node:fs"),path=require("node:path"),read=n=>fs.readFileSync(path.join(__dirname,"../demo",n),"utf8");
+ const fs=require("node:fs"),path=require("node:path"),read=n=>fs.readFileSync(path.join(__dirname,n==="ui-chat.html"?"../ui":n==="ui-chat.js"?"../ui/assets":"../demo",n),"utf8");
  const html=read("ui-chat.html"),js=read("ui-chat.js");
  assert(html.includes('id="profileDialog"'));assert(html.includes('id="profileAnswerMode"'));assert(html.includes("AI answer (not configured)"));
  assert(html.includes('id="helpDialog"'));assert(js.includes('async function showHelp(){const dialog=el("helpDialog");if(dialog){await customElements.whenDefined("sl-dialog");if(!dialog.open)dialog.show();}}'));
  assert(html.includes('id="sourceViewer"'));assert(js.includes('text.textContent=String(result.text||"")'));
 });
 test("Project Brain uses one new neutral logo and compatible favicon across public pages",async()=>{
- const fs=require("node:fs"),path=require("node:path"),read=n=>fs.readFileSync(path.join(__dirname,"../demo",n),"utf8");
+ const fs=require("node:fs"),path=require("node:path"),read=n=>fs.readFileSync(path.join(__dirname,n==="ui-chat.html"?"../ui":n==="ui-chat.js"?"../ui/assets":"../demo",n),"utf8");
  for(const name of ["ui-chat.html","ui-admin.html","ui-dashboard.html","ui-researcher.html","ui-researcher-stats.html","ui-login.html","ui-preview.html"]){
   const html=read(name);assert(html.includes("Project Brain"));assert(html.includes("/preview-assets/project-brain.svg"));assert(html.includes("/preview-assets/project-brain-favicon.svg"));assert(!html.includes("/preview-assets/man-brain.png"));assert(!html.includes("/preview-assets/favicon.png"));
  }
@@ -230,7 +230,7 @@ test("original Shoelace components have strict static closure and hoisted source
  const fs=require("node:fs"),path=require("node:path"),root=path.join(__dirname,"../ui/assets/vendor/shoelace"),allowed=require("../runtime/shoelace-assets.json");
  for(const file of allowed){assert(fs.existsSync(path.join(root,file)));assert(!file.includes(".."));}
  assert(allowed.includes("components/select/select.js"));assert(allowed.includes("components/dialog/dialog.js"));assert(allowed.includes("themes/dark.css"));
- const source=fs.readFileSync(path.join(__dirname,"../demo/ui-researcher.html"),"utf8"),chat=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.html"),"utf8");
+ const source=fs.readFileSync(path.join(__dirname,"../demo/ui-researcher.html"),"utf8"),chat=fs.readFileSync(path.join(__dirname,"../ui/ui-chat.html"),"utf8");
  assert(source.includes('<sl-select id="sourceSelect"'));assert(source.includes('hoist disabled'));assert(!source.includes('<select id="sourceSelect"'));
  assert(chat.includes('<sl-dialog id="profileDialog"'));assert(chat.includes('<sl-dialog id="helpDialog"'));assert(chat.includes('<sl-dialog id="sourceViewer"'));
  const {createHandler}=require("../demo"),handler=createHandler({token:"a".repeat(64),knowledge:{}});
@@ -288,15 +288,15 @@ test("resend switches remote challenge, refreshes cookie TTL, and verifies only 
 
 
 test("AI answer defaults when available; explicit retrieval choice remains and fallback is labeled",()=>{
- const js=require("node:fs").readFileSync(require("node:path").join(__dirname,"../demo/ui-chat.js"),"utf8");
+ const js=require("node:fs").readFileSync(require("node:path").join(__dirname,"../ui/assets/ui-chat.js"),"utf8");
  const match=js.match(/try\{const saved=sessionStorage\.getItem\("ai-brain\.answer-mode"\);answerMode=aiAvailable&&\(localWorkspace\?saved==="ai":saved!=="retrieval"\)\?"ai":"retrieval";\}catch\{answerMode=aiAvailable&&!localWorkspace\?"ai":"retrieval";\}/);
  assert(match);const choose=(aiAvailable,saved,localWorkspace=false)=>{let answerMode="retrieval";const sessionStorage={getItem:()=>saved};eval(match[0]);return answerMode;};
  assert.equal(choose(true,null),"ai");assert.equal(choose(true,"retrieval"),"retrieval");assert.equal(choose(false,"ai"),"retrieval");assert.equal(choose(true,null,true),"retrieval");assert.equal(choose(true,"ai",true),"ai");assert.equal(choose(true,"retrieval",true),"retrieval");assert.equal(choose(false,"ai",true),"retrieval");assert(js.includes("AI provider unavailable. Showing knowledge retrieval instead."));assert(js.includes("AI allowance exhausted. Showing knowledge retrieval instead."));
 });
-test("current-chat Markdown download preserves raw safe answer and citation paths",()=>{const {chatMarkdown}=require("../demo/ui-chat");const markdown=chatMarkdown({chat:{title:"Fixture"},turns:[{question:"How?",result:{answer:"**Grounded**",citations:[{path:"ai-agent-fabric/README.md"}]}}]});assert.match(markdown,/## Question\n\nHow\?/);assert(markdown.includes("**Grounded**"));assert(markdown.includes("- ai-agent-fabric/README.md"));});
+test("current-chat Markdown download preserves raw safe answer and citation paths",()=>{const {chatMarkdown}=require("../ui/assets/ui-chat");const markdown=chatMarkdown({chat:{title:"Fixture"},turns:[{question:"How?",result:{answer:"**Grounded**",citations:[{path:"ai-agent-fabric/README.md"}]}}]});assert.match(markdown,/## Question\n\nHow\?/);assert(markdown.includes("**Grounded**"));assert(markdown.includes("- ai-agent-fabric/README.md"));});
 
 test("static Python Sources panel renders distinct typed labels, coverage and only exact citation-scoped source viewer actions",()=>{
- const {renderSymbolRelations}=require("../demo/ui-chat"),ref="a".repeat(40),a="fixture/src/a.py",b="fixture/src/b.py",citations=[{path:a,ref},{path:b,ref},{path:"fixture/src/stale.py",ref:"b".repeat(40)}];
+ const {renderSymbolRelations}=require("../ui/assets/ui-chat"),ref="a".repeat(40),a="fixture/src/a.py",b="fixture/src/b.py",citations=[{path:a,ref},{path:b,ref},{path:"fixture/src/stale.py",ref:"b".repeat(40)}];
  const fact={source:a,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target:b,targetSymbol:"target",targetLine:1,kind:"python-static-call",ref};
  const inheritance={...fact,sourceSymbol:"Child",targetSymbol:"Parent",kind:"python-static-inheritance",line:6};
  const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items);},addEventListener(type,fn){assert.equal(type,"click");this.click=fn;}}),opened=[];

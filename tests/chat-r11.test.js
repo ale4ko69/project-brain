@@ -37,7 +37,7 @@ test("300+ private raw provider deltas do not introspect; only validated section
 });
 
 test("browser NDJSON consumer exposes only real stages, bounded sections, terminal result and elapsed clock",async()=>{
- const {readChatResponse,previewText,elapsedLabel}=require("../demo/ui-chat");
+ const {readChatResponse,previewText,elapsedLabel}=require("../ui/assets/ui-chat");
  const enc=new TextEncoder();let controller,notified,finished=false;
  const signal=new AbortController(),events=[];
  const response=new Response(new ReadableStream({start(c){controller=c;}}),{headers:{"Content-Type":"application/x-ndjson"}});
@@ -53,7 +53,7 @@ test("browser NDJSON consumer exposes only real stages, bounded sections, termin
  assert.equal(complete.result.answer,"Compatible complete");
 });
 test("browser stream disconnect and Stop discard unfinished response; saved recovery only matches exact request",async()=>{
- const {readChatResponse,savedTurn}=require("../demo/ui-chat");let controller,cancelled=false,sectionReady;
+ const {readChatResponse,savedTurn}=require("../ui/assets/ui-chat");let controller,cancelled=false,sectionReady;
  const response=new Response(new ReadableStream({start(c){controller=c;},cancel(){cancelled=true;}}),{headers:{"Content-Type":"application/x-ndjson"}});
  const signal=new AbortController(),ready=new Promise(resolve=>sectionReady=resolve),pending=readChatResponse(response,{signal:signal.signal,onSection:sectionReady});
  controller.enqueue(new TextEncoder().encode(JSON.stringify({type:"section",text:"partial only"})+"\n"));await ready;signal.abort();await assert.rejects(pending,/cancelled|Incomplete/);assert(cancelled);
@@ -64,8 +64,8 @@ test("browser stream disconnect and Stop discard unfinished response; saved reco
 });
 
 test("actual local composer DOM controller stops, removes ephemeral preview and recovers lost final without resubmission",async()=>{
- const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),{readChatResponse,previewText,savedTurn,elapsedLabel,chatStages}=require("../demo/ui-chat");
- const source=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.js"),"utf8"),start=source.indexOf(' const stopButton=el("btnStop")'),end=source.indexOf(' input.addEventListener("keydown"',start);
+ const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),{readChatResponse,previewText,savedTurn,elapsedLabel,chatStages}=require("../ui/assets/ui-chat");
+ const source=fs.readFileSync(path.join(__dirname,"../ui/assets/ui-chat.js"),"utf8"),start=source.indexOf(' const stopButton=el("btnStop")'),end=source.indexOf(' input.addEventListener("keydown"',start);
  assert(start>0&&end>start);
  const nodes=[],handlers={},renders=[],queries=[],urls=[],lookup=[],intervals=[];let transport,committed=null,now=1000,cancelled=0;
  function element(tag,cls="",text=""){
