@@ -10,16 +10,16 @@ const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");
 const PATHS=new Set(["/settings","/local/settings/get","/local/settings/save","/local-assets/settings.js","/local-assets/settings.css"]);
 const publicInfo=createPublicInfo("production");
 const roleLabels={chat:"Chat",researcher:"Researcher"};
-function safeSettings(all,chatCapability=null,researcherCapability=null){
+function safeSettings(all,chatCapability=null,researcherCapability=null,researcherWorker=null){
  const out={};
  for(const role of Object.keys(roleLabels)){
   const {available,...details}=all[role];
   const capability=role==="chat"?chatCapability:researcherCapability;
-  out[role]={...details,configurationComplete:available===true,runtimeEnabled:capability?.available===true,externallyVerified:false,...(capability?.available===true?{remainingRequests:capability.remainingRequests,tokenBudgetAvailable:capability.tokenBudgetAvailable}:{})};
+  out[role]={...details,configurationComplete:available===true,runtimeEnabled:capability?.available===true,externallyVerified:false,...(role==="researcher"?{scheduleWorkerEnabled:researcherWorker?.enabled===true,scheduleWorkerState:researcherWorker?.state||"disabled"}:{}),...(capability?.available===true?{remainingRequests:capability.remainingRequests,tokenBudgetAvailable:capability.tokenBudgetAvailable}:{})};
  }
  return out;
 }
-function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth=null,runtimeDir,env=process.env,workloads=null,chat=null,researcher=null}={}){
+function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth=null,runtimeDir,env=process.env,workloads=null,chat=null,researcher=null,researcherWorker=null}={}){
  const security=createAuthHttp({adapter:auth});
  workloads=workloads||createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
  function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.email==null&&identity.subject===auth.getAdminSubject();}
@@ -28,7 +28,7 @@ function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth
   const health=vectorHealth?await vectorHealth():{status:vectorMode==="disabled"?"disabled":"unavailable",mode:vectorMode};
   if(!durableOwner(identity))throw Error("Administrator required");
   const state=knowledge.checkpoint.get(source.slug),manifest=knowledge.indexManifest?.(source.slug);
-  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity),researcher?.capability(authInput)),source:{kind:source.kind==="local-folder"?"local-folder":"git",slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health,indexChanges:manifest?.ref===source.ref?{baselineAvailable:manifest.baselineAvailable,counts:manifest.counts,fileCount:manifest.fileCount,ftsDelta:manifest.ftsDelta,graphParse:manifest.graphParse}:null},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
+  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity),researcher?.capability(authInput),researcherWorker?.status()),source:{kind:source.kind==="local-folder"?"local-folder":"git",slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health,indexChanges:manifest?.ref===source.ref?{baselineAvailable:manifest.baselineAvailable,counts:manifest.counts,fileCount:manifest.fileCount,ftsDelta:manifest.ftsDelta,graphParse:manifest.graphParse}:null},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
  }
  async function readJson(req){
   if(req.headers["content-type"]!=="application/json")throw Error("JSON required");

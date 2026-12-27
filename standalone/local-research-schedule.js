@@ -71,8 +71,9 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
   const remaining=r.remaining-count;
   db.prepare("UPDATE local_research_schedules SET next_due=?,remaining=?,state=?,reason=? WHERE id=? AND version=?").run(r.next_due+count*r.interval_ms,remaining,remaining===0?"exhausted":"active",reason,r.id,r.version);
  }
- async function tick(){
+ async function tick({signal}={}){
   if(!workerEnabled)return {status:"disabled"};
+  if(signal?.aborted)return {status:"stopped"};
   if(active)return {status:"busy"};
   // A durable in-flight claim may have reached the provider before a crash.
   // Never replay it or start another until explicit stopped-worker recovery.
@@ -97,10 +98,11 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
    db.prepare("UPDATE local_research_schedules SET next_due=?,remaining=remaining-1,reason=NULL WHERE id=?").run(due.next_due+due.interval_ms,due.id);
   });
   active={scheduleId:due.id,controller};
+  const dispatchSignal=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
   const authorize=()=>{
    try{
     const fresh=row(due.id),run=db.prepare("SELECT state,lease FROM local_research_schedule_runs WHERE id=?").get(runId);
-    return !controller.signal.aborted&&fresh.version===due.version&&fresh.state==="active"&&run?.state==="running"&&run.lease===lease&&!validate(fresh).reason&&valid.prepared.isCurrent();
+    return !dispatchSignal.aborted&&fresh.version===due.version&&fresh.state==="active"&&run?.state==="running"&&run.lease===lease&&!validate(fresh).reason&&valid.prepared.isCurrent();
    }catch{return false;}
   };
   function linkedJob(id){
@@ -127,7 +129,7 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
    // The dispatcher is trusted runtime code, not user input. It must use
    // the same Researcher ledger reservation and authorize at dispatch and
    // atomic artifact commit. No arbitrary task or credentials are passed.
-   const result=await execute(Object.freeze({scheduleId:due.id,occurrenceId:runId,owner:due.owner,source:slug,ref,path:due.path,evidenceHash:due.evidence_hash,provider:due.provider,model:due.model,workloadVersion:due.workload_version}),{authorize,signal:controller.signal,prepared:valid.prepared,commitCompleted});
+   const result=await execute(Object.freeze({scheduleId:due.id,occurrenceId:runId,owner:due.owner,source:slug,ref,path:due.path,evidenceHash:due.evidence_hash,provider:due.provider,model:due.model,workloadVersion:due.workload_version}),{authorize,signal:dispatchSignal,prepared:valid.prepared,commitCompleted});
    const saved=committed();
    if(saved?.state==="complete"&&ID.test(saved.job_id||"")){state="complete";reason=null;jobId=saved.job_id;}
    else if(!authorize()){state="cancelled";reason="CANCELLED";}
@@ -137,7 +139,7 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
   }catch(e){
    const saved=committed();
    if(saved?.state==="complete"&&ID.test(saved.job_id||"")){state="complete";reason=null;jobId=saved.job_id;}
-   else if(controller.signal.aborted||!authorize()){state="cancelled";reason="CANCELLED";}
+   else if(dispatchSignal.aborted||!authorize()){state="cancelled";reason="CANCELLED";}
    else if(safeReason.has(e?.code))reason=e.code;
   }
   finally{

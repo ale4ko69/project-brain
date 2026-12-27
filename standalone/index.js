@@ -10,7 +10,8 @@ const {createProjectSettings}=require("./project-settings");
 const {createLocalSmtpSettings}=require("../shared/local-smtp-settings"),{createSmtpSettingsHttp}=require("./smtp-settings-http");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {createLocalChat}=require("./local-chat");
-const {createLocalResearcher}=require("./local-researcher"),{createResearcherHttp}=require("./researcher-http");
+const {createScheduledResearcherRuntime}=require("./scheduled-researcher-runtime"),{createResearcherHttp}=require("./researcher-http");
+const {createResearcherWorker}=require("./researcher-worker");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 function canonicalDirectory(dir){
@@ -53,16 +54,16 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport,requireInstallerConfig=false}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport,requireInstallerConfig=false,schedulerEnabled=process.env.PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED==="true",schedulerClock=()=>new Date(),schedulerTimers={}}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
  const {assertNoRepinJournal,assertCurrentFolderConfig}=require("./folder-repin");assertNoRepinJournal(runtimeDir);
  let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
  verifyVendor();
  const lock=path.join(runtimeDir,".workspace.lock"),fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
- let db,server,closed=false;
+ let db,server,worker,closed=false;
  async function close(){
   if(closed)return;closed=true;
-  try{if(server?.listening)await new Promise(resolve=>server.close(resolve));}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
+  try{await Promise.all([worker?.stop(),server?.listening?new Promise(resolve=>server.close(resolve)):null]);}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
  }
  try{
   assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});
@@ -85,9 +86,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
-  const researcher=createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref});
-  const researcherHttp=createResearcherHttp({auth,researcher,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
-  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher});
+  const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
+  worker=createResearcherWorker({enabled:schedulerEnabled,schedules,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
+  const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
+  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher,researcherWorker:worker});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
@@ -102,6 +104,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});
+  worker.start();
   return {close,origin:config.origin,sourceSlug:source.slug,sourceRef:source.ref,vectorMode:vector.mode};
  }catch(e){await close();throw e;}
 }

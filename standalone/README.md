@@ -263,3 +263,26 @@ acknowledge the possible cost and Run. Review the durable job stage or cancel
 a running job; completed notes are private generated artifacts with source
 citations, not updates to the approved source index. Nothing is automatically
 scheduled or rerun after restart. Manual execution is verified with synthetic provider responses, not a live paid provider. See [Researcher](../docs/researcher.md).
+
+### Optional scheduled Researcher worker (off by default)
+
+A fresh workspace has no schedules and no background model worker. Configure
+the independent Researcher provider and budget, then use the Researcher page
+to explicitly approve an exact indexed file/revision, interval and finite
+occurrence count, acknowledging possible provider cost. Saving an approval
+does not contact the provider.
+
+To opt in as trusted local operator, stop the existing workspace, then start
+with the same private config and explicit process environment:
+
+```sh
+PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED=true npm run start:local -- /absolute/private/runtime/config.json
+```
+
+Omit that variable (or set it to false) to start with scheduled ticks disabled.
+Only the actual locked workspace worker can dispatch approved due occurrences;
+the browser cannot trigger a worker tick. Pause a schedule from the
+password-protected Researcher page. Shutdown aborts and waits for the active
+tick before closing the database. Missed intervals are skipped, uncertain
+occurrences require explicit stopped-worker recovery, and any new schedule
+requires fresh owner approval. See [Researcher](../docs/researcher.md).
