@@ -14,3 +14,4 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [Third-party notices](third-party.md)
 
 - [Development restoration specification](development-restoration.md)
+- [MCP component and tested setup](../mcp/README.md)

@@ -35,6 +35,10 @@ Docker, Git and an ingress proxy are independently installed infrastructure, not
 
 See the [complete observed embedding dependency inventory](third-party-dependencies.md), including declared package licenses and missing standalone notices.
 
+## Optional MCP adapter
+
+The separate [MCP component](../mcp/README.md) pins the official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 1.32.3 (MIT) and [Zod](https://github.com/colinhacks/zod) 4.6.7 (MIT). The package lock records independently installed transitive dependencies, exact versions, integrity hashes and declared licenses. The source artifact does not bundle the dependency tree; retain all original installed notices, and reconcile dependency attribution before redistributing a built MCP package. The local stdio fixture is testing only, not a deployed endpoint.
+
 ## Retained local manifests and historical assets
 
 The local development manifests define better-sqlite3, dotenv, Express, express-session, session-file-store and ws. An older embedding experiment declares @xenova/transformers 2.17.2 and Express. These declarations are not the active backend or embedding worker dependency inventory. Retained Apache ECharts, Lucide, Popper and Tippy assets are not included in the proposed current runtime allowlist. Any future restoration or redistribution requires a fresh dependency and provenance review. Keep original notices wherever their corresponding artifacts are included.
