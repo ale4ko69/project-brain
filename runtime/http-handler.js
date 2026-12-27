@@ -6,7 +6,7 @@ const {createHash,timingSafeEqual}=require("node:crypto");
 const {LOCAL_OWNER_METHOD}=require("../shared/local-owner-auth");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createAuthHttp}=require("../demo/auth-http");
-const {safeText,containsCredential}=require("../demo/history");
+const {safeText,containsCredential}=require("./history");
 const {createPublicInfo}=require("./public-info");
 // Shared browser assets remain at their historical locations until a separate
 // migration. Only the existing fixed route map / pinned Shoelace list resolves

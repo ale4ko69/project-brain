@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {DatabaseSync}=require("node:sqlite");
-const {createDemoProfiles}=require("../demo/profiles");
+const {createDemoProfiles}=require("../runtime/profiles");
 const admin={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",email:"admin@example.invalid"};
 const guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"};
 test("profile preferences persist by verified subject; cannot mutate permissions, email or another subject",()=>{

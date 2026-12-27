@@ -27,17 +27,14 @@
 !/demo/auth-http.js
 !/demo/benchmark.js
 !/demo/bge-worker.mjs
-!/demo/chat-import.js
 !/demo/chat.js
 !/demo/config-env.js
 !/demo/guest-observability.js
-!/demo/history.js
 !/demo/index.js
 !/demo/instructions-policy.js
 !/demo/invitations.js
 !/demo/knowledge.js
 !/demo/notifications.js
-!/demo/profiles.js
 !/demo/provider-budget.js
 !/demo/provider-settings.js
 !/demo/researcher-enrichment.js
@@ -46,7 +43,6 @@
 !/demo/semantic.js
 !/demo/shoelace-assets.json
 !/demo/source-policy.js
-!/demo/stream-protocol.js
 !/demo/ui-admin-observability.js
 !/demo/ui-admin.html
 !/demo/ui-admin.js
@@ -238,6 +234,10 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/history.js
+!/runtime/profiles.js
+!/runtime/chat-import.js
+!/runtime/stream-protocol.js
 !/runtime/fts.js
 !/runtime/graph-search.js
 !/runtime/graph-symbols.py

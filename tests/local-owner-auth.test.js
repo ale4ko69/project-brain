@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http");
 const {DatabaseSync}=require("node:sqlite");
 const {initializeLocalOwner,rotateLocalOwnerKey,createLocalOwnerAuth,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
-const {createAuthHttp}=require("../demo/auth-http"),{createDemoProfiles}=require("../demo/profiles"),{createDemoHistory}=require("../demo/history");
+const {createAuthHttp}=require("../demo/auth-http"),{createDemoProfiles}=require("../runtime/profiles"),{createDemoHistory}=require("../runtime/history");
 const posix=process.platform!=="win32"&&typeof process.getuid==="function";
 const origin="http://127.0.0.1:18080";
 const idFrom=cookie=>cookie.split(";")[0].split("=")[1];

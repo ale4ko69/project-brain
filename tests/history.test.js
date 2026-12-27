@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
-const {createDemoHistory}=require("../demo/history");
+const {createDemoHistory}=require("../runtime/history");
 const {createHandler}=require("../demo");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222"};
 const ref="a".repeat(40);
@@ -95,4 +95,16 @@ test("local opt-in typed Python relation history only accepts current-scope cite
   const saved=local.append(owner,chat.id,randomUUID(),"q","retrieval",result);assert.deepEqual(saved.symbolRelations,[{...fact,ref}]);assert.deepEqual(saved.symbolRelationCoverage,result.symbolRelationCoverage);
   const host=createDemoHistory(hostedDb),hostChat=host.create(owner),h=host.append(owner,hostChat.id,randomUUID(),"q","retrieval",result);assert.equal(h.symbolRelations,undefined);
  }finally{db.close();hostedDb.close();}
+});
+
+test("shared history, profiles, private import and stream parser use neutral runtime paths",()=>{
+ const fs=require("node:fs"),path=require("node:path"),root=path.resolve(__dirname,"..");
+ assert.equal(typeof require("../runtime/history").createDemoHistory,"function");
+ assert.equal(typeof require("../runtime/profiles").createDemoProfiles,"function");
+ assert.equal(typeof require("../runtime/chat-import").parseChatImport,"function");
+ assert.equal(typeof require("../runtime/stream-protocol").readGroundedSse,"function");
+ for(const name of ["history.js","profiles.js","chat-import.js","stream-protocol.js"]){
+  assert(fs.statSync(path.join(root,"runtime",name)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",name)));
+ }
 });

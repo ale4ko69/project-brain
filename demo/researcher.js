@@ -19,7 +19,7 @@ function createDemoResearcher({db,knowledge,env={},request=fetch,clock=()=>new D
   return env.RESEARCHER_AI_API_KEY;
  }});providerFor(env.RESEARCHER_AI_MODEL);
  async function analyze(question,{operatorApproved=false,signal,sourceAllowed=()=>true,indexedFile=null}={}){
-  if(require("./history").containsCredential(question))throw Error("Remove credentials before submitting a question");
+  if(require("../runtime/history").containsCredential(question))throw Error("Remove credentials before submitting a question");
   if(!sourceAllowed()||operatorApproved!==true||typeof question!=="string"||!question.trim()||question.length>980)throw Error("Explicit manual Researcher analysis required");
   const chosenModel=models.current("researcher");if(!chosenModel.model)throw Error("Researcher model unavailable");const before=knowledge.checkpoint.get(slug);
   if(before?.state!=="ready")throw Error("Approved source unavailable");

@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
-const {createSourcePolicy}=require("../demo/source-policy"),{createDemoHistory}=require("../demo/history"),{createHandler}=require("../demo/index");
+const {createSourcePolicy}=require("../demo/source-policy"),{createDemoHistory}=require("../runtime/history"),{createHandler}=require("../demo/index");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",email:"owner@example.invalid"},guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"},guest2={...guest,subject:"33333333-3333-4333-8333-333333333333"};
 const slug="ai-agent-fabric",ref="a".repeat(40);
 function fixture(){
