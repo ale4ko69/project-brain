@@ -319,10 +319,43 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  }
  return Object.freeze({authorize,available});
 }
+/** Read-only local owner inventory. No migration, source path read, vector
+ * request or index mutation. Activation status describes configured ACL only,
+ * not runtime selected-source health. */
+function readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespace,session,knowledge}={}){
+ const owner=readLocalOwnerBinding({directory:config.runtimeDir});
+ if(!owner.passwordConfigured||session?.subject!==owner.subject||session.generation!==owner.generation||workspaceBindingIdentity(config,owner.subject)!==workspaceIdentity)throw fail("Verified runtime owner required");
+ const workspace=JSON.parse(privateFile(config.runtimeDir,"workspace.json",1024).toString("utf8"));
+ if(!keys(workspace,"version,identity,namespace")||workspace.version!==1||workspace.identity!==workspaceIdentity||workspace.namespace!==workspaceNamespace)throw fail("Runtime source binding unavailable");
+ const authority={owner,config,workspace},registered=hasTable(db,"local_source_registry"),metaPresent=hasTable(db,"local_source_registry_meta");
+ if(registered!==metaPresent)throw fail("Source registry metadata unavailable");
+ const primaryIndex=(()=>{try{return published(db,config.source);}catch{return null;}})();
+ const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+ function indexDetails(slug,ref,status){
+  if(status!=="ready")return {indexedFileCount:null,indexChanges:null};
+  const manifest=knowledge.indexManifest?.(slug);if(manifest?.ref!==ref)return {indexedFileCount:null,indexChanges:null};
+  const counts=manifest.counts&&Object.fromEntries(["added","modified","removed","renamed","unchanged"].map(k=>[k,count(manifest.counts[k])]));
+  return {indexedFileCount:count(manifest.fileCount),indexChanges:counts?{baselineAvailable:manifest.baselineAvailable===true,counts}:null};
+ }
+ const primary={id:null,slug:config.source.slug,label:config.source.slug,kind:sourceKind(config.source),state:"primary",serving:true,indexStatus:primaryIndex?"ready":"unavailable",indexMode:modeLabel(config.vector.mode),selectedAccess:"primary-only",ref:config.source.ref,branch:null,branchState:sourceKind(config.source)==="git"?"unknown":"not-applicable",fileCount:primaryIndex?.count??null};
+ let candidates=[];
+ if(registered){
+  const meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get(),rows=allRows(db),bound=rows.find(r=>r.state==="primary");
+  if(meta?.format!==1||meta.workspace_identity!==workspaceIdentity||meta.owner_subject!==owner.subject||!bound||!equal(workspaceSourceIdentity(bound.source),workspaceSourceIdentity(config.source)))throw fail("Source registry belongs to a different workspace or owner");
+  if(bound.source.ref===config.source.ref&&primaryIndex&&(bound.source_digest!==primaryIndex.digest||bound.file_count!==primaryIndex.count))throw fail("Primary registry manifest mismatch");
+  primary.id=bound.id;primary.label=bound.display_label;primary.branch=bound.branch_name;primary.branchState=bound.branch_kind;
+  candidates=rows.filter(r=>r.state!=="primary").map(row=>{
+   let view;
+   try{view=publicRow(db,row,authority);}catch{view={id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:false,indexStatus:row.state==="disabled"?"disabled":indexEvidence(db,row),indexMode:"unverified",selectedAccess:row.state==="disabled"?"disabled":"invalidated",ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
+   return {...view,...indexDetails(view.slug,view.ref,view.indexStatus)};
+  });
+ }else if(hasTable(db,ACTIVATION))throw fail("Unbound source registry activation metadata");
+ return {registryStatus:registered?"initialized":"not-initialized",workspaceVectorMode:modeLabel(config.vector.mode),mutationMode:"stopped-terminal-only",selectedAvailability:"not-checked",sources:[{...primary,...indexDetails(primary.slug,primary.ref,primary.indexStatus)},...candidates]};
+}
 async function main(){
  process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate"].includes(op)||["disable","index","activate","deactivate"].includes(op)&&!slug||!["disable","index","activate","deactivate"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable -- <config.json> <slug>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:m=>process.stdout.write(m+"\n")};
  try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
