@@ -63,9 +63,10 @@ function createPrimaryHistoryFacade({db,auth,config,workspaceIdentity,lockFd,sel
   const proof=selectedProof(input,sourceId,ref);if(!proof)throw Error("Selected source unavailable");
   selectedContexts.set(identity,{input,proof,generation:verified.generation});
   const scoped=store.forSource({sourceId,ref});
-  const current=()=>Boolean(authorize(identity,{sourceId,ref}));
+  const access=()=>authorize(identity,{sourceId,ref});
+  const current=()=>Boolean(access());
   const execute=(method,...args)=>{if(!methods.includes(method)||!current())throw Error("Selected source unavailable");const result=scoped[method](identity,...args);if(!current())throw Error("Selected source unavailable");return result;};
-  return Object.freeze({source:publicSource(proof),current,execute});
+  return Object.freeze({source:publicSource(proof),current,execute,access,identity});
  }
  return Object.freeze({...Object.fromEntries(methods.map(name=>[name,(identity,...args)=>get(identity)[name](identity,...args)])),availableSelected,openSelected});
 }
