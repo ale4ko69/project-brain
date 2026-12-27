@@ -28,7 +28,8 @@ function relativeModule(row,module,level,allPaths){
 }
 function createGraphSearch(db){
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS demo_graph_search USING fts5(slug UNINDEXED,ref UNINDEXED,file_path UNINDEXED,name,kind UNINDEXED,signature,terms,line UNINDEXED,end_line UNINDEXED); CREATE TABLE IF NOT EXISTS demo_graph_search_state(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,entries INTEGER NOT NULL,python_parsed INTEGER NOT NULL,python_skipped INTEGER NOT NULL,files INTEGER NOT NULL,version INTEGER NOT NULL CHECK(version=1)); CREATE TABLE IF NOT EXISTS demo_graph_search_edges(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,target,kind));");
- function ensure(slug,ref,scope){
+ function ensure(slug,ref,scope,{transactionManaged=false}={}){
+  if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true)throw Error("Explicit caller transaction required");
   const prior=db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
   if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n)return prior;
   const rows=db.prepare("SELECT w.path,w.title,w.content,w.teams FROM demo_graph_nodes n JOIN wiki_search w ON w.path=n.file_path WHERE n.slug=? ORDER BY w.path LIMIT ?").all(slug,MAX_FILES+1);
@@ -49,13 +50,13 @@ function createGraphSearch(db){
   }
   // Existing verified JS relative-import edges retained; no inferred calls.
   for(const e of db.prepare("SELECT source,target FROM demo_graph_edges WHERE slug=? LIMIT 5000").all(slug))if(paths.has(e.source)&&paths.has(e.target))edges.push({...e,kind:"relative-js-import"});
-  db.exec("BEGIN IMMEDIATE");try{
+  if(!transactionManaged)db.exec("BEGIN IMMEDIATE");try{
    db.prepare("DELETE FROM demo_graph_search WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search_edges WHERE slug=?").run(slug);
    const ins=db.prepare("INSERT INTO demo_graph_search(slug,ref,file_path,name,kind,signature,terms,line,end_line) VALUES(?,?,?,?,?,?,?,?,?)");
    for(const r of records)ins.run(slug,ref,r.file,r.name,r.kind,r.signature,r.terms,r.line,r.end);
    const add=db.prepare("INSERT OR IGNORE INTO demo_graph_search_edges VALUES(?,?,?,?,?)");for(const e of edges)add.run(slug,ref,e.source,e.target,e.kind);
-   db.prepare("INSERT INTO demo_graph_search_state VALUES(?,?,?,?,?,?,1) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,entries=excluded.entries,python_parsed=excluded.python_parsed,python_skipped=excluded.python_skipped,files=excluded.files,version=excluded.version").run(slug,ref,records.length,pythonParsed,pythonSkipped,ready.length);db.exec("COMMIT");
-  }catch(e){db.exec("ROLLBACK");throw e;}
+   db.prepare("INSERT INTO demo_graph_search_state VALUES(?,?,?,?,?,?,1) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,entries=excluded.entries,python_parsed=excluded.python_parsed,python_skipped=excluded.python_skipped,files=excluded.files,version=excluded.version").run(slug,ref,records.length,pythonParsed,pythonSkipped,ready.length);if(!transactionManaged)db.exec("COMMIT");
+  }catch(e){if(!transactionManaged)db.exec("ROLLBACK");throw e;}
   return db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
  }
  function search(slug,ref,question,scope,canRead){
@@ -76,7 +77,7 @@ function createGraphSearch(db){
   return {status:"ready",matches,edges,coverage:state};
  }
  function edgesForPaths(slug,ref,paths,canRead){const set=new Set(paths),out=[],seen=new Set();for(const p of set){for(const e of db.prepare("SELECT source,target,kind FROM demo_graph_search_edges WHERE slug=? AND ref=? AND (source=? OR target=?) ORDER BY source,target LIMIT 12").all(slug,ref,p,p)){const k=e.source+"|"+e.target+"|"+e.kind;if(set.has(e.source)&&set.has(e.target)&&canRead(e.source)&&canRead(e.target)&&!seen.has(k)){seen.add(k);out.push(e);if(out.length>=30)return out;}}}return out;}
- return {search,edgesForPaths};
+ return {search,edgesForPaths,reconcile:ensure};
 }
 function excerpt(row,ref,match,max=2000){const text=body(row,ref);if(text===null)return null;if(!match?.line)return row.content.slice(0,max);
  const lines=text.split("\n"),start=Math.max(0,match.line-4),end=Math.min(lines.length,Math.max(match.line+12,match.endLine||0),start+26);const prefix="Source ref: "+ref+"\nMatched source line "+match.line+" (bounded excerpt)\n\n";return prefix+lines.slice(start,end).join("\n").slice(0,max-prefix.length);}

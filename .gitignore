@@ -263,3 +263,6 @@
 !/shared/approved-folder-source.js
 !/tests/approved-folder-source.test.js
 !/docs/local-folder-source.md
+
+!/shared/local-index-manifest.js
+!/tests/local-atomic-index.test.js

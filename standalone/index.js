@@ -82,10 +82,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
    if(mailTransport)auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin,mailTransport});
   }catch{smtp=null;} // Optional email config must never prevent password startup.
   const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
-  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter}:{vectorDisabled:true});
+  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
   const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
-  if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
+  if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const researcher=createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref});
@@ -161,5 +161,5 @@ async function main(){
  console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
  for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
 }
-if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete semantic collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible semantic collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
+if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete local vector collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible local vector collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
 module.exports={startLocalWorkspace,initializeRuntime};

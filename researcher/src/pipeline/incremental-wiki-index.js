@@ -5,7 +5,8 @@ const {safeSlug}=require("./wiki-generator");
 // Atomic single-store FTS5 delta from a complete approved source snapshot.
 // This is not a cross-store/repository checkpoint; graph/vector reconciliation
 // must finish before the scheduler commits a repository-wide indexed ref.
-function updateWikiIndex(db,slug,pages,{complete=false}={}){
+function updateWikiIndex(db,slug,pages,{complete=false,transactionManaged=false,verifyExisting=false}={}){
+ if(typeof transactionManaged!=="boolean"||typeof verifyExisting!=="boolean"||transactionManaged&&db.isTransaction!==true)throw Error("Explicit caller transaction required");
  if(!safeSlug(slug)||complete!==true||!Array.isArray(pages))throw new Error("Complete source snapshot required");
  const seen=new Map();
  for(const page of pages){
@@ -15,7 +16,7 @@ function updateWikiIndex(db,slug,pages,{complete=false}={}){
   const hash=createHash("sha256").update(JSON.stringify([page.title,page.category,page.content,page.teams])).digest("hex");
   seen.set(page.path,{page,hash});
  }
- db.exec("BEGIN IMMEDIATE");
+ if(!transactionManaged)db.exec("BEGIN IMMEDIATE");
  try{
   const existing=db.prepare("SELECT path,hash FROM wiki_page_hashes WHERE path LIKE ?").all(slug+"/%");
   const previous=new Map(existing.map(row=>[row.path,row.hash]));
@@ -24,14 +25,15 @@ function updateWikiIndex(db,slug,pages,{complete=false}={}){
   const removeHash=db.prepare("DELETE FROM wiki_page_hashes WHERE path=?");
   const insert=db.prepare("INSERT INTO wiki_search(path,title,category,content,teams) VALUES(?,?,?,?,?)");
   const upsert=db.prepare("INSERT INTO wiki_page_hashes(path,hash) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash");
+  const read=verifyExisting?db.prepare("SELECT title,category,content,teams FROM wiki_search WHERE path=?"):null;
   let inserted=0,updated=0,unchanged=0,removed=0;
   for(const [key,{page,hash}] of seen){
-   if(previous.get(key)===hash&&indexed.get(key)===1){unchanged++;continue;}
+   if(previous.get(key)===hash&&indexed.get(key)===1){const actual=read?read.get(key):null;if(!read||actual&&["title","category","content","teams"].every(k=>actual[k]===page[k])){unchanged++;continue;}}
    remove.run(key);insert.run(key,page.title,page.category,page.content,page.teams);upsert.run(key,hash);
    if(previous.has(key))updated++;else inserted++;
   }
   for(const key of new Set([...previous.keys(),...indexed.keys()]))if(!seen.has(key)){remove.run(key);removeHash.run(key);removed++;}
-  db.exec("COMMIT");return {inserted,updated,unchanged,removed};
- }catch(error){db.exec("ROLLBACK");throw error;}
+  if(!transactionManaged)db.exec("COMMIT");return {inserted,updated,unchanged,removed};
+ }catch(error){if(!transactionManaged)db.exec("ROLLBACK");throw error;}
 }
 module.exports={updateWikiIndex};

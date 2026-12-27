@@ -23,7 +23,7 @@ It verifies the approved source, installs the pinned browser assets with your pe
 
 Use the default `main` branch for a private workspace. The separately hosted online demo is built from the permanent `demo` branch and is not the default local startup path. Shared modules still have historical `demo/` filenames while their implementation is being separated; do not launch them directly for a private installation. See [release staging](tools/release/README.md) for explicit branch selection.
 
-This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Optional semantic BGE retrieval is available with separately provisioned local services; actual external model/service installation still needs validation. Researcher, multi-source administration and Windows ACL support are still being restored.
+This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Optional semantic BGE retrieval is available with separately provisioned local services; actual external model/service installation still needs validation. Local indexing atomically publishes a verified source revision and retains prior completed snapshots on failed updates. Researcher, multi-source administration and Windows ACL support are still being restored.
 
 ## What is Project Brain?
 
