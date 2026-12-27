@@ -1,12 +1,12 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync,spawn}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
 const PASSWORD="synthetic source registry password",options={skip:process.platform!=="linux"&&"Linux registry required"};
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function client(origin){let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}async function login(value,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return{post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login(PASSWORD);}};}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
 const git=(dir,...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
-const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
+const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN|ACTIVATE|DEACTIVATE|RECOVER) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
 async function makeFixture(t,sourceKind="local-folder"){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-registry-")),source=folder(base,"primary","Orchid original primary evidence.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
@@ -144,4 +144,34 @@ test("backup/restore preserves migrated source-scoped history UUIDs, revisions a
  }
  assert.notEqual((await http.post("/local/sources/chats/list",{sourceId:candidate.id,ref:candidate.ref})).status,200);
  await f.close();db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{const scoped=open(db);assert.equal(scoped.forSource(source(candidate)).read(owner,candidateChatId).turns.length,1);}finally{db.close();}
+});
+
+test("candidate folder repin is atomic, approval scoped, preserves history and restores old ready index after transaction failure",options,async t=>{
+ const f=await makeFixture(t),dir=folder(f.base,"refresh","Cedar old evidence."),candidate=await addFolder(f,dir,"refresh");
+ await index(f,"refresh");await activateSource({configFile:f.configFile,slug:"refresh",...terminal()});
+ const repin=(extra={})=>repinCandidate({configFile:f.configFile,slug:"refresh",...terminal(),...extra});
+ fs.writeFileSync(path.join(dir,"README.md"),"Cedar revised evidence.");fs.writeFileSync(path.join(dir,"added.md"),"New evidence.");
+ await assert.rejects(repin(),/deactivate/);await deactivateSource({configFile:f.configFile,slug:"refresh",...terminal()});
+ const baseline=(await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id);
+ await assert.rejects(repin(terminal(["SCAN refresh","NO"])),/cancelled/);
+ await assert.rejects(repin({onPhase:phase=>{if(phase==="registry-written")throw Error("synthetic failure");}}),/previous ready index/);
+ assert.deepEqual((await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id),baseline);
+ const result=await repin();assert.equal(result.status,"published");assert.notEqual(result.ref,candidate.ref);assert.equal(result.source.id,candidate.id);assert.equal(result.source.selectedAccess,"deactivated");assert.deepEqual(result.counts,{added:1,modified:1,removed:0,renamed:0,unchanged:0});
+ await activateSource({configFile:f.configFile,slug:"refresh",...terminal()});await f.start();const o=client(f.config.origin);await o.login(PASSWORD);
+ const available=await(await o.post("/local/sources/available")).json();assert.equal(available.sources.find(x=>x.sourceId===candidate.id).ref,result.ref);
+ const history=await(await o.post("/auth/chats/get",{id:f.chatId})).json();assert.equal(history.turns.length,1);
+ const oldPage=await o.post("/local/sources/page",{sourceId:candidate.id,ref:candidate.ref,path:"refresh/README.md"});assert.notEqual(oldPage.status,200);
+ const newPage=await o.post("/local/sources/page",{sourceId:candidate.id,ref:result.ref,path:"refresh/README.md"});assert.equal(newPage.status,200);assert.match(JSON.stringify(await newPage.json()),/revised/);await f.close();
+});
+test("candidate Git refresh preserves branch, crash journal requires exact recovery and previous ready index",options,async t=>{
+ const f=await makeFixture(t),dir=folder(f.base,"git-refresh","Old evidence."),run=(...args)=>git(dir,...args);run("init","-q","-b","develop");run("config","user.name","Fixture");run("config","user.email","fixture@example.invalid");run("add",".");run("commit","-qm","old");
+ const candidate=await addSource({configFile:f.configFile,...terminal(["git",dir,"git-refresh","Git refresh","LOCAL"])});await index(f,candidate.slug);
+ fs.writeFileSync(path.join(dir,"README.md"),"New evidence.");run("add",".");run("commit","-qm","new");run("checkout","-qb","other");
+ await assert.rejects(repinCandidate({configFile:f.configFile,slug:candidate.slug,...terminal()}),/branch changed/);run("checkout","-q","develop");
+ const script="const {repinCandidate}=require("+JSON.stringify(path.join(__dirname,"../standalone/source-registry.js"))+");repinCandidate({configFile:process.argv[1],slug:'git-refresh',ask:async q=>q.match(/Type ([^:]+):/)[1],write:()=>{},onPhase:p=>{if(p==='registry-written')process.exit(77)}}).catch(()=>process.exit(78));";
+ const child=spawnSync(process.execPath,["-e",script,f.configFile],{encoding:"utf8"});assert.equal(child.status,77,child.stderr);
+ await assert.rejects(listSources({configFile:f.configFile}),/Stop the workspace/);
+ const recovered=await recoverCandidateRepin({configFile:f.configFile,...terminal()});assert.equal(recovered.ref,candidate.ref);
+ const preserved=(await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id);assert.equal(preserved.ref,candidate.ref);assert.equal(preserved.indexStatus,"ready");
+ const updated=await repinCandidate({configFile:f.configFile,slug:candidate.slug,...terminal()});assert.equal(updated.ref,run("rev-parse","HEAD"));assert.equal(updated.source.id,candidate.id);assert.equal(updated.source.branch,"develop");
 });

@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),{randomUUID,createHash}=require("node:crypto"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding}=require("../shared/local-owner-auth"),{validateLocalSource,loadPinnedLocalSource,sourceKind,workspaceSourceIdentity,workspaceBindingIdentity}=require("./local-source");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime"),{createKnowledge}=require("../runtime/knowledge");
-const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
+const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest,changes}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
 const {modeLabel,readMode,storeMode,verifySnapshot:verifyVectorSnapshot,verifyNoExternalVectorModes}=require("./source-vector-proof");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MAX_SOURCES=50,MAX_ACTIVE=8;
 const SLUG=/^[a-z0-9][a-z0-9-]{0,63}$/,SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -16,8 +16,8 @@ function exists(file){try{fs.lstatSync(file);return true;}catch(e){if(e.code==="
 function directory(value,{privateDir=false}={}){if(!canonical(value)||fs.realpathSync(value)!==value)throw fail("Canonical absolute directory required");const st=fs.lstatSync(value);if(!st.isDirectory()||st.isSymbolicLink()||privateDir&&(st.uid!==process.getuid()||(st.mode&0o077)!==0))throw fail("Canonical owner-only runtime or approved source directory required");return value;}
 function privateFile(dir,name,max){const file=path.join(dir,name),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)!==0||st.size<1||st.size>max)throw fail("Private runtime file required");const bytes=fs.readFileSync(fd),end=fs.fstatSync(fd);if(bytes.length!==st.size||end.size!==st.size||end.ino!==st.ino||end.mtimeMs!==st.mtimeMs||end.ctimeMs!==st.ctimeMs)throw fail("Private runtime file changed");return bytes;}finally{fs.closeSync(fd);}}
 function syncDir(dir){const fd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
-function lock(dir){const file=path.join(dir,LOCK),value=Buffer.from("source-registry "+randomUUID()+"\n");let fd;try{fd=fs.openSync(file,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch(e){if(e.code==="EEXIST")throw fail("Stop the workspace first; existing lock retained");throw e;}try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}syncDir(dir);return ()=>{if(!privateFile(dir,LOCK,1024).equals(value))throw fail("Workspace lock changed; retained");fs.unlinkSync(file);syncDir(dir);};}
-function quiet(dir){for(const name of ["folder-repin.json",".folder-repin-recovery.lock",".local-owner.lock","workspace.sqlite-journal","workspace.sqlite-wal","workspace.sqlite-shm"])if(exists(path.join(dir,name)))throw fail("Stop and resolve pending workspace/owner/index recovery first; no lock or journal is removed");}
+function lock(dir,record=null,name=LOCK){const file=path.join(dir,name),value=Buffer.from(record?JSON.stringify(record)+"\n":"source-registry "+randomUUID()+"\n");let fd;try{fd=fs.openSync(file,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch(e){if(e.code==="EEXIST")throw fail("Stop the workspace first; existing lock retained");throw e;}try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}syncDir(dir);return ()=>{if(!privateFile(dir,name,1024).equals(value))throw fail("Workspace lock changed; retained");fs.unlinkSync(file);syncDir(dir);};}
+function quiet(dir,{recover=false}={}){for(const name of ["folder-repin.json",".folder-repin-recovery.lock",".local-owner.lock","workspace.sqlite-journal","workspace.sqlite-wal","workspace.sqlite-shm"])if(exists(path.join(dir,name))){if(recover&&name==="workspace.sqlite-journal"){const st=fs.lstatSync(path.join(dir,name));if(st.isFile()&&!st.isSymbolicLink()&&st.uid===process.getuid()&&st.nlink===1&&(st.mode&0o077)===0)continue;}throw fail("Stop and resolve pending workspace/owner/index recovery first; no lock or journal is removed");}}
 function validOrigin(value){if(value===null)return true;if(typeof value!=="string"||value.length>2048||!value.startsWith("https://")||/[\x00-\x20\x7f]/.test(value))return false;try{const u=new URL(value);return u.protocol==="https:"&&!!u.hostname&&!u.username&&!u.password&&!u.search&&!u.hash&&!value.includes("@")&&!value.includes("?")&&!value.includes("#")&&!containsCredential(value);}catch{return false;}}
 function label(value){if(typeof value!=="string"||value!==value.trim()||value!==value.normalize("NFC")||value.length<1||value.length>80||/[\p{Cc}\p{Cf}]/u.test(value)||containsCredential(value))throw fail("Choose a non-sensitive display label of 1–80 characters");return value;}
 function branchValid(value){return typeof value==="string"&&value.length<=128&&!containsCredential(value)&&/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)&&!value.includes("..")&&!value.includes("//")&&!value.endsWith("/")&&!value.split("/").some(x=>x.startsWith(".")||x.endsWith(".")||x.endsWith(".lock"));}
@@ -122,6 +122,7 @@ function inspect(db,authority){return allRows(db).map(row=>publicRow(db,row,auth
 // source paths. The primary config remains the only authority for its ref.
 // Every other published namespace must match a registered candidate pin.
 function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity}={}){
+ assertNoCandidateRepin(db);
  verifyNoExternalVectorModes(db); // Vector-aware portable backups are not implemented.
  const registry=hasTable(db,"local_source_registry"),metaTable=hasTable(db,"local_source_registry_meta");
  if(registry!==metaTable||!registry&&hasTable(db,ACTIVATION))throw fail("Incomplete private source registry metadata");
@@ -158,12 +159,12 @@ function collisions(rows,candidate,binding){if(rows.length>=MAX_SOURCES)throw fa
 function git(dir,args){const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));Object.assign(env,{GIT_OPTIONAL_LOCKS:"0",GIT_NO_LAZY_FETCH:"1",GIT_ALLOW_PROTOCOL:"",GIT_NO_REPLACE_OBJECTS:"1",GIT_TERMINAL_PROMPT:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",LC_ALL:"C"});return execFileSync("git",["--no-optional-locks","-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","submodule.recurse=false",...args],{cwd:dir,env,encoding:"utf8",stdio:["ignore","pipe","ignore"],timeout:15000,maxBuffer:8192}).trim();}
 function gitPin(dir){let ref,branch;try{ref=git(dir,["rev-parse","--verify","HEAD^{commit}"]);try{const symbolic=git(dir,["symbolic-ref","--quiet","HEAD"]);if(!symbolic.startsWith("refs/heads/"))throw fail("HEAD must name a branch or be detached");branch=symbolic.slice("refs/heads/".length);}catch(e){if(e.status!==1)throw e;branch=null;}}catch{throw fail("Approved committed Git checkout required");}if(!REF.test(ref)||branch!==null&&!branchValid(branch))throw fail("Unsupported checked-out Git branch or commit; prepare a clean supported checkout");return {ref,branchKind:branch===null?"detached":"branch",branchName:branch};}
 function safeDb(dir){const file=path.join(dir,"workspace.sqlite"),st=fs.lstatSync(file);if(!st.isFile()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)!==0||fs.realpathSync(file)!==file)throw fail("Private workspace database required");const db=new DatabaseSync(file);try{db.exec("PRAGMA synchronous=FULL");return db;}catch(e){db.close();throw e;}}
-async function withRegistry(configFile,fn){
+async function withRegistry(configFile,fn,{recover=false,repinId=null}={}){
  let release,db;try{
   if(process.platform!=="linux"||Number(process.versions.node.split(".")[0])!==24||!canonical(configFile)||path.basename(configFile)!=="config.json")throw fail("Use the exact private installer config.json on Linux with Node.js 24");
-  const dir=directory(path.dirname(configFile),{privateDir:true});if(overlap(ROOT,dir))throw fail("Private runtime outside Project Brain required");release=lock(dir);quiet(dir);
-  const authority=configState(dir);db=safeDb(dir);const index=published(db,authority.config.source);ensureRegistry(db,authority,index);
-  const current=()=>{quiet(dir);const next=configState(dir);if(!next.bytes.equals(authority.bytes)||next.owner.subject!==authority.owner.subject||next.owner.generation!==authority.owner.generation||!equal(next.workspace,authority.workspace)||!equal(next.binding,authority.binding)||!equal(index,published(db,next.config.source)))throw fail("Workspace authority or current source changed; no registration committed");};
+  const dir=directory(path.dirname(configFile),{privateDir:true});if(overlap(ROOT,dir))throw fail("Private runtime outside Project Brain required");release=lock(dir,repinId?candidateLockRecord(repinId):null);quiet(dir,{recover});
+  const authority=configState(dir);db=safeDb(dir);const index=published(db,authority.config.source);if(!recover)assertNoCandidateRepin(db);ensureRegistry(db,authority,index);
+  const current=()=>{quiet(dir,{recover});const next=configState(dir);if(!next.bytes.equals(authority.bytes)||next.owner.subject!==authority.owner.subject||next.owner.generation!==authority.owner.generation||!equal(next.workspace,authority.workspace)||!equal(next.binding,authority.binding)||!equal(index,published(db,next.config.source)))throw fail("Workspace authority or current source changed; no registration committed");};
   return await fn({db,dir,authority,current});
  }catch(e){throw e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e:fail("Source registry operation refused; existing serving source is unchanged");}finally{try{db?.close();}finally{if(release)release();}}
 }
@@ -244,6 +245,96 @@ async function indexSource({configFile,slug,ask,write,onPhase=()=>{},vectorReque
   tx(db,()=>{if(!equal(sourceMode(db,row,authority),previous))throw fail("Candidate mode authority changed");storeMode(db,row,vector,namespace,sourceProof(row),mode,proof);revokeActivation(db,row.id);});
   write("Verified isolated candidate index ready in "+modeLabel(mode)+" mode. Activate separately if desired.");return publicRow(db,row,authority);
  });
+}
+const REPIN_TABLE="local_candidate_repin_journal",REPIN_GUARD=".candidate-repin-recovery.lock";
+function candidateBoot(){const id=fs.readFileSync("/proc/sys/kernel/random/boot_id","utf8").trim();if(!ID.test(id))throw fail("Process boot identity unavailable");return id;}
+function candidateProcessStart(pid){try{const raw=fs.readFileSync("/proc/"+pid+"/stat","utf8"),value=raw.slice(raw.lastIndexOf(")")+2).split(" ")[19];if(!/^\d+$/.test(value??""))throw fail("Process identity unavailable");return value;}catch(e){if(e.code==="ENOENT"||e.code==="ESRCH")return null;throw e;}}
+function candidateLockRecord(id){return {operation:"candidate-repin",id,pid:process.pid,start:candidateProcessStart(process.pid),boot:candidateBoot()};}
+function clearKnownCandidateLock(dir,j){
+ if(!exists(path.join(dir,LOCK)))return;
+ const bytes=privateFile(dir,LOCK,1024),record=JSON.parse(bytes.toString("utf8"));
+ if(!keys(record,"operation,id,pid,start,boot")||record.operation!=="candidate-repin"||record.id!==j.id||!Number.isSafeInteger(record.pid)||record.pid<1||!/^\d+$/.test(record.start??"")||record.boot!==candidateBoot()||candidateProcessStart(record.pid)!==null)throw fail("Workspace lock live or ambiguous; retained");
+ if(!privateFile(dir,LOCK,1024).equals(bytes)||candidateProcessStart(record.pid)!==null)throw fail("Workspace lock changed; retained");
+ fs.unlinkSync(path.join(dir,LOCK));syncDir(dir);
+}
+function candidateJournal(db){return hasTable(db,REPIN_TABLE)?db.prepare("SELECT * FROM local_candidate_repin_journal WHERE singleton=1").get()??null:null;}
+function assertNoCandidateRepin(db){if(candidateJournal(db))throw fail("Candidate repin recovery required; no further registry operation or backup allowed");}
+function candidateBuild(db,slug){return db.prepare("SELECT slug,ref,state,lease FROM local_knowledge_builds WHERE slug=?").get(slug)??null;}
+function candidateEntries(db,slug){return db.prepare("SELECT path,blob_hash AS blobHash,content_hash AS contentHash FROM local_index_files WHERE slug=? ORDER BY path").all(slug);}
+function restoreCandidateBuild(db,j,row,authority){
+ const old=JSON.parse(j.old_build_json),build=candidateBuild(db,row.slug);
+ if(j.owner_proof!==ownerProof(authority.owner)||j.workspace_identity!==authority.workspace.identity||j.old_proof!==sourceProof(row)||row.source.ref!==j.old_ref||row.state!=="registered"||activationRows(db).some(a=>a.source_id===row.id&&a.enabled===1)||authority.config.vector.mode!=="disabled")throw fail("Candidate repin journal authority changed; retained");
+ if(!old||old.slug!==row.slug||old.ref!==j.old_ref||old.state!=="ready"||!ID.test(old.lease??""))throw fail("Invalid old build proof; journal retained");
+ if(j.lease===null){if(!equal(old,build))throw fail("Unknown candidate build; journal retained");}
+ else if(!ID.test(j.lease)||build?.ref!==j.new_ref||build.lease!==j.lease||!["failed","pending"].includes(build.state))throw fail("Unknown candidate build lease; journal retained");
+ // published() rejects pending leases; verify exact old index independently within
+ // the rollback TX by restoring the previous build row first.
+ db.prepare("UPDATE local_knowledge_builds SET ref=?,state=?,lease=? WHERE slug=?").run(old.ref,old.state,old.lease,row.slug);
+ const proof=published(db,row.source);if(proof.digest!==j.old_digest||proof.digest!==row.source_digest||proof.count!==row.file_count)throw fail("Old candidate index could not be verified; journal retained");
+ if(db.prepare("DELETE FROM local_candidate_repin_journal WHERE singleton=1 AND id=?").run(j.id).changes!==1)throw fail("Candidate repin journal changed");
+}
+async function previewCandidate(row,dir){
+ const source=row.source;validateLocalSource(source,dir);if(!equal(physical(source),row.binding))throw fail("Approved candidate physical binding changed");
+ let snapshot,ref;
+ if(sourceKind(source)==="git"){
+  const pin=gitPin(pathOf(source));if(pin.branchKind!==row.branch_kind||pin.branchName!==row.branch_name)throw fail("Approved Git branch changed; same branch required");
+  ref=pin.ref;snapshot=await loadPinnedLocalSource({...source,ref});if(!equal(pin,gitPin(pathOf(source))))throw fail("Approved Git pin changed during preview");
+ }else{snapshot=await loadApprovedFolderSource(source);ref=snapshot.ref;}
+ if(!equal(physical(source),row.binding))throw fail("Approved candidate physical binding changed");
+ return {source:{...source,ref},snapshot,manifest:sourceManifest(row.slug,snapshot.files)};
+}
+async function repinCandidate({configFile,slug,ask,write,onPhase=()=>{}}={}){
+ requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered candidate slug required");
+ const id=randomUUID();return withRegistry(configFile,async({db,dir,authority,current})=>{
+  if(authority.config.vector.mode!=="disabled")throw fail("Candidate repin currently requires vector-disabled workspace");
+  const row=allRows(db).find(r=>r.slug===slug),active=activationRows(db).find(a=>a.source_id===row?.id);
+  if(!row||row.state!=="registered"||indexEvidence(db,row)!=="ready"||sourceMode(db,row,authority)?.mode!=="disabled")throw fail("Verified ready registered candidate required");
+  if(active?.enabled===1)throw fail("Explicitly deactivate candidate before repinning");
+  const old=published(db,row.source),oldBuild=candidateBuild(db,slug);if(oldBuild?.state!=="ready"||oldBuild.ref!==row.source.ref||!ID.test(oldBuild.lease??""))throw fail("Verified previous ready build required");
+  if(await ask("Preview this same approved candidate? Type SCAN "+slug+": ")!=="SCAN "+slug)throw fail("Candidate repin scan cancelled");
+  const preview=await previewCandidate(row,dir),ref=preview.source.ref;
+  if(ref===row.source.ref){if(preview.manifest.digest!==old.digest)throw fail("Same revision content changed");return {status:"unchanged",ref};}
+  const diff=changes(candidateEntries(db,slug),preview.manifest.entries,true),counts=Object.fromEntries(Object.entries(diff).filter(([,v])=>Array.isArray(v)).map(([k,v])=>[k,v.length]));
+  write("Candidate "+slug+" old "+row.source.ref+" new "+ref+"; "+JSON.stringify(counts)+"; "+JSON.stringify(Object.fromEntries(Object.entries(diff).filter(([k,v])=>k!=="unchanged"&&Array.isArray(v)).map(([k,v])=>[k,v.slice(0,50)])))+". No access activated.");
+  if(await ask("Approve exact old and new revision? Type REPIN "+slug+" "+row.source.ref+" "+ref+": ")!=="REPIN "+slug+" "+row.source.ref+" "+ref)throw fail("Candidate repin cancelled");
+  const fresh=await previewCandidate(row,dir);current();if(!equal(fresh.source,preview.source)||fresh.manifest.digest!==preview.manifest.digest||!equal(row,allRows(db).find(r=>r.id===row.id))||!equal(active??null,activationRows(db).find(a=>a.source_id===row.id)??null)||!equal(oldBuild,candidateBuild(db,slug))||!equal(old,published(db,row.source)))throw fail("Candidate changed after approval");
+  const next={...row,source:fresh.source,descriptor_json:JSON.stringify(fresh.source),source_digest:fresh.manifest.digest,file_count:fresh.snapshot.files.length};
+  tx(db,()=>{db.exec("CREATE TABLE IF NOT EXISTS local_candidate_repin_journal(singleton INTEGER PRIMARY KEY CHECK(singleton=1),id TEXT NOT NULL,source_id TEXT NOT NULL,old_ref TEXT NOT NULL,new_ref TEXT NOT NULL,old_digest TEXT NOT NULL,new_digest TEXT NOT NULL,old_proof TEXT NOT NULL,owner_proof TEXT NOT NULL,workspace_identity TEXT NOT NULL,old_build_json TEXT NOT NULL,lease TEXT)");db.prepare("INSERT INTO local_candidate_repin_journal VALUES(1,?,?,?,?,?,?,?,?,?,?,NULL)").run(id,row.id,row.source.ref,ref,old.digest,fresh.manifest.digest,sourceProof(row),ownerProof(authority.owner),authority.workspace.identity,JSON.stringify(oldBuild));});
+  try{
+   onPhase("journal-written");
+   const knowledge=createKnowledge(db,{atomicLocal:true,vectorDisabled:true,repinTransaction:{
+    bindLease:({slug:s,ref:r,lease})=>{if(s!==slug||r!==ref||db.prepare("UPDATE local_candidate_repin_journal SET lease=? WHERE singleton=1 AND id=? AND lease IS NULL").run(lease,id).changes!==1)throw fail("Candidate repin lease mismatch");onPhase("lease-bound");},
+    publish:({slug:s,ref:r,manifest,previous})=>{
+     const currentAuthority=configState(dir);if(!currentAuthority.bytes.equals(authority.bytes)||!equal(currentAuthority.workspace,authority.workspace)||!equal(currentAuthority.binding,authority.binding)||ownerProof(currentAuthority.owner)!==ownerProof(authority.owner)||!equal(active??null,activationRows(db).find(a=>a.source_id===row.id)??null))throw fail("Candidate repin authority changed");
+     if(s!==slug||r!==ref||manifest.digest!==fresh.manifest.digest||previous?.ref!==row.source.ref||!equal(row,allRows(db).find(x=>x.id===row.id)))throw fail("Candidate repin publication mismatch");
+     if(db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=? AND descriptor_json=? AND state='registered'").run(next.descriptor_json,next.source_digest,next.file_count,Date.now(),row.id,row.descriptor_json).changes!==1)throw fail("Candidate row changed");
+     if(active){if(db.prepare("UPDATE local_source_activation SET source_ref=?,source_proof=?,version=version+1,updated_at=? WHERE source_id=? AND enabled=0 AND version=?").run(ref,sourceProof(next),Date.now(),row.id,active.version).changes!==1)throw fail("Candidate ACL changed");}
+     onPhase("registry-written");
+     if(db.prepare("DELETE FROM local_candidate_repin_journal WHERE singleton=1 AND id=? AND lease IS NOT NULL").run(id).changes!==1)throw fail("Candidate repin journal changed");
+    }
+   }});
+   const result=await knowledge.index(slug,fresh.snapshot.files,ref);
+   const saved=allRows(db).find(x=>x.id===row.id);if(result.state!=="ready"||result.ref!==ref||indexEvidence(db,saved)!=="ready"||candidateJournal(db))throw fail("Candidate publication verification failed");
+   write("Published exact candidate revision; selected-source access remains deactivated.");return {status:"published",ref,counts,source:publicRow(db,saved,authority)};
+  }catch(error){const j=candidateJournal(db);if(j?.id===id){try{tx(db,()=>restoreCandidateBuild(db,j,row,authority));}catch{throw fail("Candidate repin recovery required; journal retained");}throw fail("Candidate repin failed; previous ready index and registry retained");}throw error;}
+ },{repinId:id});
+}
+async function recoverCandidateRepin({configFile,ask,write}={}){
+ requireIo(ask,write);if(process.platform!=="linux"||!canonical(configFile)||path.basename(configFile)!=="config.json")throw fail("Exact private installer config required");
+ const dir=directory(path.dirname(configFile),{privateDir:true});if(overlap(ROOT,dir))throw fail("Private runtime outside Project Brain required");
+ const guard=lock(dir,null,REPIN_GUARD);try{
+  const file=path.join(dir,"workspace.sqlite"),stat=fs.lstatSync(file);if(!stat.isFile()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)!==0||fs.realpathSync(file)!==file)throw fail("Private workspace database required");const read=new DatabaseSync(file,{readOnly:true});let j;try{j=candidateJournal(read);}finally{read.close();}
+  if(!j||!ID.test(j.id??"")||!ID.test(j.source_id??"")||!REF.test(j.old_ref??"")||!REF.test(j.new_ref??"")||j.old_ref===j.new_ref||![j.old_digest,j.new_digest,j.old_proof,j.owner_proof,j.workspace_identity].every(x=>SHA.test(x??"")))throw fail("No valid candidate repin journal");
+  const authority=configState(dir);if(j.owner_proof!==ownerProof(authority.owner)||j.workspace_identity!==authority.workspace.identity||authority.config.vector.mode!=="disabled")throw fail("Candidate repin journal authority changed; retained");
+  if(await ask("Confirm all workspace processes stopped and restore the previous verified candidate index? Type RECOVER "+j.id+": ")!=="RECOVER "+j.id)throw fail("Candidate recovery cancelled");
+  clearKnownCandidateLock(dir,j);
+  return await withRegistry(configFile,async({db,authority,current})=>{
+   if(!equal(j,candidateJournal(db)))throw fail("Candidate journal changed");
+   const row=allRows(db).find(x=>x.id===j.source_id);if(!row)throw fail("Journal source unavailable");
+   current();tx(db,()=>{if(!equal(j,candidateJournal(db)))throw fail("Journal changed");restoreCandidateBuild(db,j,row,authority);});
+   write("Previous verified candidate index retained. No source content read.");return {status:"recovered",ref:row.source.ref};
+  },{recover:true,repinId:j.id});
+ }finally{guard();}
 }
 async function renameSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
@@ -371,9 +462,9 @@ function readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespa
  return {registryStatus:registered?"initialized":"not-initialized",workspaceVectorMode:modeLabel(config.vector.mode),mutationMode:"stopped-terminal-only",selectedAvailability:"not-checked",sources:[{...primary,...indexDetails(primary.slug,primary.ref,primary.indexStatus)},...candidates]};
 }
 async function main(){
- process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate","rename"].includes(op)||["disable","index","activate","deactivate","rename"].includes(op)&&!slug||!["disable","index","activate","deactivate","rename"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable/rename -- <config.json> <slug>");
+ process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate","rename","repin","recover"].includes(op)||["disable","index","activate","deactivate","rename","repin"].includes(op)&&!slug||!["disable","index","activate","deactivate","rename","repin"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable/rename/repin -- <config.json> <slug> or sources:recover -- <config.json>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:m=>process.stdout.write(m+"\n")};
- try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
+ try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
