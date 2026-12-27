@@ -90,6 +90,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv,workloads,chat});
   const handle=createHandler({auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
+  const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
   server=http.createServer(async(req,res)=>{
    if(await apiRoutes.machine(req,res))return;
    try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
@@ -97,7 +98,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
     res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }
-   try{if(await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+   try{if(await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});

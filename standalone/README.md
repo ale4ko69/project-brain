@@ -89,6 +89,8 @@ Run `node --test tests/standalone.test.js` after verifying the pinned browser as
 
 A durable owner may explicitly enable a scoped local machine credential for the CLI, SDK or installed Chrome extension. This is independent of browser login and uses the same exact loopback listener only. Install the locked optional API schema dependency and follow the [verified standalone API activation and grant-management guide](../api/README.md#verified-standalone-loopback-activation). No API grants are created automatically; hosted demo and remote network access remain disabled. Ordinary local UI setup does not require this optional dependency.
 
+Open **Integrations** from the local chat gear menu to see SDK, CLI, MCP and Chrome Extension setup, client status, exact copyable commands, and password-owner credential issuance/revocation. Credentials are shown once and copied only on explicit request; no machine credential is created merely by opening the page. MCP remains fixture-tested and not mounted as a real workspace transport. The owner-only Chrome ZIP download is available only after building the current version into the fixed private runtime subdirectory `chrome-extension-release`, using the exact build command displayed in Integrations. The server re-verifies every download against the exact current approved extension source bytes and checksum, refuses missing, altered, wrong-version, symlink or extra files, and exposes no arbitrary runtime files. No hosted demo navigation or download route is added.
+
 ### Optional native Email OTP (local owner)
 
 The local password remains the primary recovery method. Email OTP is optional;
