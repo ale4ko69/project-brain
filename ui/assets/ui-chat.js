@@ -37,22 +37,25 @@ function renderSymbolRelations(result,citations,makeNode,open){
  const line=v=>Number.isSafeInteger(v)&&v>=1&&v<=8*1024*1024;
  const facts=[];
  for(const fact of (Array.isArray(result?.symbolRelations)?result.symbolRelations:[]).slice(0,30)){
-  if(!fact||!["python-static-call","python-static-inheritance"].includes(fact.kind)||!validName(fact.sourceSymbol)||!validName(fact.targetSymbol)||!line(fact.sourceLine)||!line(fact.line)||!line(fact.targetLine)||!Number.isSafeInteger(fact.column)||fact.column<0||fact.column>8*1024*1024)continue;
+  if(!fact||!(["python-static-call","python-static-inheritance"].includes(fact.kind)||fact.kind==="typescript-declared-implements"&&fact.source===fact.target&&/\.[cm]?ts$/.test(fact.source))||!validName(fact.sourceSymbol)||!validName(fact.targetSymbol)||!line(fact.sourceLine)||!line(fact.line)||!line(fact.targetLine)||!Number.isSafeInteger(fact.column)||fact.column<0||fact.column>8*1024*1024)continue;
   const source=byRef.get(fact.source+"\0"+fact.ref),target=byRef.get(fact.target+"\0"+fact.ref);
   if(!source||!target||source.path.split("/")[0]!==target.path.split("/")[0])continue;
   facts.push({fact,source,target});
  }
  const c=result?.symbolRelationCoverage,coverage=c&&["calls","inheritance","dynamic","unresolved","resolved"].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=8*1024*1024)&&c.calls+c.inheritance===c.dynamic+c.unresolved+c.resolved?c:null;
- if(!facts.length&&!coverage)return null;
+ const t=result?.tsRelationCoverage,tsCoverage=t&&["eligible","skipped","observed","unresolved","resolved"].every(k=>Number.isSafeInteger(t[k])&&t[k]>=0&&t[k]<=8*1024*1024)&&t.observed===t.unresolved+t.resolved&&(t.eligible||t.skipped)?t:null;
+ const tsFacts=facts.filter(({fact})=>fact.kind==="typescript-declared-implements"),pyFacts=facts.length-tsFacts.length;
+ if(!facts.length&&!coverage&&!tsCoverage)return null;
  const group=makeNode("details","preview-citation");
- group.append(makeNode("summary",null,"Static Python symbol relationships ("+facts.length+")"));
+ group.append(makeNode("summary",null,(tsCoverage||tsFacts.length?"Static symbol relationships ("+facts.length+")":"Static Python symbol relationships ("+pyFacts+")")));
  group.append(makeNode("div","preview-meta","Indexed syntax references, not verified runtime calls. JavaScript/TypeScript call graphs are not inferred."));
  if(coverage)group.append(makeNode("div","preview-meta","Indexed Python coverage: "+coverage.calls+" call expressions, "+coverage.inheritance+" class-base expressions; "+coverage.resolved+" resolved, "+coverage.unresolved+" unresolved, "+coverage.dynamic+" dynamic (not inferred)."));
- if(!facts.length)group.append(makeNode("div","preview-meta","No resolved static Python relationship between the selected citations."));
+ if(tsCoverage)group.append(makeNode("div","preview-meta","TypeScript declaration subset: "+tsCoverage.eligible+" eligible files, "+tsCoverage.skipped+" skipped; "+tsCoverage.resolved+" declared interfaces resolved, "+tsCoverage.unresolved+" unresolved. Not a compiler type check."));
+ if(!facts.length&&!tsCoverage)group.append(makeNode("div","preview-meta","No resolved static Python relationship between the selected citations."));
  for(const {fact,source,target} of facts){
-  const row=makeNode("div","preview-meta"),isCall=fact.kind==="python-static-call";
-  row.append(makeNode("div",null,(isCall?"Static call: ":"Static inheritance: ")+fact.sourceSymbol+" → "+fact.targetSymbol));
-  for(const [label,citation,codeLine] of [[isCall?"Call location":"Class base location",source,fact.line],["Target declaration",target,fact.targetLine]]){
+  const row=makeNode("div","preview-meta"),isCall=fact.kind==="python-static-call",isTs=fact.kind==="typescript-declared-implements";
+  row.append(makeNode("div",null,(isTs?"Declared implements: ":isCall?"Static call: ":"Static inheritance: ")+fact.sourceSymbol+" → "+fact.targetSymbol));
+  for(const [label,citation,codeLine] of [[isTs?"Implements declaration":isCall?"Call location":"Class base location",source,fact.line],["Target declaration",target,fact.targetLine]]){
    const button=makeNode("button","db-btn source-list-link",label+": "+citation.path+":"+codeLine);button.type="button";
    button.addEventListener("click",()=>open({...citation,codeLine}));row.append(button);
   }
