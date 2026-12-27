@@ -15,6 +15,7 @@ const {createDemoInvitations}=require("./invitations");
 const {createAdminObservability}=require("./admin-observability");
 const {createDemoHistory,safeText,containsCredential}=require("./history");
 const {createNotificationOutbox}=require("./notifications");
+const {createPublicInfo}=require("./public-info");
 const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 const slug="ai-agent-fabric";
 function config(env){
@@ -45,6 +46,7 @@ async function runIndex(env,c,knowledge,allowed=()=>true){
 function digest(value){return createHash("sha256").update(String(value)).digest();}
 function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false}){
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex demo access token");
+ const publicInfo=createPublicInfo();
  const authHttp=createAuthHttp({adapter:auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,guestObservability,notifications,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
  const retrievalWindowMs=60000,retrievalSubjectLimit=10,retrievalProjectLimit=20;let retrievalWindowStart=0,retrievalTotal=0;const retrievalSubjects=new Map();
@@ -53,11 +55,16 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
   res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'");
   let streaming=false;const send=(status,body,type="application/json")=>{if(res.destroyed)return;if(streaming){if(!res.destroyed)res.end(JSON.stringify({type:status>=400?"error":"final",status,result:body})+"\n");return;}res.writeHead(status,{"Content-Type":type+"; charset=utf-8"});res.end(type==="application/json"?JSON.stringify(body):body);};
+  const publicPage=req.method==="GET"?publicInfo.route(req.url):null;
+  if(publicPage){
+   res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+   return send(publicPage.status,publicPage.body,publicPage.type);
+  }
   if(await authHttp.handle(req,res))return;
   if(req.method==="GET"&&req.url==="/original-login"){
    if(auth||!originalLoginPreview)return send(404,{error:"Not found"});
    res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{return send(200,fs.readFileSync(path.join(__dirname,"ui-original-login.html"),"utf8"),"text/html");}catch{return send(503,{error:"Visual preview unavailable"});}
+   try{return send(200,publicInfo.renderShell(fs.readFileSync(path.join(__dirname,"ui-original-login.html"),"utf8")),"text/html");}catch{return send(503,{error:"Visual preview unavailable"});}
   }
   if(req.method==="GET"&&auth&&["/","/login","/preview","/admin","/dashboard","/researcher","/researcher-stats"].includes(req.url)){
    let identity=null;try{identity=(await authHttp.resumeRequest(req)).identity;}catch(e){if(e?.publicCode==="unavailable")return send(503,"Authentication service temporarily unavailable. Please reload this page to retry.","text/plain");}
@@ -71,7 +78,7 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
    if(adminPage&&req.url!=="/admin"&&!adminApi)return send(503,{error:"Administration unavailable"});
    const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"ui-chat.html":"ui-login.html");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{return send(200,fs.readFileSync(path.join(__dirname,file),"utf8"),"text/html");}
+   try{return send(200,publicInfo.renderShell(fs.readFileSync(path.join(__dirname,file),"utf8")),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url.startsWith("/preview-assets/shoelace/")){
@@ -101,11 +108,11 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
    const asset=previewFiles.get(req.url);
    if(asset){
     res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-    try{return send(200,fs.readFileSync(path.join(__dirname,asset[0]),asset[1]==="image/png"?undefined:"utf8"),asset[1]);}
+    try{const content=fs.readFileSync(path.join(__dirname,asset[0]),asset[1]==="image/png"?undefined:"utf8");return send(200,asset[1]==="text/html"?publicInfo.renderShell(content):content,asset[1]);}
     catch{return send(404,{error:"Preview asset not installed"});}
    }
   }
-  if(req.method==="GET"&&req.url==="/"){if(auth){res.writeHead(302,{Location:"/preview","Cache-Control":"no-store"});res.end();return;}return send(200,HTML,"text/html");}
+  if(req.method==="GET"&&req.url==="/"){if(auth){res.writeHead(302,{Location:"/preview","Cache-Control":"no-store"});res.end();return;}return send(200,publicInfo.renderShell(HTML),"text/html");}
   let identity=null;
   if(auth){try{identity=await authHttp.authenticateRequest(req);}catch(e){return send(e?.publicCode==="unavailable"?503:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":"Authentication required"});}}
   else if(Date.now()>=expiresAt||!timingSafeEqual(digest(req.headers.authorization||""),proof))return send(401,{error:"Authentication required"});
@@ -143,7 +150,7 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
   finally{busy=false;}
  };
 }
-const HTML='<!doctype html><html lang="en"><meta charset="utf-8"><title>Project Brain</title><link rel="icon" href="/preview-assets/project-brain-favicon.svg" type="image/svg+xml"><style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px}input{padding:8px;margin:5px;width:70%}pre{white-space:pre-wrap;background:#eee;padding:12px}</style><h1>Project Brain</h1><p>Single approved source; retrieval-only unless an administrator explicitly configures AI Chat. Answers include source citations.</p><label>Temporary access token <input id="token" type="password" autocomplete="off"></label><br><label>Search question <input id="question" maxlength="1000"></label><button id="go">Search</button><pre id="out"></pre><script>document.getElementById("go").onclick=async()=>{const out=document.getElementById("out");out.textContent="SearchingÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦";try{const response=await fetch("/search",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({question:document.getElementById("question").value})});out.textContent=JSON.stringify(await response.json(),null,2);}catch{out.textContent="Unavailable";}};</script></html>';
+const HTML='<!doctype html><html lang="en"><meta charset="utf-8"><title>Project Brain</title><link rel="icon" href="/preview-assets/project-brain-favicon.svg" type="image/svg+xml"><style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px}input{padding:8px;margin:5px;width:70%}pre{white-space:pre-wrap;background:#eee;padding:12px}</style><h1>Project Brain</h1><div class="db-release-version" id="deployedVersion" hidden aria-label="Deployed version"></div><p>Single approved source; retrieval-only unless an administrator explicitly configures AI Chat. Answers include source citations.</p><label>Temporary access token <input id="token" type="password" autocomplete="off"></label><br><label>Search question <input id="question" maxlength="1000"></label><button id="go">Search</button><pre id="out"></pre><script>document.getElementById("go").onclick=async()=>{const out=document.getElementById("out");out.textContent="SearchingÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦";try{const response=await fetch("/search",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({question:document.getElementById("question").value})});out.textContent=JSON.stringify(await response.json(),null,2);}catch{out.textContent="Unavailable";}};</script></html>';
 async function main(){
  const command=process.argv[2],env=normalizeConfigEnv(process.env);
  if(!["index","serve","research","enrich"].includes(command))throw Error("Use index, serve, research or explicit enrichment on the authorized VM");
