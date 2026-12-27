@@ -319,3 +319,5 @@
 
 !/standalone/selected-chat-http.js
 !/tests/standalone-selected-chat.test.js
+
+!/tests/source-picker-ui.test.js

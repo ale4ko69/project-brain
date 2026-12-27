@@ -1,0 +1,53 @@
+"use strict";
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+const {normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult,readChatResponse,savedTurn,displayCitation}=require("../demo/ui-chat");
+const {renderChat}=require("../standalone/ui");
+const code=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.js"),"utf8");
+const sourceUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,sourceRef=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const uuid=c=>c.repeat(8)+"-"+c.repeat(4)+"-"+c.repeat(4)+"-"+c.repeat(4)+"-"+c.repeat(12);
+const a={sourceId:uuid("a"),slug:"primary",ref:"a".repeat(40),label:"Shared",kind:"git",branch:"main",branchState:"branch",indexMode:"semantic-bge",primary:true},b={sourceId:uuid("b"),slug:"candidate",ref:"b".repeat(40),label:"Shared",kind:"git",branch:"develop",branchState:"branch",indexMode:"fts-only",primary:false};
+test("existing Shoelace source ComboBox appears only in local render; exact branch names and source revisions are validated",()=>{
+ const html=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.html"),"utf8"),local=renderChat(html,"primary","disabled");
+ assert(!html.includes("localSourcePicker"));assert.match(local,/<sl-select id="localSourcePicker"[^>]*disabled/);assert.match(local,/id="localSourcePickerWrap"[^>]*hidden/);assert(!local.includes('<select id="localSourcePicker"'));
+ const values=normalizeSourceOptions([a,b]);assert.equal(sourceLabel(values[0]),"Shared (primary) · main");assert.equal(sourceLabel(values[1]),"Shared (candidate) · develop");
+ for(const value of [{...a,branch:null,branchState:"unknown"},{...a,branch:null,branchState:"detached"},{...a,kind:"local-folder",branch:null,branchState:"not-applicable"}])assert(sourceLabel(normalizeSourceOptions([value])[0]).length>0);
+ assert.throws(()=>normalizeSourceOptions([a,{...b,sourceId:a.sourceId}]));assert.throws(()=>normalizeSourceOptions([b]));assert.throws(()=>normalizeSourceOptions([a,{...b,ref:"not-a-ref"}]));assert.throws(()=>normalizeSourceOptions([a,{...b,branch:null}]));
+});
+test("selected transport rejects wrong-source stage/section and final, recovery matches exact turn revision",async()=>{
+ const reply=frames=>new Response(frames.map(e=>JSON.stringify(e)+"\n").join(""),{headers:{"Content-Type":"application/x-ndjson"}});
+ let previews=0;await assert.rejects(readChatResponse(reply([{type:"section",sourceId:a.sourceId,ref:a.ref,text:"Wrong",citations:["primary/README.md"]}]),{source:b,onSection:()=>previews++}),/mismatch/);assert.equal(previews,0);
+ await assert.rejects(readChatResponse(reply([{type:"stage",sourceId:b.sourceId,ref:a.ref,stage:"retrieving"}]),{source:b}),/mismatch/);
+ await assert.rejects(readChatResponse(reply([{type:"section",sourceId:b.sourceId,ref:b.ref,text:"Wrong",citations:["primary/README.md"]}]),{source:b}),/mismatch/);
+ const final={status:"grounded-ai",answer:"Saved",source:b,citations:[{path:"candidate/README.md",ref:b.ref}]};
+ assert.equal((await readChatResponse(reply([{type:"section",sourceId:b.sourceId,ref:b.ref,text:"Correct",citations:["candidate/README.md"]},{type:"final",status:200,result:final}]),{source:b})).result.answer,"Saved");
+ assert(!validSelectedResult({...final,source:a},b));await assert.rejects(readChatResponse(new Response(JSON.stringify({...final,source:a})),{source:b}),/mismatch/);
+ const request={sourceId:b.sourceId,ref:b.ref,chatId:uuid("c"),requestId:uuid("d"),question:"Question",mode:"ai"},turn={requestId:request.requestId,question:request.question,mode:request.mode,sourceRef:b.ref,result:final};
+ const saved={source:b,chat:{id:request.chatId,sourceId:b.sourceId},turns:[turn]};assert.equal(savedTurn(saved,request),turn);assert.equal(savedTurn({...saved,source:a},request),null);assert.equal(savedTurn({...saved,turns:[{...turn,sourceRef:a.ref}]},request),null);
+});
+function element(text=""){return {hidden:true,disabled:false,open:false,value:"",textContent:text,children:[],events:{},replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);},addEventListener(event,fn){this.events[event]=fn;},hide(){this.open=false;},show(){this.open=true;},focus(){},classList:{contains:()=>false}};}
+test("actual picker controller: exact initial choice, stale saved pin blocks fallback, rapid source switching discards old history",async()=>{
+ const start=code.indexOf(' const sourcePicker=el("localSourcePicker")'),end=code.indexOf(' const viewer=el("sourceViewer")',start);assert(start>=0&&end>start);
+ function fixture(saved,identity={email:null}){
+  const elems=new Map(),el=id=>{if(!elems.has(id))elems.set(id,element());return elems.get(id);};const calls=[],errors=[],clears=[],selected=[];let release,hold=false;
+  const ctx={el,localWorkspace:true,csrf:"fixture",selectedMode:false,sourceScope:null,sourceOptions:[],scopeCurrent:s=>!ctx.selectedMode||s!==null&&s===ctx.sourceScope,normalizeSourceOptions,sourceLabel,sameSource,sourceRef,sourceUuid,generation:0,selectionGeneration:0,viewerGeneration:0,controller:{abort(){calls.push("abort");}},historyReady:false,selectionBusy:false,busy:false,button:element(),input:element(),activeChatId:null,chats:[],renameTarget:null,deleteTarget:null,latestRequest:null,previousRecovery:null,document:{querySelectorAll:()=>[]},node:(tag,cls,text)=>element(text),renderChatList(){},clearConversation(){clears.push(ctx.sourceScope?.sourceId);},append:(_kind,text)=>errors.push(text),customElements:{whenDefined:async()=>{}},sessionStorage:{getItem:()=>saved===undefined?null:saved,setItem:(_key,v)=>{saved=v;}},fetch:async(url)=>{calls.push(url);return {ok:true,json:async()=>({sources:[a,b]})};},refreshChats:async scope=>{calls.push(["list",scope?.sourceId]);if(hold&&scope?.sourceId===a.sourceId)await new Promise(resolve=>release=resolve);if(ctx.scopeCurrent(scope))ctx.chats=[{id:scope?.sourceId??"legacy"}];},selectChat:async(id,scope)=>{selected.push([id,scope?.sourceId]);},window:{AIBrainShell:{ready:Promise.resolve(identity)}}};
+  vm.runInNewContext(code.slice(start,end),ctx);
+  return {ctx,el,calls,errors,clears,selected,hold:()=>hold=true,release:()=>release?.()};
+ }
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const first=fixture();await tick();assert.equal(first.ctx.sourceScope.sourceId,a.sourceId);assert.equal(first.el("localSourcePicker").children.length,2);assert(first.el("localSourceRef").textContent.includes(a.ref));assert.equal(first.ctx.historyReady,true);
+ const stale=fixture(JSON.stringify({sourceId:b.sourceId,ref:a.ref}));await tick();assert.equal(stale.ctx.sourceScope,null);assert.equal(stale.ctx.button.disabled,true);assert(stale.el("localSourceRef").textContent.includes("unavailable"));assert(!stale.calls.some(x=>Array.isArray(x)));
+ const otp=fixture(undefined,{email:"owner@example.invalid"});await tick();assert.equal(otp.el("localSourcePickerWrap").hidden,true);assert(!otp.calls.includes("/local/sources/chats/available"));
+ const rapid=fixture(JSON.stringify({sourceId:b.sourceId,ref:b.ref}));await tick();assert.equal(rapid.ctx.sourceScope.sourceId,b.sourceId);rapid.hold();
+ const picker=rapid.el("localSourcePicker");picker.value=a.sourceId;picker.events["sl-change"]();await tick();picker.value=b.sourceId;picker.events["sl-change"]();await tick();rapid.release();await tick();
+ assert.equal(rapid.ctx.sourceScope.sourceId,b.sourceId);assert.equal(rapid.ctx.historyReady,true);assert(!rapid.selected.some(e=>e[1]===a.sourceId));assert(rapid.calls.includes("abort"));
+});
+test("actual scoped history and source viewer send explicit UUID/ref and reject stale/mismatched replies",async()=>{
+ const start=code.indexOf(" async function historyPost("),end=code.indexOf(" function icon(",start),vstart=code.indexOf(" async function openSource("),vend=code.indexOf(" if(viewer){",vstart),calls=[];let release=null,hold=false;
+ const elems=new Map(),el=id=>{if(!elems.has(id))elems.set(id,element());return elems.get(id);};
+ const chat={id:uuid("c"),sourceId:b.sourceId,sourceSlug:b.slug},ctx={csrf:"fixture",selectedMode:true,sourceScope:b,scopeCurrent:s=>ctx.sourceScope===s,staleSource:()=>Error("stale"),sourceUuid,sourceRef,sameSource,displayCitation,viewer:element(),viewerGeneration:0,el,customElements:{whenDefined:async()=>{}},location:{replace(){throw Error("unexpected redirect");}},fetch:async(url,opts)=>{const body=JSON.parse(opts.body);calls.push({url,body});if(hold)await new Promise(resolve=>release=resolve);return {status:200,ok:true,json:async()=>url.endsWith("/page")?{source:b,result:{path:body.path,ref:b.ref,text:"Candidate file",snapshotLineStart:1,snapshotLineEnd:1}}:{source:b,chat,turns:[]}};}};
+ vm.runInNewContext(code.slice(start,end)+code.slice(vstart,vend),ctx);
+ assert.equal((await ctx.historyPost("get",{id:chat.id},b)).chat.id,chat.id);assert.deepEqual(calls.at(-1),{url:"/local/sources/chats/get",body:{id:chat.id,sourceId:b.sourceId,ref:b.ref}});
+ await ctx.openSource({path:"candidate/README.md",ref:b.ref},b);assert.deepEqual(calls.at(-1),{url:"/local/sources/page",body:{sourceId:b.sourceId,ref:b.ref,path:"candidate/README.md"}});assert.equal(el("sourceViewerText").textContent,"Candidate file");
+ const before=calls.length;await ctx.openSource({path:"candidate/README.md",ref:a.ref},b);assert.equal(calls.length,before);assert.match(el("sourceViewerMeta").textContent,/older or different/);
+ hold=true;const pending=ctx.historyPost("get",{id:chat.id},b);await new Promise(r=>setImmediate(r));ctx.sourceScope=a;release();await assert.rejects(pending,/stale/);assert.equal(calls.at(-1).url,"/local/sources/chats/get");
+});
