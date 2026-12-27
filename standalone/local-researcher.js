@@ -4,7 +4,7 @@ const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {readLocalOwnerBinding}=require("../shared/local-owner-auth");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
 const {estimateInputTokens}=require("../demo/ai-provider");
-const {containsCredential}=require("../demo/history");
+const {containsCredential}=require("../runtime/history");
 const inactiveChat={perPrincipal:1,perDeployment:1,maxInputBytes:1,maxConcurrent:1};
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hash=text=>createHash("sha256").update(text).digest("hex");

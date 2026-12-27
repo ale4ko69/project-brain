@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),{randomUUID,createHash}=require("node:crypto"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding}=require("../shared/local-owner-auth"),{validateLocalSource,loadPinnedLocalSource,sourceKind,workspaceSourceIdentity,workspaceBindingIdentity}=require("./local-source");
 const {validateLocalVector}=require("./vector-runtime");
-const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../demo/history");
+const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MAX_SOURCES=50;
 const SLUG=/^[a-z0-9][a-z0-9-]{0,63}$/,SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const fail=message=>Object.assign(Error(message),{code:"LOCAL_SOURCE_REGISTRY_REFUSED"});

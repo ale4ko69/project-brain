@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),{createHash}=require("node:crypto");
 const {providerEndpoint}=require("./provider-endpoint");
 const {createChatProvider}=require("../demo/ai-provider");
-const {containsCredential}=require("../demo/history");
+const {containsCredential}=require("../runtime/history");
 const leaks=(settings,credential)=>settings.enabled&&(settings.model===credential||settings.endpoint===credential||credential.length>=8&&(settings.model.includes(credential)||settings.endpoint.includes(credential)));
 const ROLES=["chat","researcher"],PROVIDERS=["openai","openai-compatible"];
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;

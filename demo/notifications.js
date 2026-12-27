@@ -1,7 +1,7 @@
 "use strict";
 const {normalizeConfigEnv}=require("./config-env");
 const {randomUUID,createHash}=require("node:crypto");
-const {safeText}=require("./history");
+const {safeText}=require("../runtime/history");
 const emailRe=/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/;
 function email(value){const v=typeof value==="string"?value.trim().toLowerCase():"";if(v.length>254||!emailRe.test(v))throw Error("Invalid email");return v;}
 function origin(value){const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)throw Error("HTTPS project origin required");return u.origin;}

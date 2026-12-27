@@ -3,7 +3,7 @@ const {randomUUID,createHash}=require("node:crypto");
 const {readLocalOwnerBinding}=require("../shared/local-owner-auth");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
-const {containsCredential}=require("../demo/history");
+const {containsCredential}=require("../runtime/history");
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hash=v=>createHash("sha256").update(v).digest("hex"),error=code=>Object.assign(Error(code),{code});
 const inactiveChat={perPrincipal:1,perDeployment:1,maxInputBytes:1,maxConcurrent:1};

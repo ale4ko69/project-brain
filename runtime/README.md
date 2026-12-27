@@ -49,3 +49,14 @@ parser remains a sibling of graph search and is resolved relative to that module
 the original storage schema, limits, cache behavior and source authorization are
 unchanged. Replace the three old demo paths with these runtime paths in hosted and
 production artifact allowlists.
+
+
+Conversation storage and safe transcript import, owner profiles and the bounded
+grounded SSE parser are now under `runtime/history.js`, `runtime/chat-import.js`,
+`runtime/profiles.js`, and `runtime/stream-protocol.js`. Both profiles use these
+same implementations and preserve their existing SQLite tables, source-binding,
+authorization, typed graph history validation and streaming protocol. No new
+schema migration or hidden duplicate module is introduced. The history/profile
+imports still refer to the historical shared provider/instruction-policy modules
+until those are relocated separately. Update each artifact's explicit allowlist by
+replacing these four old demo paths with their neutral runtime paths.

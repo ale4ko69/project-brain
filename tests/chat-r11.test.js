@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
-const {createDemoHistory}=require("../demo/history"),{createChatProvider,validSuggestions}=require("../demo/ai-provider"),{readGroundedSse}=require("../demo/stream-protocol");
+const {createDemoHistory}=require("../runtime/history"),{createChatProvider,validSuggestions}=require("../demo/ai-provider"),{readGroundedSse}=require("../runtime/stream-protocol");
 const path="ai-agent-fabric/README.md",ref="a".repeat(40);
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={...owner,role:"demo",subject:"22222222-2222-4222-8222-222222222222"};
 test("owner scoped bounded context excludes imported, changed revision, and cross owner; persists safe suggestions",()=>{
