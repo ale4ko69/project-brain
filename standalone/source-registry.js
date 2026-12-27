@@ -1,8 +1,9 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),{randomUUID,createHash}=require("node:crypto"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding}=require("../shared/local-owner-auth"),{validateLocalSource,loadPinnedLocalSource,sourceKind,workspaceSourceIdentity,workspaceBindingIdentity}=require("./local-source");
-const {validateLocalVector}=require("./vector-runtime"),{createKnowledge}=require("../runtime/knowledge");
+const {validateLocalVector,createLocalVector}=require("./vector-runtime"),{createKnowledge}=require("../runtime/knowledge");
 const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
+const {modeLabel,readMode,storeMode,verifySnapshot:verifyVectorSnapshot,verifyNoExternalVectorModes}=require("./source-vector-proof");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MAX_SOURCES=50,MAX_ACTIVE=8;
 const SLUG=/^[a-z0-9][a-z0-9-]{0,63}$/,SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const fail=message=>Object.assign(Error(message),{code:"LOCAL_SOURCE_REGISTRY_REFUSED"});
@@ -95,15 +96,17 @@ function sourceProof(row){return hash(JSON.stringify([row.id,row.slug,row.source
 function ensureActivationTable(db){db.exec("CREATE TABLE IF NOT EXISTS local_source_activation (source_id TEXT PRIMARY KEY,source_slug TEXT NOT NULL,source_ref TEXT NOT NULL,source_proof TEXT NOT NULL,owner_subject TEXT NOT NULL,owner_proof TEXT NOT NULL,version INTEGER NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),updated_at INTEGER NOT NULL,FOREIGN KEY(source_id) REFERENCES local_source_registry(id))");}
 function validActivation(acl){return acl&&ID.test(acl.source_id??"")&&SLUG.test(acl.source_slug??"")&&REF.test(acl.source_ref??"")&&SHA.test(acl.source_proof??"")&&ID.test(acl.owner_subject??"")&&SHA.test(acl.owner_proof??"")&&Number.isSafeInteger(acl.version)&&acl.version>=1&&[0,1].includes(acl.enabled)&&Number.isSafeInteger(acl.updated_at);}
 function activationRows(db){if(!hasTable(db,ACTIVATION))return [];const rows=db.prepare("SELECT * FROM local_source_activation LIMIT ?").all(MAX_SOURCES+1);if(rows.length>MAX_SOURCES||rows.some(r=>!validActivation(r)))throw fail("Invalid source activation records");return rows;}
-function exactActivation(acl,row,owner){return Boolean(validActivation(acl)&&row.state==="registered"&&acl.enabled===1&&acl.source_id===row.id&&acl.source_slug===row.slug&&acl.source_ref===row.source.ref&&acl.source_proof===sourceProof(row)&&owner?.passwordConfigured===true&&acl.owner_subject===owner.subject&&acl.owner_proof===ownerProof(owner));}
-function activationStatus(db,row,owner){if(row.state==="primary")return "primary-only";if(row.state==="disabled")return "disabled";const acl=activationRows(db).find(x=>x.source_id===row.id);return !acl?"not-activated":acl.enabled===0?"deactivated":exactActivation(acl,row,owner)?"activated":"invalidated";}
+function exactActivation(acl,row,owner,mode){return Boolean(validActivation(acl)&&row.state==="registered"&&acl.enabled===1&&acl.source_id===row.id&&acl.source_slug===row.slug&&acl.source_ref===row.source.ref&&mode&&acl.source_proof===mode.scope&&owner?.passwordConfigured===true&&acl.owner_subject===owner.subject&&acl.owner_proof===ownerProof(owner));}
+function activationStatus(db,row,authority){if(row.state==="primary")return "primary-only";if(row.state==="disabled")return "disabled";const acl=activationRows(db).find(x=>x.source_id===row.id);return !acl?"not-activated":acl.enabled===0?"deactivated":exactActivation(acl,row,authority.owner,sourceMode(db,row,authority))?"activated":"invalidated";}
 function revokeActivation(db,id){if(hasTable(db,ACTIVATION))db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1,updated_at=? WHERE source_id=? AND enabled=1").run(Date.now(),id);}
-function publicRow(db,row,owner){return {id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:row.state==="primary",indexStatus:row.state==="primary"?"ready":row.state==="disabled"?"disabled":indexEvidence(db,row),selectedAccess:activationStatus(db,row,owner),ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
-function inspect(db,owner){return allRows(db).map(row=>publicRow(db,row,owner));}
+function sourceMode(db,row,authority){return readMode(db,row,authority.config.vector,authority.workspace.namespace,sourceProof(row));}
+function publicRow(db,row,authority){return {id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:row.state==="primary",indexStatus:row.state==="primary"?"ready":row.state==="disabled"?"disabled":indexEvidence(db,row),indexMode:row.state==="primary"?modeLabel(authority.config.vector.mode):modeLabel(sourceMode(db,row,authority)?.mode??"unverified"),selectedAccess:activationStatus(db,row,authority),ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
+function inspect(db,authority){return allRows(db).map(row=>publicRow(db,row,authority));}
 // Trusted stopped-workspace backup verification, without touching candidate
 // source paths. The primary config remains the only authority for its ref.
 // Every other published namespace must match a registered candidate pin.
 function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity}={}){
+ verifyNoExternalVectorModes(db); // Vector-aware portable backups are not implemented.
  const registry=hasTable(db,"local_source_registry"),metaTable=hasTable(db,"local_source_registry_meta");
  if(registry!==metaTable||!registry&&hasTable(db,ACTIVATION))throw fail("Incomplete private source registry metadata");
  const approved=new Map([[primarySource.slug,primarySource]]),roots=[primarySource.sourceRoot],ready=new Set([primarySource.slug]);
@@ -149,7 +152,7 @@ async function withRegistry(configFile,fn){
  }catch(e){throw e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e:fail("Source registry operation refused; existing serving source is unchanged");}finally{try{db?.close();}finally{if(release)release();}}
 }
 function requireIo(ask,write){if(typeof ask!=="function"||typeof write!=="function")throw fail("Explicit private terminal operator input required");}
-async function listSources({configFile}={}){return withRegistry(configFile,({db,authority})=>inspect(db,authority.owner));}
+async function listSources({configFile}={}){return withRegistry(configFile,({db,authority})=>inspect(db,authority));}
 async function addSource({configFile,ask,write}={}){
  requireIo(ask,write);
  return withRegistry(configFile,async({db,dir,authority,current})=>{
@@ -174,7 +177,7 @@ async function addSource({configFile,ask,write}={}){
   if(await ask("Approve this exact staged source and revision? Type REGISTER "+slug+" "+source.ref+": ")!=="REGISTER "+slug+" "+source.ref)throw fail("Registration cancelled; no candidate registered");
   const verified=await loadPinnedLocalSource(source);if(sourceManifest(slug,verified.files).digest!==manifest.digest||!equal(physical(source),binding)||kind==="git"&&!equal(pin,gitPin(location)))throw fail("Candidate changed after approval; no registration committed");
   current();let id;tx(db,()=>{collisions(allRows(db),source,binding);id=insert(db,{source,binding,displayLabel,branchKind:pin.branchKind,branchName:pin.branchName,digest:manifest.digest,count:verified.files.length,state:"registered"});});
-  write("Registered source. Its slug and identity are reserved; no index or access activation was performed.");return publicRow(db,allRows(db).find(r=>r.id===id),authority.owner);
+  write("Registered source. Its slug and identity are reserved; no index or access activation was performed.");return publicRow(db,allRows(db).find(r=>r.id===id),authority);
  });
 }
 async function loadRegisteredCandidate(row,dir){
@@ -188,82 +191,102 @@ async function loadRegisteredCandidate(row,dir){
 }
 /** Offline explicit operator only; onPhase is a private test boundary, never
  * a CLI or HTTP input. No source selection/routes or external calls here. */
-async function indexSource({configFile,slug,ask,write,onPhase=()=>{}}={}){
+async function indexSource({configFile,slug,ask,write,onPhase=()=>{},vectorRequest=fetch,embeddingRequest=fetch}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
  return withRegistry(configFile,async({db,dir,authority,current})=>{
-  if(authority.config.vector.mode!=="disabled")throw fail("Stopped candidate indexing currently requires vector mode disabled");
-  const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered")throw fail("Only a registered non-serving candidate may be indexed");
+  const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered")throw fail("Only a registered non-serving candidate may be indexed or verified");
   const initial=indexEvidence(db,row);if(!["not-indexed","failed","ready"].includes(initial))throw fail("Candidate index is pending or unverified; explicit recovery required, no lease cleared");
-  write("This creates an isolated private FTS/CodeGraph index only. The registered candidate stays non-serving; the legacy primary and history are unchanged.");
+  const {vector}=authority.config,namespace=authority.workspace.namespace,previous=sourceMode(db,row,authority);
+  let mode="disabled";
+  if(vector.mode!=="disabled"){
+   const selected=(await ask("Candidate index mode (fts-only or "+vector.mode+"): ")).trim();if(selected==="fts-only")mode="disabled";else if(selected===vector.mode)mode=selected;else throw fail("Choose FTS-only or the already configured local vector mode");
+  }
+  const active=activationRows(db).find(a=>a.source_id===row.id&&a.enabled===1);
+  if(active&&(!previous||previous.mode!==mode))throw fail("Deactivate the candidate before changing its index mode");
+  write("Creates or verifies this isolated candidate index in "+modeLabel(mode)+" mode. Existing primary and history unchanged; indexing does not activate access.");
   if(await ask("Approve re-reading this exact registered source? Type SCAN "+slug+": ")!=="SCAN "+slug)throw fail("Candidate index scan cancelled");
-  const preview=await loadRegisteredCandidate(row,dir);write("Candidate "+slug+", exact revision "+row.source.ref+", "+preview.files.length+" included files, "+preview.skipped+" excluded. No vector or provider calls; no route activation.");
+  const preview=await loadRegisteredCandidate(row,dir);write("Candidate "+slug+", exact revision "+row.source.ref+", "+preview.files.length+" included files, "+preview.skipped+" excluded, mode "+modeLabel(mode)+". "+(mode==="disabled"?"No vector calls.":"Only the already configured local vector services will be used.")+" No paid provider or route activation.");
   if(await ask("Approve indexing this exact registered source revision? Type INDEX "+slug+" "+row.source.ref+": ")!=="INDEX "+slug+" "+row.source.ref)throw fail("Candidate index cancelled");
   const snapshot=await loadRegisteredCandidate(row,dir);current();
-  const fresh=allRows(db).find(r=>r.id===row.id);if(!fresh||!equal(fresh,row)||indexEvidence(db,fresh)!==initial)throw fail("Candidate registry or index changed after approval");
-  if(initial==="ready"){write("Existing exact candidate index is independently verified; no writes needed, still non-serving.");return publicRow(db,row,authority.owner);}
+  const fresh=allRows(db).find(r=>r.id===row.id);if(!fresh||!equal(fresh,row)||indexEvidence(db,fresh)!==initial||!equal(sourceMode(db,fresh,authority),previous))throw fail("Candidate registry or index changed after approval");
+  let adapter=null,proof=null;
+  if(mode!=="disabled"){({adapter}=await createLocalVector({vector,namespace,request:vectorRequest,embeddingRequest}));if(!adapter)throw fail("Configured local vector adapter unavailable");}
+  if(initial==="ready"&&previous?.mode===mode){
+   if(adapter)await verifyVectorSnapshot(adapter,row,snapshot,mode,namespace,{expected:previous.vectorProof});
+   write("Existing exact candidate index/mode proof is independently verified; no writes needed.");return publicRow(db,row,authority);
+  }
+  if(active)throw fail("Deactivate selected-source access before publishing a different index mode");
   onPhase("before-index",{slug,ref:row.source.ref});
-  const knowledge=createKnowledge(db,{vectorDisabled:true,atomicLocal:true}),result=await knowledge.index(slug,snapshot.files,row.source.ref);
-  if(result?.state!=="ready"||result.ref!==row.source.ref||indexEvidence(db,row)!=="ready")throw fail("Candidate publication could not be verified; not serving");
+  if(initial!=="ready"||adapter){
+   const knowledge=createKnowledge(db,adapter?{vectorAdapter:adapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true}),result=await knowledge.index(slug,snapshot.files,row.source.ref);
+   if(result?.state!=="ready"||result.ref!==row.source.ref||indexEvidence(db,row)!=="ready")throw fail("Candidate publication could not be verified");
+  }
+  if(adapter)proof=await verifyVectorSnapshot(adapter,row,snapshot,mode,namespace);
   onPhase("index-published",{slug,ref:row.source.ref});current();
-  write("Verified isolated candidate index ready. Indexing does not activate selected-source access; use explicit sources:activate separately.");return publicRow(db,row,authority.owner);
+  // An interrupted vector publication has no new mode authority. Only after
+  // the completed collection and SQLite manifest agree, bind this exact mode.
+  tx(db,()=>{if(!equal(sourceMode(db,row,authority),previous))throw fail("Candidate mode authority changed");storeMode(db,row,vector,namespace,sourceProof(row),mode,proof);revokeActivation(db,row.id);});
+  write("Verified isolated candidate index ready in "+modeLabel(mode)+" mode. Activate separately if desired.");return publicRow(db,row,authority);
  });
 }
 async function disableSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
- return withRegistry(configFile,async({db,authority,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row,authority.owner);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");revokeActivation(db,row.id);});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id),authority.owner);});
+ return withRegistry(configFile,async({db,authority,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row,authority);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");revokeActivation(db,row.id);});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id),authority);});
 }
-async function activateSource({configFile,slug,ask,write}={}){
+async function activateSource({configFile,slug,ask,write,vectorRequest=fetch,embeddingRequest=fetch}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
  return withRegistry(configFile,async({db,dir,authority,current})=>{
-  if(authority.config.vector.mode!=="disabled")throw fail("Selected-source activation currently requires vector mode disabled");
   const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered"||indexEvidence(db,row)!=="ready")throw fail("Only an independently verified registered candidate index may be activated");
+  const mode=sourceMode(db,row,authority);if(!mode)throw fail("Explicit candidate index-mode proof required before activation");
   const existing=activationRows(db).find(a=>a.source_id===row.id);
   write("Activate only this exact indexed source for the password-owner selected-source retrieval/page contract. It does not change primary Chat, history, AI, Researcher or API grants.");
   if(await ask("Approve re-reading the exact registered source? Type SCAN "+slug+": ")!=="SCAN "+slug)throw fail("Activation scan cancelled");
   await loadRegisteredCandidate(row,dir);
-  write("Source "+row.slug+", UUID "+row.id+", exact revision "+row.source.ref+". No automatic source selection.");
+  write("Source "+row.slug+", UUID "+row.id+", exact revision "+row.source.ref+", mode "+modeLabel(mode.mode)+". No automatic source selection.");
   if(await ask("Approve selected retrieval for this exact source? Type ACTIVATE "+row.id+" "+row.source.ref+": ")!=="ACTIVATE "+row.id+" "+row.source.ref)throw fail("Activation cancelled");
-  await loadRegisteredCandidate(row,dir);current();
-  const fresh=allRows(db).find(r=>r.id===row.id);if(!fresh||!equal(fresh,row)||indexEvidence(db,fresh)!=="ready"||!equal(activationRows(db).find(a=>a.source_id===row.id)??null,existing??null))throw fail("Candidate activation authority changed");
+  const snapshot=await loadRegisteredCandidate(row,dir);current();
+  if(mode.mode!=="disabled"){const {adapter}=await createLocalVector({vector:authority.config.vector,namespace:authority.workspace.namespace,request:vectorRequest,embeddingRequest});await verifyVectorSnapshot(adapter,row,snapshot,mode.mode,authority.workspace.namespace,{expected:mode.vectorProof});}
+  const fresh=allRows(db).find(r=>r.id===row.id);if(!fresh||!equal(fresh,row)||indexEvidence(db,fresh)!=="ready"||!equal(sourceMode(db,fresh,authority),mode)||!equal(activationRows(db).find(a=>a.source_id===row.id)??null,existing??null))throw fail("Candidate activation authority changed");
   tx(db,()=>{
-   ensureActivationTable(db);const rows=allRows(db),active=activationRows(db).filter(a=>a.source_id!==row.id&&rows.some(r=>exactActivation(a,r,authority.owner)));
+   ensureActivationTable(db);const rows=allRows(db),active=activationRows(db).filter(a=>a.source_id!==row.id&&rows.some(r=>exactActivation(a,r,authority.owner,sourceMode(db,r,authority))));
    if(active.length>=MAX_ACTIVE)throw fail("At most eight exact candidate activations are permitted");
    const version=(existing?.version??0)+1;if(!Number.isSafeInteger(version))throw fail("Activation version exhausted");
-   db.prepare("INSERT INTO local_source_activation(source_id,source_slug,source_ref,source_proof,owner_subject,owner_proof,version,enabled,updated_at) VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(source_id) DO UPDATE SET source_slug=excluded.source_slug,source_ref=excluded.source_ref,source_proof=excluded.source_proof,owner_subject=excluded.owner_subject,owner_proof=excluded.owner_proof,version=excluded.version,enabled=1,updated_at=excluded.updated_at").run(row.id,row.slug,row.source.ref,sourceProof(row),authority.owner.subject,ownerProof(authority.owner),version,Date.now());
+   db.prepare("INSERT INTO local_source_activation(source_id,source_slug,source_ref,source_proof,owner_subject,owner_proof,version,enabled,updated_at) VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(source_id) DO UPDATE SET source_slug=excluded.source_slug,source_ref=excluded.source_ref,source_proof=excluded.source_proof,owner_subject=excluded.owner_subject,owner_proof=excluded.owner_proof,version=excluded.version,enabled=1,updated_at=excluded.updated_at").run(row.id,row.slug,row.source.ref,mode.scope,authority.owner.subject,ownerProof(authority.owner),version,Date.now());
   });
-  write("Explicit selected-source ACL activated. Restart the stopped local workspace; only the exact validated source UUID/ref will be available through the dedicated password-owner retrieval contract.");return publicRow(db,row,authority.owner);
+  write("Explicit selected-source ACL activated. Restart the stopped local workspace; only the exact validated source UUID/ref will be available through the dedicated password-owner retrieval contract.");return publicRow(db,row,authority);
  });
 }
 async function deactivateSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
  return withRegistry(configFile,async({db,authority,current})=>{
   const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered")throw fail("Only a registered candidate can be deactivated");
-  const existing=activationRows(db).find(a=>a.source_id===row.id);if(!existing||existing.enabled===0)return publicRow(db,row,authority.owner);
+  const existing=activationRows(db).find(a=>a.source_id===row.id);if(!existing||existing.enabled===0)return publicRow(db,row,authority);
   if(await ask("Revoke selected-source access without deleting the index? Type DEACTIVATE "+slug+": ")!=="DEACTIVATE "+slug)throw fail("Deactivation cancelled");
-  current();tx(db,()=>{if(!equal(activationRows(db).find(a=>a.source_id===row.id),existing))throw fail("Activation changed");revokeActivation(db,row.id);});write("Selected-source access deactivated. Index and stable identity retained.");return publicRow(db,row,authority.owner);
+  current();tx(db,()=>{if(!equal(activationRows(db).find(a=>a.source_id===row.id),existing))throw fail("Activation changed");revokeActivation(db,row.id);});write("Selected-source access deactivated. Index and stable identity retained.");return publicRow(db,row,authority);
  });
 }
 /** Private local selected-source authority. Startup verifies only explicitly
  * activated candidates. Every operation rechecks password-owner generation,
  * exact ACL epoch, registry identity and complete index proof. No source path
  * or raw credential is returned to an HTTP consumer. */
-async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity}={}){
+async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,workspaceNamespace=null,vectorAdapter=null}={}){
  const proofs=new Map(),dir=config.runtimeDir;
  function state(){
-  if(config.vector.mode!=="disabled"||!hasTable(db,ACTIVATION)||!hasTable(db,"local_source_registry_meta")||!hasTable(db,"local_source_registry"))return null;
+  if(!hasTable(db,ACTIVATION)||!hasTable(db,"local_source_registry_meta")||!hasTable(db,"local_source_registry"))return null;
   const owner=readLocalOwnerBinding({directory:dir}),meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get(),rows=allRows(db),primary=rows.find(r=>r.state==="primary");
   if(!owner.passwordConfigured||meta?.format!==1||meta.owner_subject!==owner.subject||meta.workspace_identity!==workspaceIdentity||!primary||!equal(workspaceSourceIdentity(primary.source),workspaceSourceIdentity(config.source)))return null;
-  const eligible=activationRows(db).filter(acl=>rows.some(row=>exactActivation(acl,row,owner)));
+  const authority={owner,config,workspace:{namespace:workspaceNamespace}},modes=new Map();for(const row of rows)if(row.state==="registered"){try{const mode=sourceMode(db,row,authority);if(mode)modes.set(row.id,mode);}catch{}}
+  const eligible=activationRows(db).filter(acl=>rows.some(row=>exactActivation(acl,row,owner,modes.get(row.id))));
   if(eligible.length>MAX_ACTIVE)return null;
-  return {owner,rows,eligible};
+  return {owner,rows,eligible,modes};
  }
  try{const initial=state();if(initial)for(const acl of initial.eligible){
   const row=initial.rows.find(r=>r.id===acl.source_id);
   try{
-   if(indexEvidence(db,row)!=="ready")continue;await loadRegisteredCandidate(row,dir);
+   if(indexEvidence(db,row)!=="ready")continue;const snapshot=await loadRegisteredCandidate(row,dir),mode=initial.modes.get(row.id);if(mode.mode!=="disabled")await verifyVectorSnapshot(vectorAdapter,row,snapshot,mode.mode,workspaceNamespace,{expected:mode.vectorProof});
    const current=state(),fresh=current?.rows.find(r=>r.id===row.id),active=current?.eligible.find(a=>a.source_id===row.id);
-   if(!fresh||!active||!equal(row,fresh)||!equal(acl,active)||indexEvidence(db,fresh)!=="ready")continue;
-   proofs.set(row.id,Object.freeze({version:acl.version,sourceProof:acl.source_proof,ownerProof:acl.owner_proof}));
+   if(!fresh||!active||!equal(row,fresh)||!equal(acl,active)||!equal(mode,current.modes.get(row.id))||indexEvidence(db,fresh)!=="ready")continue;
+   proofs.set(row.id,Object.freeze({version:acl.version,sourceProof:acl.source_proof,ownerProof:acl.owner_proof,mode}));
   }catch{/* This candidate stays unavailable; never block the legacy primary. */}
  }}catch{/* Invalid or missing private activation state disables selected access only. */}
  function ownerSession(input,current){try{const s=auth.verifyPasswordSession(input);return s.subject===current.owner.subject&&s.generation===current.owner.generation;}catch{return false;}}
@@ -271,12 +294,12 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity}=
   try{
    if(!ID.test(sourceId??"")||!REF.test(ref??""))return null;const current=state(),proof=proofs.get(sourceId);if(!current||!proof||!ownerSession(input,current))return null;
    const row=current.rows.find(r=>r.id===sourceId),acl=current.eligible.find(a=>a.source_id===sourceId);
-   if(!row||!acl||row.source.ref!==ref||acl.version!==proof.version||acl.source_proof!==proof.sourceProof||acl.owner_proof!==proof.ownerProof||indexEvidence(db,row)!=="ready"||!ownerSession(input,current))return null;
-   return Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind,version:acl.version});
+   if(!row||!acl||row.source.ref!==ref||acl.version!==proof.version||acl.source_proof!==proof.sourceProof||acl.owner_proof!==proof.ownerProof||!equal(current.modes.get(row.id),proof.mode)||indexEvidence(db,row)!=="ready"||!ownerSession(input,current))return null;
+   return Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind,indexMode:modeLabel(proof.mode.mode),vectorProof:proof.mode.vectorProof,version:acl.version});
   }catch{return null;}
  }
  function available(input){
-  try{const current=state();if(!current){auth.verifyPasswordSession(input);return [];}if(!ownerSession(input,current))throw fail("Password owner required");const result=[];for(const id of proofs.keys()){const row=current.rows.find(r=>r.id===id);if(!row)continue;const access=authorize(input,id,row.source.ref);if(access)result.push({sourceId:access.sourceId,slug:access.slug,ref:access.ref,label:access.label,kind:access.kind,branch:access.branch,branchState:access.branchState});}if(!ownerSession(input,current))throw fail("Password owner required");return result;}catch{throw fail("Selected-source access denied");}
+  try{const current=state();if(!current){auth.verifyPasswordSession(input);return [];}if(!ownerSession(input,current))throw fail("Password owner required");const result=[];for(const id of proofs.keys()){const row=current.rows.find(r=>r.id===id);if(!row)continue;const access=authorize(input,id,row.source.ref);if(access)result.push({sourceId:access.sourceId,slug:access.slug,ref:access.ref,label:access.label,kind:access.kind,branch:access.branch,branchState:access.branchState,indexMode:access.indexMode});}if(!ownerSession(input,current))throw fail("Password owner required");return result;}catch{throw fail("Selected-source access denied");}
  }
  return Object.freeze({authorize,available});
 }

@@ -86,7 +86,8 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const history=createDemoHistory(db,{sourceSlug:source.slug,relationRef:source.ref}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
-  const selectedSources=createSelectedSourceHttp({auth,knowledge,authority:await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity})});
+  const selectedFts=vectorAdapter?createKnowledge(db,{vectorDisabled:true,atomicLocal:true}):knowledge;
+  const selectedSources=createSelectedSourceHttp({auth,knowledge,ftsKnowledge:selectedFts,authority:await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,vectorAdapter})});
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});

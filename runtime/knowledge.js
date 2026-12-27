@@ -83,14 +83,14 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
    ...(vectorDisabled?{}:{vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}})
   }});
  }
- async function search(slug,question,{authorized=()=>true,signal=null}={}){
+ async function search(slug,question,{authorized=()=>true,signal=null,vectorProof=null}={}){
   const revision=checkpoint.get(slug)?.ref;
   const unavailable=()=>({status:"unavailable",citations:[],graph:[],answer:null});
   const before=scope(slug);if(signal?.aborted||!before.permittedSourceSlugs.length||!await authorized()||signal?.aborted)return unavailable();
   const materialize=atomicLocal?manifestStore.publishedMaterializer(slug,revision):null;
   if(atomicLocal&&!materialize)return unavailable();
   const rows=retrieveAuthorizedWiki(db,question,before,{limit:8,maxBytes:65536,materialize}).filter(r=>body(r,revision)!==null);
-  let hits=[],vectorStatus=vectorDisabled?"unavailable":"ready";if(!vectorDisabled)try{hits=await vectorAdapter.search(slug,question,revision,{signal});}catch{vectorStatus="unavailable";}
+  let hits=[],vectorStatus=vectorDisabled?"unavailable":"ready";if(!vectorDisabled)try{hits=await vectorAdapter.search(slug,question,revision,{signal,...(vectorProof!==null?{proof:vectorProof}:{})});}catch{vectorStatus="unavailable";}
   const final=scope(slug);if(signal?.aborted||!final.permittedSourceSlugs.length||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
   const cache=new Map();const read=p=>{if(typeof p!=="string"||!final.canReadPath(p)||!p.startsWith(slug+"/"))return null;if(cache.has(p))return cache.get(p);const raw=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(p);const row=raw&&final.canReadWikiRow(raw)?materialize?materialize(raw):raw:null;const usable=row&&body(row,revision)!==null?row:null;cache.set(p,usable);return usable;};
   const candidates=new Map(),lists={fts:[],vector:[],graph:[]};
