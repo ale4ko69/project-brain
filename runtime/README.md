@@ -146,3 +146,18 @@ existing owner checks and denial of unsupported hosted pages. No hosted
 page renderer loads at standalone startup. Include its source path in
 the hosted release allowlist only. Authentication-route extraction is a
 separate step.
+
+## Hosted admission HTTP extension
+
+Hosted invitations, notification/access requests and guest observability
+are implemented in the explicit `demo/admission-http.js` extension. The
+hosted entrypoint injects it with the exact approved source slug. The
+shared auth transport still owns request method, bounded JSON, cookies,
+CSRF, identity revalidation and generic responses; no hosted route can
+bypass those checks through the extension. Anonymous access request
+responses retain their uniform privacy-preserving error behavior.
+Local-owner transport does not accept the hosted adapter and rejects
+unknown auth routes after checking local-origin authority. Hosted
+administrator routes, shared chat/profile authorization and OTP
+compatibility remain unchanged pending separate review. Include the new
+extension only in the hosted artifact allowlist.

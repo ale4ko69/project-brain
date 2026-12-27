@@ -131,3 +131,37 @@ test("hosted page renderer preserves page access and temporary auth errors while
  assert.equal((await get(hosted,"/original-login")).status,404);
  assert.equal((await get(local,"/original-login")).status,404);
 });
+test("hosted admission extension preserves uniform access requests, role revalidation and local route denial",async()=>{
+ const {createAuthHttp}=require("../runtime/auth-http"),{createHostedAdmissionRoutes}=require("../demo/admission-http");
+ const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+ const owner={role:"admin",subject:"fixture"},guest={role:"demo",subject:"fixture-guest"};
+ let identity=owner,revoked=false,calls=0,delivery=0;
+ const adapter={authenticate:async()=>identity};
+ const notifications={configured:true,requestAccess(){calls++;throw Error("Private failure");},list:()=>({events:[]}),retry(){delivery++;}};
+ const invitations={limits:{},list:()=>[],create(){calls++;return {created:false};}};
+ const sourcePolicy={proof:(_identity,slug)=>{assert.equal(slug,"fixture-source");return revoked?2:1;}};
+ const guestObservability={view:async()=>{revoked=true;return {safe:"fixture"};}};
+ const extension=createHostedAdmissionRoutes({invitations,notifications,sourcePolicy,guestObservability,sourceSlug:"fixture-source"});
+ assert.equal(extension.matches("/auth/invitations/unknown"),false);
+ const transport=createAuthHttp({adapter,hostedAdmissionRoutes:extension});
+ const localAdapter={method:LOCAL_OWNER_METHOD,cookieName:LOCAL_OWNER_COOKIE+"-8090",checkRequest(){}};
+ assert.throws(()=>createAuthHttp({adapter:localAdapter,hostedAdmissionRoutes:extension}),/hosted auth route adapter/);
+ const local=createAuthHttp({adapter:localAdapter});
+ const call=async(target,url,body="{}",method="POST",headers={})=>{
+  let status,result;
+  const handled=await target.handle({method,url,headers:{"content-type":"application/json",...headers},async *[Symbol.asyncIterator](){yield body;}},{writeHead(code){status=code;},end(value){result=JSON.parse(value);}});
+  return {handled,status,result};
+ };
+ for(const body of ["{}", "not-json"]){const outcome=await call(transport,"/auth/access-request",body);assert.equal(outcome.status,202);assert.deepEqual(outcome.result,{status:"received"});}
+ assert.equal(calls,1);
+ assert.equal((await call(transport,"/auth/access-request","{}","GET")).status,405);
+ assert.equal((await call(transport,"/auth/access-request","{}","POST",{cookie:"__Host-ai-brain-session=bad"})).status,202);
+ identity=guest;
+ for(const url of ["/auth/invitations/list","/auth/invitations/create","/auth/notifications/list","/auth/notifications/retry"])assert.equal((await call(transport,url)).status,403);
+ assert.equal((await call(transport,"/auth/demo/observability")).status,403);
+ identity=owner;
+ assert.equal((await call(transport,"/auth/invitations/list")).status,200);
+ assert.equal((await call(transport,"/auth/notifications/list")).status,200);
+ for(const route of ["/auth/access-request","/auth/invitations/list","/auth/notifications/list","/auth/demo/observability"])assert.equal((await call(local,route)).status,404);
+ assert.equal(calls,1);assert.equal(delivery,0);
+});
