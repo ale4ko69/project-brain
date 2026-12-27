@@ -365,3 +365,24 @@ test("standalone owner retrieval HTTP exposes citation-scoped static Python rela
  assert.deepEqual(result.symbolRelationCoverage,{calls:1,inheritance:0,dynamic:0,unresolved:0,resolved:1});assert.deepEqual(await (await client.post("/search",query)).json(),result);assert.deepEqual((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns[0].result.symbolRelations,result.symbolRelations);
  await workspace.close();
 });
+
+
+test("local grounded Chat dispatch includes only bounded current-citation Python relation facts in mocked provider prompt",async t=>{
+ const {config,accessKey}=await fixture(t),cwd=config.source.checkoutDir;
+ fs.mkdirSync(path.join(cwd,"pkg"));fs.writeFileSync(path.join(cwd,"pkg/core.py"),"from .helpers import target as alias\ndef orchidCaller():\n    alias()\n");
+ fs.writeFileSync(path.join(cwd,"pkg/helpers.py"),"def target():\n    pass\n");
+ git(cwd,"add",".");git(cwd,"commit","-qm","python relation provider fixture");config.source.ref=git(cwd,"rev-parse","HEAD");
+ const a="orchid-project/pkg/core.py",b="orchid-project/pkg/helpers.py",secret="synthetic-relation-provider-key";let calls=0;
+ const model={enabled:true,provider:"openai-compatible",model:"fixture",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:5,perPrincipal:5,maxInputTokens:24000,maxOutputTokens:256,maxDailyTokens:100000}};
+ const workspace=await startLocalWorkspace(config,{workloadEnv:{CHAT_AI_API_KEY:secret},workloadRequest:async(url,opts)=>{
+  calls++;assert.equal(url,model.endpoint);assert.equal(opts.headers.Authorization,"Bearer "+secret);const messages=JSON.parse(opts.body).messages,prompt=JSON.parse(messages[1].content);
+  assert(prompt.evidence.some(e=>e.path===a)&&prompt.evidence.some(e=>e.path===b));assert.deepEqual(prompt.graphContext.symbolRelations,[{source:a,sourceSymbol:"orchidCaller",sourceLine:2,line:3,column:4,target:b,targetSymbol:"target",targetLine:1,kind:"python-static-call",ref:config.source.ref}]);assert(prompt.graphContext.relations.every(r=>r.kind==="python-import"||r.kind==="relative-js-import"));
+  assert.match(messages[0].content,/not verified runtime dispatch/);
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"A static named reference.",citations:calls===1?[a,b]:[a]})}}],usage:{prompt_tokens:20,completion_tokens:5}}));
+ }});t.after(()=>workspace.close());
+ const client=requests(config.origin);await client.finishSetup(accessKey);assert.equal((await client.post("/local/settings/save",{role:"chat",version:0,settings:model})).status,200);
+ const chat=(await (await client.post("/auth/chats/create")).json()).chat,query={question:"orchidCaller target",mode:"ai",chatId:chat.id,requestId:randomUUID()};
+ const first=await (await client.post("/search",query)).json();assert.equal(first.status,"grounded-ai");assert.equal(first.symbolRelations.length,1);
+ const second=await (await client.post("/search",{...query,requestId:randomUUID()})).json();assert.equal(second.status,"grounded-ai");assert.deepEqual(second.symbolRelations,[]);assert.equal(calls,2);
+ await workspace.close();
+});
