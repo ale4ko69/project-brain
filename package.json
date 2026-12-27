@@ -21,6 +21,7 @@
     "restore:local": "node standalone/workspace-backup.js restore",
     "sources:list": "node standalone/source-registry.js list",
     "sources:add": "node standalone/source-registry.js add",
+    "sources:index": "node standalone/source-registry.js index",
     "sources:disable": "node standalone/source-registry.js disable",
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",

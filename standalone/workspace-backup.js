@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),{createHash,randomUUID}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding,configureLocalOwnerEmail}=require("../shared/local-owner-auth");
 const {validateLocalSource,loadPinnedLocalSource,workspaceBindingIdentity}=require("./local-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest");
-const {canonicalSourcePath}=require("../shared/source-access-policy");
+const {canonicalSourcePath}=require("../shared/source-access-policy"),{verifyRegistryIndexes}=require("./source-registry");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MANIFEST="backup-manifest.json";
 const MAX_DB=1024*1024*1024,FILES=Object.freeze({"config.json":8192,"local-owner.json":1024,"workspace.json":1024,"workspace.sqlite":MAX_DB});
 const SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -59,7 +59,7 @@ function stateConfig(dir,config){
 function quiet(dir){
  for(const name of ["folder-repin.json",".folder-repin-recovery.lock",".local-owner.lock","workspace.sqlite-journal","workspace.sqlite-wal","workspace.sqlite-shm"])if(exists(path.join(dir,name)))throw fail("Workspace has a pending journal, owner operation or SQLite sidecar. Stop and recover/checkpoint it first; no files changed");
 }
-function ensureDatabase(dir,config,{mutate=false}={}){
+function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
  quiet(dir);const file=path.join(dir,"workspace.sqlite"),{fd}=input(file,MAX_DB);fs.closeSync(fd);
  const db=new DatabaseSync(file,{readOnly:!mutate});
  try{
@@ -69,6 +69,12 @@ function ensureDatabase(dir,config,{mutate=false}={}){
   if(cp?.state!=="ready"||cp.ref!==ref||row?.ref!==ref||row.wiki_format!==2||build?.state==="pending"||!SHA.test(row.source_digest??"")||!SHA.test(row.storage_digest??"")||!Number.isSafeInteger(row.file_count)||row.file_count<1||row.file_count>1000)throw fail("Verified ready current format-2 local index required");
   const entries=db.prepare("SELECT path,blob_hash AS blobHash,content_hash AS contentHash FROM local_index_files WHERE slug=? ORDER BY path").all(slug).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
   if(entries.length!==row.file_count||entries.some(e=>canonicalSourcePath(e.path)!==slug||!SHA.test(e.blobHash)||!SHA.test(e.contentHash))||hash(JSON.stringify(entries))!==row.source_digest||storageDigest(db,slug)!==row.storage_digest)throw fail("Published local index integrity check failed");
+  // The database checksum covers all source rows, and each published
+  // candidate is independently verified against its approved registry pin.
+  // Do not access candidate directories merely to validate a backup.
+  const {owner,workspace}=stateConfig(dir,config);let roots;
+  try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
+  if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
    // authority is allowed to dispatch side effects after restore.
@@ -83,6 +89,8 @@ function ensureDatabase(dir,config,{mutate=false}={}){
     if(table("local_research_jobs"))db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE state IN ('queued','running')").run(now);
     db.exec("COMMIT");
    }catch(e){db.exec("ROLLBACK");throw e;}integrity();
+   if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
+   try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored candidate indexes changed during recovery");}
   }
   return {sourceDigest:row.source_digest,storageDigest:row.storage_digest,fileCount:row.file_count};
  }finally{db.close();}
@@ -109,10 +117,10 @@ async function backupWorkspace({configFile,destination,ask,write}={}){
   if(path.basename(configFile)!=="config.json")throw fail("Use the exact private runtime config.json");
   const dir=privateDirectory(path.dirname(absolute(configFile)));release=acquireExisting(dir);quiet(dir);
   const original=readSmall(dir,"config.json",FILES["config.json"]),config=safeConfig(original,{runtimeDir:dir});stateConfig(dir,config);
-  const target=newDirectory(destination,[dir,config.source.sourceRoot]),index=ensureDatabase(dir,config);
+  const target=newDirectory(destination,[dir,config.source.sourceRoot]),index=ensureDatabase(dir,config,{destination:target});
   write("Sensitive backup includes owner password hash, private configuration, indexed evidence, history and database records. External source, provider/SMTP credential files, environment, and extension ZIP are excluded. No encryption; keep the destination on trusted encrypted storage.");
   if(await ask("Copy this stopped workspace to the specified NEW private directory? Type BACKUP: ")!=="BACKUP")throw fail("Backup cancelled; no destination created");
-  quiet(dir);stateConfig(dir,config);if(!readSmall(dir,"config.json",FILES["config.json"]).equals(original)||!sameIndex(index,ensureDatabase(dir,config)))throw fail("Workspace changed during approval");
+  quiet(dir);stateConfig(dir,config);if(!readSmall(dir,"config.json",FILES["config.json"]).equals(original)||!sameIndex(index,ensureDatabase(dir,config,{destination:target})))throw fail("Workspace changed during approval");
   newDirectory(target,[dir,config.source.sourceRoot]);fs.mkdirSync(target,{mode:0o700});syncDir(path.dirname(target));
   const files=Object.entries(FILES).map(([name,max])=>copyChecked(dir,target,name,max));
   const copied=safeConfig(readSmall(target,"config.json",FILES["config.json"]),{runtimeDir:dir});stateConfig(target,copied);
@@ -129,7 +137,7 @@ async function restoreWorkspace({backup,destination,port,ask,write}={}){
   const dir=privateDirectory(backup),{m,bytes}=verifyManifest(dir);
   for(const entry of m.files)copyChecked(dir,null,entry.name,FILES[entry.name],entry);
   const config=safeConfig(readSmall(dir,"config.json",FILES["config.json"]));stateConfig(dir,config);
-  if(m.source!==config.source.slug||m.ref!==config.source.ref||!sameIndex(m.index,ensureDatabase(dir,config)))throw fail("Backup configuration and published index do not agree");
+  if(m.source!==config.source.slug||m.ref!==config.source.ref||!sameIndex(m.index,ensureDatabase(dir,config,{destination})))throw fail("Backup configuration and published index do not agree");
   if(!Number.isInteger(port)||port<1024||port>65535||config.origin==="http://127.0.0.1:"+port)throw fail("Choose a distinct loopback port 1024–65535 for the restored copy");
   const target=newDirectory(destination,[dir,config.runtimeDir,config.source.sourceRoot]);
   write("Restore creates a NEW private runtime. Source must remain available at its identical approved path, binding and revision. Owner password and identity are preserved; copied API grants revoked, SMTP/AI provider settings disabled, active schedules paused. No original files or external services changed.");

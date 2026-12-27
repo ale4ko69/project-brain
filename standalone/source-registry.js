@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),{randomUUID,createHash}=require("node:crypto"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding}=require("../shared/local-owner-auth"),{validateLocalSource,loadPinnedLocalSource,sourceKind,workspaceSourceIdentity,workspaceBindingIdentity}=require("./local-source");
-const {validateLocalVector}=require("./vector-runtime");
+const {validateLocalVector}=require("./vector-runtime"),{createKnowledge}=require("../demo/knowledge");
 const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MAX_SOURCES=50;
 const SLUG=/^[a-z0-9][a-z0-9-]{0,63}$/,SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -40,7 +40,7 @@ function configState(dir){
 }
 function published(db,source){
  const cp=db.prepare("SELECT ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(source.slug),m=db.prepare("SELECT ref,source_digest,storage_digest,file_count,wiki_format FROM local_index_manifest WHERE slug=?").get(source.slug),build=db.prepare("SELECT state FROM local_knowledge_builds WHERE slug=?").get(source.slug);
- if(cp?.state!=="ready"||cp.ref!==source.ref||m?.ref!==source.ref||m.wiki_format!==2||build?.state==="pending"||!SHA.test(m.source_digest??"")||!SHA.test(m.storage_digest??"")||!Number.isSafeInteger(m.file_count)||m.file_count<1||m.file_count>1000)throw fail("A verified ready legacy source revision is required before registry migration or management");
+ if(cp?.state!=="ready"||cp.ref!==source.ref||m?.ref!==source.ref||m.wiki_format!==2||build?.state==="pending"||!SHA.test(m.source_digest??"")||!SHA.test(m.storage_digest??"")||!Number.isSafeInteger(m.file_count)||m.file_count<1||m.file_count>1000)throw fail("A verified ready source revision is required");
  const entries=db.prepare("SELECT path,blob_hash AS blobHash,content_hash AS contentHash FROM local_index_files WHERE slug=? ORDER BY path").all(source.slug).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
  if(entries.length!==m.file_count||entries.some(e=>canonicalSourcePath(e.path)!==source.slug||!SHA.test(e.blobHash)||!SHA.test(e.contentHash))||hash(JSON.stringify(entries))!==m.source_digest||storageDigest(db,source.slug)!==m.storage_digest)throw fail("Published source manifest verification failed");
  return {digest:m.source_digest,count:m.file_count};
@@ -74,8 +74,57 @@ function ensureRegistry(db,authority,index){
   if(primary.source.ref!==config.source.ref)db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=?").run(JSON.stringify(config.source),index.digest,index.count,Date.now(),primary.id);
  });
 }
-function publicRow(row){return {id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:row.state==="primary",ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
-function inspect(db){return allRows(db).map(publicRow);}
+// Index readiness is derived from the independently published checkpoint and
+// exact approved manifest, never a second mutable registry state. The
+// registered/disabled lifecycle still confers no serving authority.
+const EVIDENCE_TABLES=["local_index_files","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats"];
+const PATH_TABLES=["wiki_search","wiki_page_hashes"];
+function hasTable(db,name){return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));}
+function hasEvidence(db,slug){return EVIDENCE_TABLES.some(t=>hasTable(db,t)&&db.prepare("SELECT 1 FROM "+t+" WHERE slug=? LIMIT 1").get(slug))||PATH_TABLES.some(t=>hasTable(db,t)&&db.prepare("SELECT 1 FROM "+t+" WHERE path LIKE ? LIMIT 1").get(slug+"/%"));}
+function indexEvidence(db,row){
+ const source=row.source,cp=db.prepare("SELECT ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(row.slug),m=db.prepare("SELECT ref FROM local_index_manifest WHERE slug=?").get(row.slug),build=db.prepare("SELECT ref,state FROM local_knowledge_builds WHERE slug=?").get(row.slug);
+ if(build?.state==="pending")return "pending";
+ if(build&&build.ref!==source.ref)return "unavailable";
+ if(cp||m){try{const p=published(db,source);return p.digest===row.source_digest&&p.count===row.file_count?"ready":"unavailable";}catch{return "unavailable";}}
+ if(build?.state==="ready"||hasEvidence(db,row.slug))return "unavailable";
+ return build?.state==="failed"?"failed":"not-indexed";
+}
+function publicRow(db,row){return {id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:row.state==="primary",indexStatus:row.state==="primary"?"ready":row.state==="disabled"?"disabled":indexEvidence(db,row),ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
+function inspect(db){return allRows(db).map(row=>publicRow(db,row));}
+// Trusted stopped-workspace backup verification, without touching candidate
+// source paths. The primary config remains the only authority for its ref.
+// Every other published namespace must match a registered candidate pin.
+function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity}={}){
+ const registry=hasTable(db,"local_source_registry"),metaTable=hasTable(db,"local_source_registry_meta");
+ if(registry!==metaTable)throw fail("Incomplete private source registry metadata");
+ const approved=new Map([[primarySource.slug,primarySource]]),roots=[primarySource.sourceRoot],ready=new Set([primarySource.slug]);
+ if(registry){
+  const meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get();
+  if(meta?.format!==1||meta.workspace_identity!==workspaceIdentity||meta.owner_subject!==ownerSubject)throw fail("Registry backup owner/workspace binding mismatch");
+  const rows=allRows(db),primary=rows.find(r=>r.state==="primary");
+  if(!primary||primary.slug!==primarySource.slug||!equal(workspaceSourceIdentity(primary.source),workspaceSourceIdentity(primarySource)))throw fail("Registry primary binding differs from the backup primary");
+  const primaryIndex=published(db,primarySource);
+  if(primary.source.ref===primarySource.ref&&(primary.source_digest!==primaryIndex.digest||primary.file_count!==primaryIndex.count))throw fail("Registry primary manifest mismatch");
+  for(const row of rows){
+   if(row.state==="primary")continue;
+   if(approved.has(row.slug)||[...approved.values()].some(s=>overlap(pathOf(s),pathOf(row.source))))throw fail("Conflicting registry backup source scope");
+   approved.set(row.slug,row.source);roots.push(row.source.sourceRoot);
+   const state=indexEvidence(db,row);
+   if(state==="ready")ready.add(row.slug);
+   else if(!["not-indexed","failed"].includes(state))throw fail("Candidate index is incomplete or failed verification; backup refused");
+  }
+ }
+ for(const table of ["local_knowledge_checkpoint","local_knowledge_builds","local_index_manifest",...EVIDENCE_TABLES]){
+  if(!hasTable(db,table))continue;
+  const slugs=db.prepare("SELECT DISTINCT slug FROM "+table+" LIMIT ?").all(MAX_SOURCES+1);
+  if(slugs.length>MAX_SOURCES||slugs.some(x=>!approved.has(x.slug)||table!=="local_knowledge_builds"&&!ready.has(x.slug)))throw fail("Unapproved or incomplete indexed namespace; backup refused");
+ }
+ for(const table of PATH_TABLES){
+  const slugs=db.prepare("SELECT DISTINCT substr(path,1,instr(path,'/')-1) AS slug FROM "+table+" LIMIT ?").all(MAX_SOURCES+1);
+  if(slugs.length>MAX_SOURCES||slugs.some(x=>!ready.has(x.slug)))throw fail("Unapproved indexed evidence namespace; backup refused");
+ }
+ return roots;
+}
 function collisions(rows,candidate,binding){if(rows.length>=MAX_SOURCES)throw fail("Registry capacity reached; disabled identities are retained");const dir=pathOf(candidate);for(const row of rows){if(row.slug===candidate.slug)throw fail("Source slug is already reserved, including disabled entries");if(overlap(pathOf(row.source),dir)||row.binding.folderDevice===binding.folderDevice&&row.binding.folderInode===binding.folderInode)throw fail("Approved source directories overlap or share the same physical binding; use a separate checkout or folder");}}
 function git(dir,args){const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));Object.assign(env,{GIT_OPTIONAL_LOCKS:"0",GIT_NO_LAZY_FETCH:"1",GIT_ALLOW_PROTOCOL:"",GIT_NO_REPLACE_OBJECTS:"1",GIT_TERMINAL_PROMPT:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",LC_ALL:"C"});return execFileSync("git",["--no-optional-locks","-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","submodule.recurse=false",...args],{cwd:dir,env,encoding:"utf8",stdio:["ignore","pipe","ignore"],timeout:15000,maxBuffer:8192}).trim();}
 function gitPin(dir){let ref,branch;try{ref=git(dir,["rev-parse","--verify","HEAD^{commit}"]);try{const symbolic=git(dir,["symbolic-ref","--quiet","HEAD"]);if(!symbolic.startsWith("refs/heads/"))throw fail("HEAD must name a branch or be detached");branch=symbolic.slice("refs/heads/".length);}catch(e){if(e.status!==1)throw e;branch=null;}}catch{throw fail("Approved committed Git checkout required");}if(!REF.test(ref)||branch!==null&&!branchValid(branch))throw fail("Unsupported checked-out Git branch or commit; prepare a clean supported checkout");return {ref,branchKind:branch===null?"detached":"branch",branchName:branch};}
@@ -115,17 +164,48 @@ async function addSource({configFile,ask,write}={}){
   if(await ask("Approve this exact staged source and revision? Type REGISTER "+slug+" "+source.ref+": ")!=="REGISTER "+slug+" "+source.ref)throw fail("Registration cancelled; no candidate registered");
   const verified=await loadPinnedLocalSource(source);if(sourceManifest(slug,verified.files).digest!==manifest.digest||!equal(physical(source),binding)||kind==="git"&&!equal(pin,gitPin(location)))throw fail("Candidate changed after approval; no registration committed");
   current();let id;tx(db,()=>{collisions(allRows(db),source,binding);id=insert(db,{source,binding,displayLabel,branchKind:pin.branchKind,branchName:pin.branchName,digest:manifest.digest,count:verified.files.length,state:"registered"});});
-  write("Registered non-serving source. Its slug and identity are reserved; live source routing is not enabled for it.");return publicRow(allRows(db).find(r=>r.id===id));
+  write("Registered non-serving source. Its slug and identity are reserved; live source routing is not enabled for it.");return publicRow(db,allRows(db).find(r=>r.id===id));
+ });
+}
+async function loadRegisteredCandidate(row,dir){
+ const source=row.source;validateLocalSource(source,dir);
+ if(!equal(physical(source),row.binding))throw fail("Approved candidate physical binding changed");
+ const exactBranch=()=>sourceKind(source)!=="git"||equal(gitPin(pathOf(source)),{ref:source.ref,branchKind:row.branch_kind,branchName:row.branch_name});
+ if(!exactBranch())throw fail("Approved Git branch or commit changed");
+ let snapshot;try{snapshot=await loadPinnedLocalSource(source);}catch{throw fail("Approved candidate changed or is unavailable; exact registered revision required");}const manifest=sourceManifest(row.slug,snapshot.files);
+ if(snapshot.ref!==source.ref||manifest.digest!==row.source_digest||snapshot.files.length!==row.file_count||!equal(physical(source),row.binding)||!exactBranch())throw fail("Candidate differs from registered revision; no index published");
+ return snapshot;
+}
+/** Offline explicit operator only; onPhase is a private test boundary, never
+ * a CLI or HTTP input. No source selection/routes or external calls here. */
+async function indexSource({configFile,slug,ask,write,onPhase=()=>{}}={}){
+ requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
+ return withRegistry(configFile,async({db,dir,authority,current})=>{
+  if(authority.config.vector.mode!=="disabled")throw fail("Stopped candidate indexing currently requires vector mode disabled");
+  const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered")throw fail("Only a registered non-serving candidate may be indexed");
+  const initial=indexEvidence(db,row);if(!["not-indexed","failed","ready"].includes(initial))throw fail("Candidate index is pending or unverified; explicit recovery required, no lease cleared");
+  write("This creates an isolated private FTS/CodeGraph index only. The registered candidate stays non-serving; the legacy primary and history are unchanged.");
+  if(await ask("Approve re-reading this exact registered source? Type SCAN "+slug+": ")!=="SCAN "+slug)throw fail("Candidate index scan cancelled");
+  const preview=await loadRegisteredCandidate(row,dir);write("Candidate "+slug+", exact revision "+row.source.ref+", "+preview.files.length+" included files, "+preview.skipped+" excluded. No vector or provider calls; no route activation.");
+  if(await ask("Approve indexing this exact registered source revision? Type INDEX "+slug+" "+row.source.ref+": ")!=="INDEX "+slug+" "+row.source.ref)throw fail("Candidate index cancelled");
+  const snapshot=await loadRegisteredCandidate(row,dir);current();
+  const fresh=allRows(db).find(r=>r.id===row.id);if(!fresh||!equal(fresh,row)||indexEvidence(db,fresh)!==initial)throw fail("Candidate registry or index changed after approval");
+  if(initial==="ready"){write("Existing exact candidate index is independently verified; no writes needed, still non-serving.");return publicRow(db,row);}
+  onPhase("before-index",{slug,ref:row.source.ref});
+  const knowledge=createKnowledge(db,{vectorDisabled:true,atomicLocal:true}),result=await knowledge.index(slug,snapshot.files,row.source.ref);
+  if(result?.state!=="ready"||result.ref!==row.source.ref||indexEvidence(db,row)!=="ready")throw fail("Candidate publication could not be verified; not serving");
+  onPhase("index-published",{slug,ref:row.source.ref});current();
+  write("Verified isolated candidate index ready. It remains non-serving until explicit selected-source authorization is implemented.");return publicRow(db,row);
  });
 }
 async function disableSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
- return withRegistry(configFile,async({db,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(row);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(allRows(db).find(r=>r.id===row.id));});
+ return withRegistry(configFile,async({db,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id));});
 }
 async function main(){
- process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable"].includes(op)||op==="disable"&&!slug||op!=="disable"&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:disable -- <config.json> <slug>");
+ process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index"].includes(op)||["disable","index"].includes(op)&&!slug||!["disable","index"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/disable -- <config.json> <slug>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:m=>process.stdout.write(m+"\n")};
- try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
+ try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,disableSource};
+module.exports={listSources,addSource,indexSource,disableSource,verifyRegistryIndexes};
