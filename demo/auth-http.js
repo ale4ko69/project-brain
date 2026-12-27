@@ -1,14 +1,15 @@
 "use strict";
 const {randomBytes}=require("node:crypto");
-const paths=new Set(["/auth/status","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/admin/dashboard","/auth/admin/sources/list","/auth/admin/sources/register","/auth/admin/sources/rename","/auth/admin/sources/remove","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/admin/sources/policy","/auth/admin/teams/list","/auth/admin/teams/save","/auth/admin/teams/membership","/auth/admin/scanner/start","/auth/admin/scanner/status","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect","/auth/admin/models/list","/auth/admin/models/select","/auth/demo/observability"]);
+const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+const paths=new Set(["/auth/status","/auth/local/login","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/admin/dashboard","/auth/admin/sources/list","/auth/admin/sources/register","/auth/admin/sources/rename","/auth/admin/sources/remove","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/admin/sources/policy","/auth/admin/teams/list","/auth/admin/teams/save","/auth/admin/teams/membership","/auth/admin/scanner/start","/auth/admin/scanner/status","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect","/auth/admin/models/list","/auth/admin/models/select","/auth/demo/observability"]);
 const names=new Set(["__Host-ai-brain-otp","__Host-ai-brain-session"]);
-function cookies(header){
+function cookies(header,localCookieName=null){
  const found=new Map();
  if(typeof header!=="string"||header.length>4096)return found;
  for(const item of header.split(";")){
   const at=item.indexOf("=");if(at<0)continue;
   const key=item.slice(0,at).trim(),value=item.slice(at+1).trim();
-  if(!names.has(key))continue;
+  if(localCookieName?key!==localCookieName:!names.has(key))continue;
   if(found.has(key)||!(/^[A-Za-z0-9_-]{43}$/).test(value))throw Error("Invalid cookies");
   found.set(key,value);
  }
@@ -22,12 +23,17 @@ async function json(req,maxBytes=2048){
 // Never read forwarding headers here. Deployment-specific ingress may provide a
 // separately verified requestKey callback; the default uses the actual socket.
 function createAuthHttp({adapter=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,chatProvider=null,providerSettings=null,guestObservability=null,notifications=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
+ const localOwner=adapter?.method===LOCAL_OWNER_METHOD;
+ const localCookieName=localOwner?adapter.cookieName:null;
+ if(localOwner&&!(typeof localCookieName==="string"&&localCookieName.startsWith(LOCAL_OWNER_COOKIE+"-")&&/^[1-9][0-9]{3,4}$/.test(localCookieName.slice(LOCAL_OWNER_COOKIE.length+1))))throw Error("Invalid local owner cookie policy");
+ const sessionName=localOwner?localCookieName:"__Host-ai-brain-session";
+ function checkLocalRequest(req){if(localOwner)adapter.checkRequest(req);}
  async function authenticateRequest(req){
   if(!adapter)throw Error("Auth disabled");
-  const jar=cookies(req.headers.cookie);
-  return adapter.authenticate({sessionId:jar.get("__Host-ai-brain-session"),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
+  checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName);
+  return adapter.authenticate({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
  }
- async function resumeRequest(req){if(!adapter||req.headers["sec-fetch-site"]==="cross-site"||req.headers["sec-fetch-site"]==="same-site")throw Error("Session unavailable");const jar=cookies(req.headers.cookie);return adapter.resume({sessionId:jar.get("__Host-ai-brain-session")});}
+ async function resumeRequest(req){if(!adapter||req.headers["sec-fetch-site"]==="cross-site"||req.headers["sec-fetch-site"]==="same-site")throw Error("Session unavailable");checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName);return adapter.resume({sessionId:jar.get(sessionName)});}
  async function handle(req,res){
   if(!paths.has(req.url))return false;
   const send=(status,body,setCookie)=>{
@@ -35,12 +41,23 @@ function createAuthHttp({adapter=null,invitations=null,adminApi=null,history=nul
    if(setCookie)headers["Set-Cookie"]=setCookie;
    res.writeHead(status,headers);res.end(JSON.stringify(body));return true;
   };
+  if(req.url==="/auth/local/login"&&!localOwner)return send(404,{error:"Not found"});
   if(!adapter)return send(503,{status:"not-provisioned",message:"Email authentication is not available."});
-  if(req.url==="/auth/status"&&req.method==="GET")return send(200,{status:"available",method:"email-otp"});
-  if(req.url==="/auth/session"&&req.method==="GET"){try{const resumed=await resumeRequest(req);return send(200,{status:"authenticated",csrf:resumed.csrf,role:resumed.identity.role,displayName:profiles?profiles.get(resumed.identity).displayName:resumed.identity.email,email:resumed.identity.email,dailyLimit:resumed.identity.dailyLimit,answerModes:{retrievalAvailable:true,aiAnswerAvailable:chatProvider?.capability?(()=>{try{return chatProvider.capability(resumed.identity).available===true;}catch{return false;}})():capabilities.aiAnswerAvailable===true}});}catch(e){return send(e?.publicCode==="unavailable"?503:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":"Authentication required"});}}
+  if(localOwner){
+   try{checkLocalRequest(req);}catch{return send(403,{error:"Local access required"});}
+   // Hosted admission and notifications are not part of local-owner mode.
+   if(["/auth/start","/auth/resend","/auth/verify","/auth/access-request","/auth/demo/observability"].includes(req.url)||req.url.startsWith("/auth/invitations/")||req.url.startsWith("/auth/notifications/"))return send(404,{error:"Not found"});
+  }
+  if(req.url==="/auth/status"&&req.method==="GET")return send(200,{status:"available",method:localOwner?LOCAL_OWNER_METHOD:"email-otp"});
+  if(req.url==="/auth/session"&&req.method==="GET"){try{const resumed=await resumeRequest(req);return send(200,{status:"authenticated",csrf:resumed.csrf,role:resumed.identity.role,displayName:profiles?profiles.get(resumed.identity).displayName:resumed.identity.displayName||resumed.identity.email,email:resumed.identity.email,dailyLimit:resumed.identity.dailyLimit,answerModes:{retrievalAvailable:true,aiAnswerAvailable:chatProvider?.capability?(()=>{try{return chatProvider.capability(resumed.identity).available===true;}catch{return false;}})():capabilities.aiAnswerAvailable===true}});}catch(e){return send(e?.publicCode==="unavailable"?503:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":"Authentication required"});}}
   if(req.method!=="POST")return send(405,{error:"Method not allowed"});
   try{
-   const jar=cookies(req.headers.cookie),requestOrigin=req.headers.origin;
+   const jar=cookies(req.headers.cookie,localCookieName),requestOrigin=req.headers.origin;
+   if(req.url==="/auth/local/login"){
+    const body=await json(req);if(Object.keys(body).length!==1||!Object.hasOwn(body,"accessKey"))throw Error("Invalid local sign-in");
+    const outcome=await adapter.login({accessKey:body.accessKey,requestOrigin,sessionId:jar.get(sessionName)});
+    return send(200,{status:"authenticated",csrf:outcome.csrf,role:outcome.role,expiresAt:outcome.expiresAt},outcome.cookie);
+   }
    if(req.url==="/auth/access-request"){
     if(!notifications)return send(503,{status:"unavailable"});
     const body=await json(req);
@@ -144,7 +161,7 @@ function createAuthHttp({adapter=null,invitations=null,adminApi=null,history=nul
     if(req.url.endsWith("/revoke"))return send(200,{revoked:invitations.revoke(fresh,body.email)});if(req.url.endsWith("/limit"))return send(200,{invitation:invitations.updateLimit(fresh,body)});
    }
    if(req.url==="/auth/logout"){
-    const outcome=await adapter.logout({sessionId:jar.get("__Host-ai-brain-session"),csrf:req.headers["x-ai-brain-csrf"],requestOrigin});
+    const outcome=await adapter.logout({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin});
     return send(200,{status:"signed-out"},outcome.cookie);
    }
    return send(405,{error:"Method not allowed"});
