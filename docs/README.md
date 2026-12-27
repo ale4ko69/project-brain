@@ -19,3 +19,4 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [JavaScript SDK and tested setup](../sdk/README.md)
 
 - [Initial standalone workspace setup](../standalone/README.md)
+- [Command-line interface (CLI)](../cli/README.md)

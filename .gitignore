@@ -177,3 +177,9 @@
 !/standalone/ui-login.html
 !/standalone/README.md
 !/tests/standalone.test.js
+
+!/cli/
+!/cli/project-brain.mjs
+!/cli/README.md
+!/cli/test/
+!/cli/test/cli.test.js
