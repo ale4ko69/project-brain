@@ -1,5 +1,5 @@
 "use strict";
-const {randomUUID}=require("node:crypto");const {validSuggestions}=require("./ai-provider");const {parseChatImport}=require("./chat-import");
+const {randomUUID,createHash}=require("node:crypto");const {validSuggestions}=require("./ai-provider");const {parseChatImport}=require("./chat-import");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Dedicated private SQLite database. No legacy history or auth token migration.
@@ -8,6 +8,39 @@ function safeText(value,max){if(typeof value!=="string")return "";return value.s
 function containsCredential(value){return typeof value==="string"&&safeText(value,value.length)!==value;}
 function own(identity){if(identity?.verified!==true||!["admin","demo"].includes(identity.role)||identity.clientId!=="ai-brain"||!uuid.test(identity.subject))throw Error("Verified account required");return identity.subject;}
 function validId(value){if(!uuid.test(value||""))throw Error("Invalid chat or request identifier");return value;}
+// Artifacts are descriptors of completed, already-redacted answer text.
+// No user/model-provided artifact metadata, secondary payload or SVG is stored.
+function deriveMermaidArtifacts(answer){
+ if(typeof answer!=="string"||answer.length>16000)return [];
+ const descriptors=[];let fence=null,offset=0;
+ for(const line of answer.match(/[^\n]*\n|[^\n]+$/g)||[]){
+  const text=line.replace(/\r?\n$/,""),end=offset+line.length;
+  if(fence){
+   const closer=/^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+   if(closer&&closer[1][0]===fence.marker&&closer[1].length>=fence.length){
+    const code=answer.slice(fence.start,offset);
+    if(fence.diagram&&descriptors.length<8&&code.length<=8000&&/^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|journey|pie|mindmap|timeline)\b/u.test(code)&&!/%%\s*\{|^\s*---\s*$|\b(?:click|href|link|image|callback)\b|<[^>]*>/imu.test(code)){
+     descriptors.push({kind:"mermaid",ordinal:descriptors.length,start:fence.start,end:offset,sha256:createHash("sha256").update(code,"utf8").digest("hex")});
+    }
+    fence=null;
+   }
+  }else{
+   const opener=/^ {0,3}(`{3,}|~{3,})[ \t]*([^\r\n]*)$/.exec(text);
+   if(opener&&!(opener[1][0]==="`"&&opener[2].includes("`")))fence={marker:opener[1][0],length:opener[1].length,start:end,diagram:/^(?:mermaid|mmd)[ \t]*$/i.test(opener[2])};
+  }
+  offset=end;
+ }
+ return descriptors;
+}
+function hydrateHistoryArtifacts(result){
+ if(!result||typeof result!=="object")throw Error("Invalid stored conversation");
+ const descriptors=result.status==="grounded-ai"?deriveMermaidArtifacts(result.answer):[];
+ const manifest={version:1,items:descriptors};
+ if(result.artifacts!==undefined){
+  if(!descriptors.length||JSON.stringify(result.artifacts)!==JSON.stringify(manifest))throw Error("Invalid stored artifact manifest");
+ }else if(descriptors.length)result.artifacts=manifest; // legacy read only
+ return result;
+}
 function validateResult(result,mode,permittedPath,relationRef=null){
  if(!result||!["retrieval-only","grounded-ai","no-evidence"].includes(result.status)||mode==="retrieval"&&result.status==="grounded-ai")throw Error("Only completed authorized results may be stored");
  // An AI answer may incorporate foreign evidence into free text; reject rather than
@@ -29,7 +62,7 @@ function validateResult(result,mode,permittedPath,relationRef=null){
   stored.symbolRelationCoverage=c&&["calls","inheritance","dynamic","unresolved","resolved"].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=8*1024*1024)&&c.calls+c.inheritance===c.dynamic+c.unresolved+c.resolved?{calls:c.calls,inheritance:c.inheritance,dynamic:c.dynamic,unresolved:c.unresolved,resolved:c.resolved}:null;
  }
  if(["ai-unavailable","quota-exhausted","provider-unavailable","input-limit"].includes(result.fallbackReason))stored.fallbackReason=result.fallbackReason;if(result.status==="grounded-ai"){stored.provider=safeText(result.provider,120);stored.model=safeText(result.model,120);const questions=validSuggestions(result.relatedQuestions);if(questions.length)stored.relatedQuestions=questions;}
- const json=JSON.stringify(stored);if(Buffer.byteLength(json)>128*1024)throw Error("Conversation result exceeds storage bound");return json;
+ hydrateHistoryArtifacts(stored);const json=JSON.stringify(stored);if(Buffer.byteLength(json)>128*1024)throw Error("Conversation result exceeds storage bound");return json;
 }
 // sourceSlug is an immutable deployment-side source assignment, never a request field.
 function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug,relationRef=null,legacySourceSlug=null}={}){
@@ -59,15 +92,15 @@ function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug,relationRef=null,
  }
  function read(identity,id){
   const chat=row(identity,id),subject=own(identity);
-  return {chat,turns:db.prepare("SELECT request_id,question,mode,result_json,created_at FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid LIMIT 500").all(id,subject).map(v=>({requestId:v.request_id,question:v.question,mode:v.mode,result:JSON.parse(v.result_json),createdAt:v.created_at}))};
+  return {chat,turns:db.prepare("SELECT request_id,question,mode,result_json,created_at FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid LIMIT 500").all(id,subject).map(v=>({requestId:v.request_id,question:v.question,mode:v.mode,result:hydrateHistoryArtifacts(JSON.parse(v.result_json)),createdAt:v.created_at}))};
  }
  function rename(identity,id,title){row(identity,id);const cleaned=safeText(title,80).trim();if(!cleaned)throw Error("Invalid chat title");db.prepare("UPDATE demo_chats SET title=?,updated_at=? WHERE id=? AND subject=?").run(cleaned,clock(),id,own(identity));return row(identity,id);}
  function pin(identity,id,pinned){row(identity,id);if(typeof pinned!=="boolean")throw Error("Invalid pin value");db.prepare("UPDATE demo_chats SET pinned=? WHERE id=? AND subject=?").run(pinned?1:0,id,own(identity));return row(identity,id);}
  function remove(identity,id){row(identity,id);db.prepare("DELETE FROM demo_chats WHERE id=? AND subject=?").run(id,own(identity));return true;}
  function importTranscript(identity,{format,text}={}){assertLegacy();const subject=own(identity),parsed=parseChatImport(text,format),id=randomUUID(),now=clock();db.exec("BEGIN IMMEDIATE");try{if(db.prepare("SELECT count(*) n FROM demo_chats WHERE subject=?").get(subject).n>=100)throw Error("Chat limit reached");db.prepare("INSERT INTO demo_chats(id,subject,title,created_at,updated_at) VALUES(?,?,?,?,?)").run(id,subject,safeText(parsed.title,80),now,now);const insert=db.prepare("INSERT INTO demo_chat_turns VALUES(?,?,?,?,?,?,?,?)");for(const turn of parsed.turns){const answer=safeText(turn.answer,16000),question=safeText(turn.question,1000);insert.run(randomUUID(),id,subject,randomUUID(),question,"retrieval",JSON.stringify({status:"imported-transcript",answer,citations:[],graph:[],vectorMode:""}),now);}db.exec("COMMIT");return row(identity,id);}catch(e){db.exec("ROLLBACK");throw e;}}
  function removeTurns(identity,id,requestIds){row(identity,id);const subject=own(identity);if(!Array.isArray(requestIds)||!requestIds.length||requestIds.length>40||new Set(requestIds).size!==requestIds.length)throw Error("Invalid selection");for(const requestId of requestIds)validId(requestId);db.exec("BEGIN IMMEDIATE");try{const found=db.prepare("SELECT 1 FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?"),del=db.prepare("DELETE FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?");for(const requestId of requestIds)if(!found.get(id,subject,requestId))throw Error("Conversation turn unavailable");for(const requestId of requestIds)del.run(id,subject,requestId);db.exec("COMMIT");return requestIds.length;}catch(e){db.exec("ROLLBACK");throw e;}}
- function removeTurn(identity,id,requestId){row(identity,id);validId(requestId);const subject=own(identity);const result=db.prepare("DELETE FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?").run(id,subject,requestId);if(!result.changes)throw Error("Conversation turn unavailable");return true;} function completed(identity,id,requestId){row(identity,id);validId(requestId);const v=db.prepare("SELECT question,mode,result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?").get(id,own(identity),requestId);return v?{question:v.question,mode:v.mode,result:JSON.parse(v.result_json)}:null;}
- function context(identity,id,ref){row(identity,id);if(!/^[a-f0-9]{40,64}$/.test(ref||""))return [];const turns=[];let remaining=3600;for(const v of db.prepare("SELECT question,result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at DESC,rowid DESC LIMIT 8").all(id,own(identity))){const r=JSON.parse(v.result_json);if(r.status!=="grounded-ai"||!Array.isArray(r.citations)||!r.citations.length||r.citations.some(c=>!permittedPath(c.path)||c.ref!==ref))continue;const question=safeText(v.question,600),answer=safeText(r.answer,1200);const bytes=Buffer.byteLength(JSON.stringify({question,answer}));if(bytes>remaining)break;turns.unshift({question,answer});remaining-=bytes;if(turns.length===3)break;}return turns;}
+ function removeTurn(identity,id,requestId){row(identity,id);validId(requestId);const subject=own(identity);const result=db.prepare("DELETE FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?").run(id,subject,requestId);if(!result.changes)throw Error("Conversation turn unavailable");return true;} function completed(identity,id,requestId){row(identity,id);validId(requestId);const v=db.prepare("SELECT question,mode,result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? AND request_id=?").get(id,own(identity),requestId);return v?{question:v.question,mode:v.mode,result:hydrateHistoryArtifacts(JSON.parse(v.result_json))}:null;}
+ function context(identity,id,ref){row(identity,id);if(!/^[a-f0-9]{40,64}$/.test(ref||""))return [];const turns=[];let remaining=3600;for(const v of db.prepare("SELECT question,result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at DESC,rowid DESC LIMIT 8").all(id,own(identity))){const r=hydrateHistoryArtifacts(JSON.parse(v.result_json));if(r.status!=="grounded-ai"||!Array.isArray(r.citations)||!r.citations.length||r.citations.some(c=>!permittedPath(c.path)||c.ref!==ref))continue;const question=safeText(v.question,600),answer=safeText(r.answer,1200);const bytes=Buffer.byteLength(JSON.stringify({question,answer}));if(bytes>remaining)break;turns.unshift({question,answer});remaining-=bytes;if(turns.length===3)break;}return turns;}
  function ensureCapacity(identity,id){row(identity,id);if(db.prepare("SELECT count(*) n FROM demo_chat_turns WHERE chat_id=? AND subject=?").get(id,own(identity)).n>=500)throw Error("Chat message limit reached");}
  function append(identity,id,requestId,question,mode,result){
   const subject=own(identity);validId(requestId);if(typeof question!=="string"||!question.trim()||question.length>1000||!["retrieval","ai"].includes(mode))throw Error("Invalid conversation turn");
@@ -85,4 +118,4 @@ function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug,relationRef=null,
  }
  return {list,create,read,rename,pin,remove,removeTurn,removeTurns,importTranscript,completed,append,ensureCapacity,context};
 }
-module.exports={createDemoHistory,safeText,containsCredential,serializeHistoryResult:validateResult};
+module.exports={createDemoHistory,safeText,containsCredential,serializeHistoryResult:validateResult,deriveMermaidArtifacts,hydrateHistoryArtifacts};
