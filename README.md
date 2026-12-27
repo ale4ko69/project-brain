@@ -121,7 +121,7 @@ Project Brain has a working hosted demonstration with three-way retrieval, AI an
 The current demo deliberately uses a fixed, approved source revision. The broader self-hosted installation and additional capabilities are being developed. Planned work includes:
 
 - Multi-source administration, branch selection and source lifecycle management (the single-source Git and local-folder installers are already tested).
-- Explicit candidate repinning, further changed-file indexing optimization and operator rollback (atomic publication and file manifests are tested locally).
+- Further changed-file indexing optimization and operator rollback, plus repinning for independent vector modes (offline vector-disabled folder repinning, atomic publication and file manifests are tested locally).
 - Automated Researcher scheduling and structured knowledge-page promotion (manual jobs, queue/progress and private notes are already tested).
 - Richer cross-language CodeGraph analysis, including additional call and implementation relationships.
 - Additional provider adapters and remote MCP transport (local SDK/CLI/MCP and Chrome integration setup are restored with their documented test limits).
