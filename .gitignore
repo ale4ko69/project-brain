@@ -248,3 +248,6 @@
 !/mcp/test/local-stdio.test.js
 
 !/demo/retrieval-admission.js
+
+!/standalone/vector-runtime.js
+!/tests/local-semantic.test.js

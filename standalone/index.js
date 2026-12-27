@@ -3,13 +3,14 @@ const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),
 const {inside}=require("../shared/project-layout");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
-const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../runtime/http-handler");
+const {createKnowledge}=require("../demo/knowledge"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../runtime/http-handler");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
 const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");
 const {createLocalSmtpSettings}=require("../shared/local-smtp-settings"),{createSmtpSettingsHttp}=require("./smtp-settings-http");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {createLocalChat}=require("./local-chat");
+const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function canonicalDirectory(dir){
@@ -40,8 +41,7 @@ function validateConfig(raw){
  const root=canonicalDirectory(source.sourceRoot),checkout=canonicalDirectory(source.checkoutDir);
  if(!inside(root,checkout)||inside(root,runtimeDir)||inside(runtimeDir,root))throw Error("Separate approved source and runtime directories required");
  if(source.expectedOrigin!==null&&(typeof source.expectedOrigin!=="string"||!source.expectedOrigin.startsWith("https://")||source.expectedOrigin.includes("@")||source.expectedOrigin.includes("?")||source.expectedOrigin.includes("#")))throw Error("Explicit local null origin or credential-free HTTPS origin required");
- const vector=raw.vector;
- if(!vector||!(vector.mode==="disabled"&&Object.keys(vector).join(",")==="mode"||vector.mode==="lexical-chroma"&&Object.keys(vector).sort().join(",")==="mode,url"&&/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/$/.test(vector.url)&&Number(new URL(vector.url).port)<=65535))throw Error("Explicit disabled vector or isolated loopback lexical Chroma required");
+ const vector=validateLocalVector(raw.vector,raw.origin);
  return {runtimeDir,origin:raw.origin,source:{...source},vector:{...vector}};
 }
 function verifyVendor(){
@@ -49,7 +49,7 @@ function verifyVendor(){
  if(outcome.status!==0)throw Error("Pinned browser assets missing or invalid; run npm run vendor:install and npm run vendor:verify");
 }
 function bindWorkspace(config,ownerSubject){
- const {runtimeDir,source,vector}=config,identity=hash([source.slug,source.sourceRoot,source.checkoutDir,source.expectedOrigin,ownerSubject,vector.mode,vector.url??null]);
+ const {runtimeDir,source,vector}=config,identity=hash([source.slug,source.sourceRoot,source.checkoutDir,source.expectedOrigin,ownerSubject,vector.mode,vector.url??null,...(vector.mode==="semantic-bge"?[vector.embeddingUrl]:[])]);
  const filename=path.join(runtimeDir,"workspace.json");
  if(!fs.existsSync(filename))writeNew(runtimeDir,"workspace.json",{version:1,identity,namespace:"pb-local-"+randomBytes(8).toString("hex")});
  const file=fixedFile(runtimeDir,"workspace.json");if(fs.statSync(file).size>1024)throw Error("Invalid workspace binding");
@@ -57,7 +57,7 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
  let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
  verifyVendor();
@@ -70,7 +70,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
  try{
   const snapshot=await loadApprovedGitSource(source);
   const binding=bindWorkspace(config,auth.getAdminSubject());
-  const vectorAdapter=vector.mode==="lexical-chroma"?createPrivateChroma(vector.url,{request:vectorRequest,namespace:binding.namespace}):null;
+  const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});
   const filename=fixedFile(runtimeDir,"workspace.sqlite",{create:true});
   for(const suffix of ["-journal","-wal","-shm"])if(fs.existsSync(filename+suffix))fixedFile(runtimeDir,"workspace.sqlite"+suffix);
   db=new DatabaseSync(filename);
@@ -87,7 +87,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
-  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv,workloads,chat});
+  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
@@ -158,5 +158,5 @@ async function main(){
  console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
  for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
 }
-if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
+if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete semantic collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible semantic collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
 module.exports={startLocalWorkspace,initializeRuntime};
