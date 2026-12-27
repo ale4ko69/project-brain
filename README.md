@@ -121,6 +121,7 @@ Detailed component and configuration guides are kept in the [documentation direc
 | [Authentication and access](docs/access.md) | Identity, permissions, roles and guest access |
 | [Administration and statistics](docs/administration.md) | Project administration and observability |
 | [Installation and operations](docs/operations.md) | Deployment requirements and operational status |
+| [Release staging](tools/release/README.md) | Branch-verified production and demo source artifacts |
 | [Configuration](docs/configuration.md) | Environment settings and their purpose |
 | [Third-party notices](docs/third-party.md) | Bundled libraries, runtime components and licenses |
 
