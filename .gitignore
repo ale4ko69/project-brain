@@ -305,3 +305,6 @@
 !/tests/standalone-multi-source-vector.test.js
 
 !/standalone/primary-history.js
+
+!/standalone/selected-history-http.js
+!/tests/standalone-selected-history.test.js

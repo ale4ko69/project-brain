@@ -59,7 +59,7 @@ test("actual standalone Settings SMTP candidate code, activation/restart, OTP/pa
  assert.equal((await c.request("/auth/verify",{code:messages[1].code})).status,200);
  assert.equal((await c.request("/auth/session")).data.email,email);assert.equal((await c.request("/dashboard")).status,403);assert.equal((await c.request("/local/dashboard/status",{})).status,401);assert.equal((await c.request(smtp+"get",{})).status,401);
  assert.equal((await c.request("/local/settings/get",{})).status,403);
- assert.equal((await c.request("/local/sources/available",{})).status,401);
+ assert.equal((await c.request("/local/sources/available",{})).status,401);assert.equal((await c.request("/local/sources/chats/available",{})).status,401);
  const otpChat=(await c.request("/auth/chats/create",{})).data.chat;assert.match(otpChat.sourceId,/^[a-f0-9-]{36}$/);assert.equal(otpChat.sourceSlug,config.source.slug);
  const otpAnswer=await c.request("/search",{question:"Orchid",mode:"retrieval",chatId:otpChat.id,requestId:require("node:crypto").randomUUID()});assert.equal(otpAnswer.status,200);
  const otpHistory=await c.request("/auth/chats/get",{id:otpChat.id});assert.equal(otpHistory.data.turns.length,1);assert.equal(otpHistory.data.turns[0].sourceRef,config.source.ref);
