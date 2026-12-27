@@ -132,3 +132,9 @@
 !/ui/assets/vendor/mermaid-LICENSE.txt
 !/ui/assets/vendor/shoelace/LICENSE.md
 !/tests/release-safety.test.js
+!/tools/release/
+!/tools/release/stage-release.mjs
+!/tools/release/publish-production.mjs
+!/tools/release/publish-demo.mjs
+!/tools/release/README.md
+!/tests/release-stage.test.js
