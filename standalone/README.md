@@ -1,23 +1,36 @@
 # Project Brain: initial private local workspace
-This is a **working single-owner, single approved Git source, retrieval-only entrypoint** for POSIX systems (Linux or a verified POSIX VM). It is not the hosted demonstration and never contacts hosted authentication or an AI provider. The local owner key is the current bootstrap sign-in method. The UI uses the ordinary Project Brain shell, private chat history and source viewer.
+This is a **working single-owner, single approved Git source, retrieval-only entrypoint** for POSIX systems (Linux or a verified POSIX VM). It is not the hosted demonstration and never contacts hosted authentication or an AI provider. The temporary local owner key is used only to establish a permanent owner password. The UI uses the ordinary Project Brain shell, private chat history and source viewer.
 
 ## Installation and first launch
 Prerequisites: Node.js 24, npm, Git, a clean local Git checkout you are authorized to index, and private owner-controlled POSIX storage. No paid APIs are needed. Browser assets are pinned and verified; the installer downloads only documented third-party browser dependencies.
 
-From a trusted Project Brain checkout:
+From a trusted Project Brain checkout, run the supported interactive first-run command:
 
 ```sh
-npm run vendor:install
-npm run vendor:verify
+npm run setup:local
 ```
 
-Initialize a **new** runtime directory outside both Project Brain and the approved source tree. Run this in a private interactive terminal; the generated owner key is shown once. Copy it privately, never paste it into Git, a config file or logs. Initialization refuses any existing directory.
+The installer asks for these settings:
+
+1. Absolute path of a clean, approved local Git checkout. It resolves and displays the current full commit hash, then asks for explicit permission to index that snapshot. It does not fetch or execute source code.
+2. Stable source slug (suggested from the folder name).
+3. Absolute path of a **new** private runtime directory, outside both Project Brain and the approved source. The parent directory must exist.
+4. Loopback port (8080 by default). It refuses an occupied or invalid port.
+5. Permission to download pinned browser assets if verification shows they are missing or invalid.
+
+The installer preflights the source, port and assets before writing anything. It creates an owner-only runtime (0700), private `config.json` (0600), and the owner identity record containing a hashed temporary key, never its plaintext. It prints the bootstrap key **once in the interactive terminal** and starts the workspace. Do not capture or share terminal output containing the key.
+
+Open the printed `http://127.0.0.1:<port>` address on the same computer. Enter the temporary owner key, choose and confirm a 15–128-character password, and sign in again with that password. Ordinary workspace actions are unavailable until password setup completes. The bootstrap key and its session are invalidated after setup. No email, hosted authentication or paid AI calls are used.
+
+If initialization fails in preflight, correct the displayed condition and rerun setup. An existing runtime is never overwritten. After setup creates the runtime, use its saved configuration to start or restart:
 
 ```sh
-node standalone/index.js init /absolute/private/project-brain-runtime
+npm run start:local -- /absolute/private/project-brain-runtime/config.json
 ```
 
-Create an owner-controlled JSON config outside the repository. Replace the example paths and exact 40- or 64-character commit SHA with your own values (obtain it with `git rev-parse HEAD` inside the approved source checkout). `expectedOrigin: null` explicitly approves a local repository without requiring its remote identity; alternatively specify its exact credential-free HTTPS origin. The source slug is a stable unique identifier, not necessarily its directory name.
+A verified clean commit snapshot is indexed into private SQLite on each launch. Search and code graph produce citations to the approved snapshot; click a citation to inspect the file. Chat history persists across restarts, and cannot be repurposed for another source or owner. Sessions expire and are invalidated by restart. This service rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
+
+For advanced operators the lower-level command `node standalone/index.js init <new-private-runtime-dir>` still creates an owner identity without a config. The config contract is illustrated below. Use exactly the full commit hash, canonical paths, and an owner-controlled file. `expectedOrigin: null` explicitly approves a local repository without a remote identity check; alternatively set its exact credential-free HTTPS origin.
 
 ```json
 {
@@ -26,7 +39,7 @@ Create an owner-controlled JSON config outside the repository. Replace the examp
   "source": {
     "approvedSource": true,
     "slug": "my-project",
-    "sourceRoot": "/absolute/sources",
+    "sourceRoot": "/absolute/sources/my-project",
     "checkoutDir": "/absolute/sources/my-project",
     "ref": "replace-with-exact-commit-sha",
     "expectedOrigin": null
@@ -34,14 +47,6 @@ Create an owner-controlled JSON config outside the repository. Replace the examp
   "vector": { "mode": "disabled" }
 }
 ```
-
-Start the workspace with this single supported command after the first-time setup:
-
-```sh
-npm run start:local -- /absolute/private/workspace-config.json
-```
-
-Open `http://127.0.0.1:8080` on the same computer and sign in with the owner key. A verified clean commit snapshot is indexed into private SQLite on each launch. Search and code graph produce indexed file citations; click a citation to open the approved snapshot. Conversation history is private, persists across restarts, and cannot be reused for another source or owner. Login sessions expire and are invalidated by restart. This service intentionally rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
 
 ## Vector search
 The explicit `disabled` setting uses actual SQLite FTS5 and CodeGraph; vector status is reported unavailable. It is not semantic or hybrid vector retrieval. For optional lexical vector search, separately provision a **dedicated private local Chroma v2 service** and change the configuration in a newly initialized workspace:
@@ -56,8 +61,9 @@ This mode uses lexical hashed vectors, not semantic embeddings, and creates a ru
 - The source must be clean, explicitly approved, inside its configured source root, and checked out at the exact full ref. The loader reads supported committed files, never executes project code or reads ignored/untracked files.
 - Changing the source identity, owner or vector configuration requires a separate new private runtime. A new revision of the same source can be pinned explicitly on the next launch; old historical citations keep their former ref and cannot open a different snapshot.
 - This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-only. No hosted demo invitations, provider keys, AI answer generation, researcher, organization administration, or external MCP endpoints are enabled here. Those are separate restoration stages.
-- Normal shutdown uses Ctrl+C and releases the runtime lock. An interrupted/crashed index may leave a lock or pending checkpoint. Do not delete them automatically; first verify the process is stopped and preserve the private database. Recovery tooling is a separate task.
-- Windows ACL and a one-command installer are not yet supported. Do not substitute permissive mode bits or publish private config.
+- Normal shutdown uses Ctrl+C and releases the runtime lock. An interrupted/crashed index may leave a lock or pending checkpoint. Do not delete them automatically; first verify the process is stopped and preserve the private database. Index/lock recovery tooling is a separate task.
+- If the temporary key is lost or the password needs resetting, stop the workspace, then run `npm run recover:local -- /absolute/private/project-brain-runtime` in a private terminal and type `RESET` when asked. It generates a new temporary key, revokes old credentials, and preserves the owner identity and history. Restart using the saved config and choose a new password. It refuses recovery while the workspace lock exists. Do not delete a lock automatically.
+- Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.
 
 ## Verification
 Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. The Chroma fixture does not prove a live external Chroma installation.

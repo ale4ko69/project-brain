@@ -4,7 +4,8 @@ const {inside}=require("../shared/project-layout");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
 const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../demo");
-const {loginHtml,loginScript,renderChat}=require("./ui");
+const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
+const {installLocalWorkspace,recoverLocalOwner,SetupError}=require("./install");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function canonicalDirectory(dir){
@@ -73,11 +74,11 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch}={}){
   const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
-  const handle=createHandler({auth,knowledge,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const handle=createHandler({auth,knowledge,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   server=http.createServer(async(req,res)=>{
    try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
-   if(req.method==="GET"&&req.url==="/local-assets/login.js"){
-    res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(loginScript);return;
+   if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
+    res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }
    try{await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
   });
@@ -97,16 +98,38 @@ function readConfig(file){
  const stat=fs.statSync(file);if(!stat.isFile()||stat.size>8192||stat.uid!==process.getuid()||(stat.mode&0o022)!==0)throw Error("Explicit owner-controlled config required");
  return JSON.parse(fs.readFileSync(file,"utf8"));
 }
+function privateTerminal(){
+ if(!process.stdout.isTTY||!process.stdin.isTTY)throw Error("Use an interactive private terminal; never redirect the owner key");
+ return require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout});
+}
+function showBootstrapKey(accessKey){
+ process.stdout.write("Temporary owner access key (shown once, copy privately): "+accessKey+"\n");
+}
 async function main(){
  process.umask(0o077);
- const [command,arg,...rest]=process.argv.slice(2);if(!arg||rest.length||!["init","serve"].includes(command))throw Error("Usage: node standalone/index.js init <new-runtime-dir> OR serve <config.json>");
- if(command==="init"){
-  if(!process.stdout.isTTY||!process.stdin.isTTY)throw Error("Initialize only in an interactive private terminal; never redirect the owner key");
-  const result=initializeRuntime(arg);process.stdout.write("Local owner access key (copy privately; shown once): "+result.accessKey+"\n");return;
- }
- const workspace=await startLocalWorkspace(readConfig(arg));
+ const [command,arg,...rest]=process.argv.slice(2);
+ if(rest.length||!["init","serve","setup","recover"].includes(command)||command==="setup"&&arg!==undefined||command!=="setup"&&!arg)throw Error("Usage: npm run setup:local OR node standalone/index.js init|serve|recover <path>");
+ let config;
+ if(command==="setup"){
+  const readline=privateTerminal();let result;
+  try{result=await installLocalWorkspace({ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}
+  showBootstrapKey(result.accessKey);
+  process.stdout.write("Restart config: "+result.configFile+"\n");
+  config=result.config;
+ }else if(command==="recover"){
+  const readline=privateTerminal();
+  try{
+   if((await readline.question("Stop the workspace first. Reset owner credentials and revoke sessions? Type RESET: "))!=="RESET")throw Error("Recovery cancelled; credentials unchanged");
+   showBootstrapKey(recoverLocalOwner(arg).accessKey);
+  }finally{readline.close();}
+  return;
+ }else if(command==="init"){
+  const readline=privateTerminal();readline.close();
+  showBootstrapKey(initializeRuntime(arg).accessKey);return;
+ }else config=readConfig(arg);
+ const workspace=await startLocalWorkspace(config);
  console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
  for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
 }
-if(require.main===module)main().catch(()=>{console.error("Standalone startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and vector prerequisites. See standalone/README.md.");process.exitCode=1;});
+if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
 module.exports={startLocalWorkspace,initializeRuntime};
