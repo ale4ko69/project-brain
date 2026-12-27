@@ -71,8 +71,10 @@ current source/identity authorization before dispatch, finalize usage, and
 rebuild limits after configuration changes. The callable checks the exact
 runner/provider/model/credential reference, reservation bounds, current config
 version and authorization, rejects secret echoes and redacts transport errors.
-It releases only complete grounded results; generic streaming integration
-requires its own authorization/output-release pipeline. Configuration does not
+Local Chat optionally releases complete citation-validated sections from real
+official OpenAI SSE; compatible providers and Researcher remain complete-only.
+Local HTTP NDJSON clients receive real processing stages, and history stores
+only a final validated answer after authorization and source/config rechecks. Configuration does not
 test model availability, credentials, pricing or billing by making a paid
 request. Budget caps bound requests/tokens, not a monetary guarantee.
 

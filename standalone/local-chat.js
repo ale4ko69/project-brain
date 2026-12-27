@@ -15,11 +15,11 @@ function createLocalChat({db,auth,knowledge,source,workloads,clock=()=>new Date(
   if(!owner(identity)||!sourceReady())return unavailable;
   try{
    const prepared=workloads.prepare("chat"),remaining=ledgerFor(prepared).remaining("chat",{userId:identity.subject});
-   return {...unavailable,available:prepared.isCurrent(),model:prepared.model,provider:prepared.provider,remainingRequests:remaining.requests,tokenBudgetAvailable:remaining.tokenBudgetAvailable,quota:{personalLimit:remaining.personalLimit,personalUsed:remaining.personalUsed,projectDailyLimit:prepared.limits.perDeployment,resetAt:remaining.resetAt}};
+   return {...unavailable,available:prepared.isCurrent(),completeOnly:prepared.streaming!=="grounded-sections",model:prepared.model,provider:prepared.provider,remainingRequests:remaining.requests,tokenBudgetAvailable:remaining.tokenBudgetAvailable,quota:{personalLimit:remaining.personalLimit,personalUsed:remaining.personalUsed,projectDailyLimit:prepared.limits.perDeployment,resetAt:remaining.resetAt}};
   }catch{return unavailable;}
  }
  function resultCurrent(result,identity){const proof=proofs.get(result);return Boolean(proof&&proof.subject===identity?.subject&&owner(identity)&&sourceReady()&&proof.prepared.isCurrent());}
- async function answer(question,{signal,authorized=()=>false,identity=null,responseDetailLevel="standard",context=[],personalInstructions="",admitRetrieval=()=>true}={}){
+ async function answer(question,{signal,authorized=()=>false,identity=null,responseDetailLevel="standard",context=[],personalInstructions="",admitRetrieval=()=>true,onStage=null,onSection=null}={}){
   if(containsCredential(question))throw error("CREDENTIAL_INPUT");
   if(!owner(identity)||!await authorized())throw error("UNAUTHORIZED");
   if(!sourceReady()||signal?.aborted)throw error("SOURCE_UNAVAILABLE");
@@ -29,6 +29,7 @@ function createLocalChat({db,auth,knowledge,source,workloads,clock=()=>new Date(
   if(remaining.requests<=0||!remaining.tokenBudgetAvailable||!remaining.concurrencyAvailable)throw error("QUOTA_EXCEEDED");
   if(!await isCurrent())throw error("AI_UNAVAILABLE");
   if(!admitRetrieval())throw error("RETRIEVAL_LIMIT");
+  if(onStage)await onStage("retrieving");
   const retrievalSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000);
   context=Array.isArray(context)?context.slice(-3):[];
   const prior=context.at(-1);
@@ -40,7 +41,8 @@ function createLocalChat({db,auth,knowledge,source,workloads,clock=()=>new Date(
   if(!evidence.length){const output={...result,status:"no-evidence",answer:null};proofs.set(output,{prepared,subject:userId});return output;}
   const paths=new Set(evidence.map(e=>e.path)),graph=result.graphContext||{};
   const graphContext={symbols:(graph.symbols||[]).filter(s=>paths.has(s.path)),relations:(graph.relations||[]).filter(r=>paths.has(r.source)&&paths.has(r.target))};
-  const estimate=()=>estimateInputTokens({question,evidence,responseDetailLevel,context,graphContext,personalInstructions,stream:false});
+  const streaming=prepared.streaming==="grounded-sections"&&typeof onSection==="function";
+  const estimate=()=>estimateInputTokens({question,evidence,responseDetailLevel,context,graphContext,personalInstructions,stream:streaming});
   while(context.length&&estimate()>prepared.limits.maxInputTokens)context=context.slice(1);
   function clip(value,cap){let end=value.length;while(Buffer.byteLength(value.slice(0,end))>cap)end=Math.floor(end*.85);return value.slice(0,end);}
   for(const cap of [1600,1200,800,400]){if(estimate()<=prepared.limits.maxInputTokens)break;evidence=evidence.map(e=>({...e,content:clip(e.content,cap)}));}
@@ -51,8 +53,13 @@ function createLocalChat({db,auth,knowledge,source,workloads,clock=()=>new Date(
   let complete=false,usage=null;
   try{
    if(!await isCurrent())throw error("AI_UNAVAILABLE");
-   const response=await prepared.answer({question,evidence,runner,reservation,signal,authorizeDispatch:isCurrent,responseDetailLevel,context,graphContext,personalInstructions});
+   if(onStage)await onStage("generating");
+   const response=await prepared.answer({question,evidence,runner,reservation,signal,authorizeDispatch:isCurrent,responseDetailLevel,context,graphContext,personalInstructions,onSection:streaming?async(section,index)=>{
+    if(!await isCurrent()||section.citations.some(p=>!paths.has(p)))throw error("AI_UNAVAILABLE");
+    await onSection(section,index);
+   }:null});
    usage=response.usage||null;
+   if(onStage)await onStage("validating");
    if(!await isCurrent()||response.citations.some(p=>!paths.has(p)))throw error("AI_UNAVAILABLE");
    const cited=new Set(response.citations),output={...result,status:"grounded-ai",answer:response.text,citations:result.citations.filter(c=>cited.has(c.path)),provider:runner.provider,model:runner.model,...(response.relatedQuestions?{relatedQuestions:response.relatedQuestions}:{})};
    proofs.set(output,{prepared,subject:userId});complete=true;return output;
