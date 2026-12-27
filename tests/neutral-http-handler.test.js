@@ -99,3 +99,35 @@ test("hosted-only static routes are fixed, preserve authentication precedence, a
  for(const url of ["/preview-assets/../demo/ui-admin.js","/preview-assets/admin.js?other","/preview-assets/%2e%2e/admin.js"])assert.equal(resolveHostedAsset(url),null);
  assert.equal(resolveHostedAsset("/preview-assets/preview.css"),null);
 });
+test("hosted page renderer preserves page access and temporary auth errors while local pages stay independent",async()=>{
+ const {createHandler}=require("../runtime/http-handler"),{createHostedPageRenderer}=require("../demo/browser-pages");
+ const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+ const get=async(handler,url)=>{
+  let status,body;const headers={};
+  await handler({method:"GET",url,headers:{}},{setHeader(k,v){headers[k]=v;},writeHead(code,values){status=code;Object.assign(headers,values);},end(value){body=value;}});
+  return {status,headers,body};
+ };
+ let identity=null,unavailable=false,setupRequired=false;
+ const resume=()=>{if(unavailable)throw Object.assign(Error("temporary"),{publicCode:"unavailable"});if(!identity)throw Error("No session");return {identity};};
+ const auth={method:LOCAL_OWNER_METHOD,cookieName:LOCAL_OWNER_COOKIE+"-8090",status:()=>({passwordSetupRequired:setupRequired}),checkRequest(){},resume};
+ const localOptions={profile:"local",sourceSlug:"fixture",retrievalAdmission:null,auth,knowledge:{},history:{},localWorkspace:{sourceSlug:"fixture",loginHtml:"local login",setupHtml:"local setup",renderChat:()=>"local chat"}};
+ assert.throws(()=>createHandler({...localOptions,hostedPageRenderer:createHostedPageRenderer()}),/profile-specific page renderer/);
+ const local=createHandler(localOptions),hosted=require("../demo").createHandler({auth:{method:"email-otp",resume},adminApi:{},guestObservability:{},knowledge:{},hostedPageRenderer:()=>{throw Error("Cannot override hosted renderer");}});
+ assert.equal((await get(local,"/")).body,"local login");
+ assert.equal((await get(local,"/preview")).headers.Location,"/login");
+ assert.equal((await get(hosted,"/admin")).headers.Location,"/login");
+ unavailable=true;
+ for(const handler of [local,hosted]){const failure=await get(handler,"/");assert.equal(failure.status,503);assert.match(failure.body,/temporarily unavailable/);assert.equal(failure.headers["Content-Type"],"text/plain; charset=utf-8");}
+ unavailable=false;identity={role:"demo"};
+ assert.equal((await get(hosted,"/admin")).status,403);
+ assert.equal((await get(hosted,"/dashboard")).status,200);
+ assert.equal((await get(local,"/admin")).status,404);
+ assert.equal((await get(local,"/")).body,"local chat");
+ setupRequired=true;assert.equal((await get(local,"/")).body,"local setup");
+ assert.equal((await get(local,"/login")).headers.Location,"/");
+ const tokenHosted=require("../demo").createHandler({token:"a".repeat(64),knowledge:{},originalLoginPreview:true});
+ assert.match((await get(tokenHosted,"/")).body,/Project Brain/);
+ assert.equal((await get(tokenHosted,"/original-login")).status,200);
+ assert.equal((await get(hosted,"/original-login")).status,404);
+ assert.equal((await get(local,"/original-login")).status,404);
+});
