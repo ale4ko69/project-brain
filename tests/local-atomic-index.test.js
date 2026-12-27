@@ -6,7 +6,7 @@ const slug="atomic-project",oldRef="a".repeat(40),newRef="b".repeat(40),thirdRef
 const file=(relativePath,content)=>({relativePath,content,hash:createHash("sha256").update(content).digest("hex")});
 const old=[file("keep.js",'const module=require("./changed"); function orchid(){return module();}'),file("changed.js","module.exports=function oldProcessor(){return 1}"),file("old-name.md","# Unique renamed document"),file("deleted.md","# Removed"),file("unchanged.md","# Unchanged")];
 const next=[old[0],file("changed.js","module.exports=function newProcessor(){return 2}"),file("new-name.md",old[2].content),file("added.md","# Added"),old[4]];
-const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint"];
+const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats"];
 function snapshot(db){return Object.fromEntries(tables.map(table=>[table,db.prepare("SELECT * FROM "+table).all()]));}
 test("atomic local SQLite publication preserves every prior store on real transaction failure; successful update records manifest and eagerly rebuilds graph",async()=>{
  const db=new DatabaseSync(":memory:");try{
@@ -136,5 +136,51 @@ test("published manifest and raw FTS body must match before evidence or source d
   db.prepare("UPDATE local_index_files SET blob_hash=? WHERE path=?").run("f".repeat(64),slug+"/keep.js");
   assert.equal((await knowledge.search(slug,"orchid")).status,"unavailable");assert.throws(()=>knowledge.readIndexedFile(slug,slug+"/keep.js",oldRef),/unavailable/);
   await knowledge.index(slug,old,oldRef);assert(knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef).text.includes("oldProcessor"));assert(knowledge.readIndexedFile(slug,slug+"/keep.js",oldRef).text.includes(old[0].hash));
+ }finally{db.close();}
+});
+
+
+test("local graph cache reuses exact moved and unchanged syntax; resolves JS/Python imports against current paths; clean parity",async()=>{
+ const db=new DatabaseSync(":memory:"),cleanDb=new DatabaseSync(":memory:");try{
+  const knowledge=createKnowledge(db,{atomicLocal:true,vectorDisabled:true}),clean=createKnowledge(cleanDb,{atomicLocal:true,vectorDisabled:true});
+  const jsWorker='import "./dep";\nexport function orchidWorker(){return 1;}';
+  const pyWorker='from .dep import iris\ndef irisWorker():\n    return 1\n';
+  const caller=file("src/caller.js",'import "./worker";\nexport function caller(){return 2;}');
+  const dep=file("src/dep.js","export function oldDependency(){return 3;}");
+  const pyDep=file("pkg/dep.py","def iris():\n    return 3\n");
+  const pyCaller=file("pkg/caller.py","from .worker import irisWorker\ndef caller():\n    return 2\n");
+  const beforeFiles=[caller,dep,pyDep,pyCaller,file("src/worker.js",jsWorker),file("pkg/worker.py",pyWorker)];
+  const afterFiles=[caller,pyCaller,file("lib/worker.js",jsWorker),file("lib/dep.js","export function newDependency(){return 4;}"),file("newpkg/worker.py",pyWorker),file("newpkg/dep.py","def iris():\n    return 4\n")];
+  await knowledge.index(slug,beforeFiles,oldRef);assert.deepEqual({...knowledge.indexManifest(slug).graphParse},{parsed:6,reused:0,skipped:0});
+  const oldRows=snapshot(db),hashes=[caller,pyCaller,file("src/worker.js",jsWorker),file("pkg/worker.py",pyWorker)].map(f=>f.hash);
+  // No insertion/update of unchanged or exact moved descriptors. An explicit
+  // parser count plus unchanged cache payloads must agree on actual reuse.
+  db.exec(`CREATE TRIGGER cache_reuse_insert BEFORE INSERT ON local_graph_parse_cache WHEN NEW.body_hash IN (${hashes.map(x=>"'"+x+"'").join(",")}) BEGIN SELECT RAISE(ABORT,'cache rewrite'); END;`);
+  db.exec(`CREATE TRIGGER graph_cache_abort BEFORE UPDATE ON local_knowledge_checkpoint WHEN NEW.ref='${newRef}' BEGIN SELECT RAISE(ABORT,'synthetic graph publication failure'); END;`);
+  await assert.rejects(()=>knowledge.index(slug,afterFiles,newRef),/synthetic graph publication failure/);assert.deepEqual(snapshot(db),oldRows);
+  db.exec("DROP TRIGGER graph_cache_abort");await knowledge.index(slug,afterFiles,newRef);
+  assert.deepEqual({...knowledge.indexManifest(slug).graphParse},{parsed:2,reused:4,skipped:0});
+  const relations=db.prepare("SELECT source,target,kind FROM demo_graph_search_edges WHERE slug=? AND ref=? ORDER BY source,target,kind").all(slug,newRef);
+  assert.deepEqual(relations.map(x=>({...x})),[
+   {source:slug+"/lib/worker.js",target:slug+"/lib/dep.js",kind:"relative-js-import"},
+   {source:slug+"/newpkg/worker.py",target:slug+"/newpkg/dep.py",kind:"python-import"}
+  ]);
+  assert(!relations.some(e=>e.source.endsWith("/caller.js")||e.source.endsWith("/caller.py")));
+  assert.equal(db.prepare("SELECT count(*) n FROM local_graph_parse_cache WHERE slug=?").get(slug).n,6);
+  await clean.index(slug,afterFiles,newRef);
+  for(const q of ["orchidWorker","irisWorker","newDependency","caller","iris"]){assert.deepEqual(await knowledge.search(slug,q),await clean.search(slug,q),"exact clean graph parity: "+q);}
+ }finally{db.close();cleanDb.close();}
+});
+
+test("local graph cache digest corruption or parser version mismatch reparses, never reuses across sources",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  const knowledge=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});
+  const files=[file("one.js","export function apple(){}"),file("two.py","def pear():\n    pass\n")];
+  await knowledge.index(slug,files,oldRef);
+  db.prepare("UPDATE local_graph_parse_cache SET payload='{}' WHERE slug=? AND body_hash=?").run(slug,files[0].hash);
+  db.prepare("UPDATE local_graph_parse_cache SET parser='old-parser-version' WHERE slug=? AND body_hash=?").run(slug,files[1].hash);
+  await knowledge.index(slug,files,newRef);assert.deepEqual({...knowledge.indexManifest(slug).graphParse},{parsed:2,reused:0,skipped:0});
+  await knowledge.index("another-source",files,oldRef);assert.deepEqual({...knowledge.indexManifest("another-source").graphParse},{parsed:2,reused:0,skipped:0});
+  assert((await knowledge.search("another-source","apple")).citations.every(c=>c.path.startsWith("another-source/")));
  }finally{db.close();}
 });

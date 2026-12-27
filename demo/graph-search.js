@@ -2,7 +2,7 @@
 // Independent name/path/symbol retrieval derived only from the exact ready
 // approved SQLite snapshot. Python declarations are parsed, never executed.
 // JS/TS declarations are conservative syntax matches, not a full call graph.
-const path=require("node:path"),{spawnSync}=require("node:child_process");
+const path=require("node:path"),{spawnSync}=require("node:child_process"),{createHash}=require("node:crypto");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const MAX_FILES=1000,MAX_BYTES=8*1024*1024,MAX_ENTRIES=24000;
 const STOP=new Set("a an and are as at be by can could do does for from had has have how in is it of on or should that the their this to was were what when where which who why will with would you your about explain describe show tell does work works function file code source module project system please difference into uses using and also как что почему для это где какие какой какова ли где работает этого между".split(" "));
@@ -10,6 +10,22 @@ function words(v){return String(v||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").spl
 function terms(v){return [...new Set(words(v).filter(w=>!STOP.has(w)))].slice(0,16);}
 function body(row,ref){if(typeof row?.content!=="string"||!row.content.startsWith("Source ref: "+ref+"\nSHA256: "))return null;const i=row.content.indexOf("\n\n");return i>=0?row.content.slice(i+2):null;}
 function jsSymbols(content){const result=[];const lines=content.split("\n");for(let i=0;i<lines.length;i++){const line=lines[i];const m=/^\s*(?:(?:export|default|declare|abstract|async|public|private|protected|static)\s+)*(function\*?|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)\b/.exec(line)||/^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^;]*\)|[A-Za-z_$][\w$]*)\s*=>/.exec(line);if(m){result.push({name:m[2]||m[1],kind:m[2]?m[1]:"arrow-function",line:i+1,end:i+1});if(result.length>300)throw Error("JS declaration limit exceeded");}}return result;}
+// Relative imports are syntax descriptors; their targets are resolved against
+// the current approved path universe, never cached from an earlier revision.
+function jsImports(content){
+ const pattern=/(?:\b(?:import|export)\s+[^;\n]*?\bfrom\s*|\bimport\s*|\brequire\s*\(\s*)["'](\.[^"'\n]+)["']/g;
+ return [...content.matchAll(pattern)].map(m=>m[1]);
+}
+function resolveJsImports(rows,importsFor){
+ const names=new Set(rows.map(r=>r.path)),edges=[];
+ for(const row of rows)for(const specifier of importsFor(row)){
+  const base=path.posix.normalize(path.posix.join(path.posix.dirname(row.path),specifier));
+  if(base.startsWith("../"))continue;
+  const resolved=[base,...[".js",".mjs",".cjs",".ts",".tsx",".jsx","/index.js","/index.ts"].map(e=>base+e)].find(x=>names.has(x));
+  if(resolved)edges.push({source:row.path,target:resolved});
+ }
+ return edges;
+}
 function parsePython(rows){
  if(!rows.length)return new Map();
  const command=process.platform==="win32"?"python":"python3";
@@ -17,6 +33,68 @@ function parsePython(rows){
  if(response.status!==0||response.error)throw Error("Python AST parser unavailable");
  const data=JSON.parse(response.stdout);if(!Array.isArray(data)||data.length!==rows.length)throw Error("Invalid Python parser response");
  return new Map(data.map(r=>[r.path,r]));
+}
+// Local-only, derived parser output cache. Version is bumped whenever syntax
+// extraction/descriptor semantics change. Python interpreter version is included
+// because AST grammar differs by runtime. No path, ref, or resolved edge in key.
+const digest=v=>createHash("sha256").update(v).digest("hex");
+const parserVersion="graph-descriptors-v1";
+function pythonVersion(){
+ const result=spawnSync(process.platform==="win32"?"python":"python3",["--version"],{encoding:"utf8",timeout:3000,maxBuffer:1024,windowsHide:true});
+ if(result.status!==0||result.error)throw Error("Python AST parser unavailable");
+ const version=(result.stdout||result.stderr||"").trim();
+ if(!/^Python \d+\.\d+\.\d+(?:[a-z0-9.+-]*)$/.test(version))throw Error("Python AST parser version unavailable");
+ return version;
+}
+function validDescriptor(value,kind,body){
+ if(!value||typeof value!=="object"||typeof value.parsed!=="boolean"||!Array.isArray(value.symbols)||!Array.isArray(value.imports)||value.symbols.length>300||value.imports.length>MAX_BYTES)return false;
+ const lines=body.split("\n").length;
+ if(!value.symbols.every(x=>x&&typeof x.name==="string"&&x.name.length>0&&typeof x.kind==="string"&&Number.isSafeInteger(x.line)&&x.line>=1&&x.line<=lines&&Number.isSafeInteger(x.end)&&x.end>=x.line&&x.end<=lines))return false;
+ if(kind==="js")return value.parsed&&value.imports.every(x=>typeof x==="string"&&x.startsWith(".")&&x.length<=MAX_BYTES);
+ return value.imports.length<=300&&value.imports.every(x=>x&&typeof x.module==="string"&&Number.isSafeInteger(x.level)&&x.level>=0&&Number.isSafeInteger(x.line)&&x.line>=1&&x.line<=lines);
+}
+function createLocalGraphParseCache(db){
+ db.exec("CREATE TABLE IF NOT EXISTS local_graph_parse_cache(slug TEXT NOT NULL,parser TEXT NOT NULL,body_hash TEXT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,PRIMARY KEY(slug,parser,body_hash)); CREATE TABLE IF NOT EXISTS local_graph_parse_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,parsed INTEGER NOT NULL,reused INTEGER NOT NULL,skipped INTEGER NOT NULL)");
+ function prepare(slug,ref,files){
+  if(!db.isTransaction)throw Error("Local graph cache requires publication transaction");
+  const rows=files.map(f=>({path:f.relativePath,body:f.content})),kind=r=>r.path.endsWith(".py")?"py":/\.[cm]?[jt]sx?$/.test(r.path)?"js":null;
+  const pyVersion=rows.some(r=>kind(r)==="py")?pythonVersion():null;
+  const versions={js:parserVersion+":js",py:parserVersion+":py:"+pyVersion};
+  const groups=new Map(),byPath=new Map(),currentKeys=new Set();
+  for(const r of rows){
+   const k=kind(r);if(!k)continue;
+   const parser=versions[k],bodyHash=digest(r.body),key=parser+"|"+bodyHash;
+   if(!groups.has(key))groups.set(key,{...r,k,parser,bodyHash,paths:[]});groups.get(key).paths.push(r.path);
+  }
+  const lookup=db.prepare("SELECT payload,payload_hash FROM local_graph_parse_cache WHERE slug=? AND parser=? AND body_hash=?"),put=db.prepare("INSERT INTO local_graph_parse_cache VALUES(?,?,?,?,?) ON CONFLICT(slug,parser,body_hash) DO UPDATE SET payload=excluded.payload,payload_hash=excluded.payload_hash");
+  let parsed=0,reused=0,skipped=0;const missingPy=[];
+  function accept(g,value,fromCache){
+   if(!validDescriptor(value,g.k,g.body))throw Error("Invalid graph parser descriptors");
+   for(const name of g.paths)byPath.set(slug+"/"+name,value);
+   if(fromCache){reused+=g.paths.length;currentKeys.add(g.parser+"|"+g.bodyHash);return;}
+   parsed++;reused+=g.paths.length-1;
+   // A failed AST parse may be a temporary resource failure. Do not persist
+   // it as a reusable result; the next approved publication tries it again.
+   if(!value.parsed){skipped+=g.paths.length;return;}
+   const payload=JSON.stringify(value);put.run(slug,g.parser,g.bodyHash,payload,digest(payload));currentKeys.add(g.parser+"|"+g.bodyHash);
+  }
+  for(const g of groups.values()){
+   const row=lookup.get(slug,g.parser,g.bodyHash);let cached=null;
+   if(row&&digest(row.payload)===row.payload_hash)try{const value=JSON.parse(row.payload);if(value.parsed&&validDescriptor(value,g.k,g.body))cached=value;}catch{}
+   if(cached){accept(g,cached,true);continue;}
+   if(g.k==="py")missingPy.push(g);else accept(g,{parsed:true,symbols:jsSymbols(g.body),imports:jsImports(g.body)},false);
+  }
+  const py=parsePython(missingPy);
+  for(const g of missingPy){const value=py.get(g.path);if(!value)throw Error("Python parser output missing");accept(g,{parsed:value.parsed,symbols:value.symbols,imports:value.imports},false);}
+  // Bound storage to the current published set of unique successful bodies.
+  // Obsolete derivative cache entries are not prior revision snapshots.
+  const remove=db.prepare("DELETE FROM local_graph_parse_cache WHERE slug=? AND parser=? AND body_hash=?");
+  for(const row of db.prepare("SELECT parser,body_hash FROM local_graph_parse_cache WHERE slug=?").all(slug))if(!currentKeys.has(row.parser+"|"+row.body_hash))remove.run(slug,row.parser,row.body_hash);
+  db.prepare("INSERT INTO local_graph_parse_stats VALUES(?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,parsed=excluded.parsed,reused=excluded.reused,skipped=excluded.skipped").run(slug,ref,parsed,reused,skipped);
+  const edges=resolveJsImports(rows,r=>byPath.get(slug+"/"+r.path)&&kind(r)==="js"?byPath.get(slug+"/"+r.path).imports:[]).map(e=>({source:slug+"/"+e.source,target:slug+"/"+e.target}));
+  return {descriptors:byPath,edges};
+ }
+ return {prepare,status:(slug,ref)=>db.prepare("SELECT parsed,reused,skipped FROM local_graph_parse_stats WHERE slug=? AND ref=?").get(slug,ref)||null};
 }
 function relativeModule(row,module,level,allPaths){
  const tail=module.replace(/\./g,"/");
@@ -28,7 +106,7 @@ function relativeModule(row,module,level,allPaths){
 }
 function createGraphSearch(db){
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS demo_graph_search USING fts5(slug UNINDEXED,ref UNINDEXED,file_path UNINDEXED,name,kind UNINDEXED,signature,terms,line UNINDEXED,end_line UNINDEXED); CREATE TABLE IF NOT EXISTS demo_graph_search_state(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,entries INTEGER NOT NULL,python_parsed INTEGER NOT NULL,python_skipped INTEGER NOT NULL,files INTEGER NOT NULL,version INTEGER NOT NULL CHECK(version=1)); CREATE TABLE IF NOT EXISTS demo_graph_search_edges(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,target,kind));");
- function ensure(slug,ref,scope,{transactionManaged=false,materialize=null}={}){
+ function ensure(slug,ref,scope,{transactionManaged=false,materialize=null,localDescriptors=null}={}){
   if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true||materialize!==null&&typeof materialize!=="function")throw Error("Explicit caller transaction required");
   const prior=db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
   if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n)return prior;
@@ -37,14 +115,14 @@ function createGraphSearch(db){
   let bytes=0;const ready=[];
   for(const r of rows){if(!scope.canReadWikiRow(r)||canonicalSourcePath(r.path)!==slug)continue;const row=materialize?materialize(r):r;const content=body(row,ref);if(content===null)throw Error("Stale graph source content");bytes+=Buffer.byteLength(content);if(bytes>MAX_BYTES)throw Error("Graph snapshot byte bound");ready.push({...r,body:content});}
   const paths=new Set(ready.map(r=>r.path));if(!paths.size)throw Error("Graph snapshot unavailable");
-  const py=parsePython(ready.filter(r=>r.path.endsWith(".py")));
+  const py=localDescriptors||parsePython(ready.filter(r=>r.path.endsWith(".py")));
   const records=[],edges=[];let pythonParsed=0,pythonSkipped=0;
   for(const r of ready){
    const filename=r.path.split("/").pop();const lines=r.body.split("\n");
    records.push({file:r.path,name:filename,kind:"file",signature:"",terms:words(r.path).join(" "),line:0,end:0});
-   let symbols=[];const parsed=py.get(r.path);
+   let symbols=[];const parsed=r.path.endsWith(".py")?py.get(r.path):null;
    if(parsed){if(parsed.parsed)pythonParsed++;else pythonSkipped++;symbols=parsed.symbols||[];for(const imp of parsed.imports||[]){const target=relativeModule(r,imp.module,imp.level,paths);if(target&&target!==r.path)edges.push({source:r.path,target,kind:"python-import"});}}
-   else if(/\.[cm]?[jt]sx?$/.test(r.path))symbols=jsSymbols(r.body);
+   else if(/\.[cm]?[jt]sx?$/.test(r.path))symbols=localDescriptors?localDescriptors.get(r.path).symbols:jsSymbols(r.body);
    for(const item of symbols){if(typeof item.name!=="string"||!item.name||item.name.length>180||!Number.isSafeInteger(item.line)||item.line<1||item.line>lines.length)continue;
     const signature=lines[item.line-1].trim().slice(0,240);records.push({file:r.path,name:item.name,kind:item.kind,signature,terms:words(item.name+" "+r.path).join(" "),line:item.line,end:Number.isSafeInteger(item.end)?Math.min(lines.length,item.end):item.line});if(records.length>MAX_ENTRIES)throw Error("Graph entry limit");}
   }
@@ -81,4 +159,4 @@ function createGraphSearch(db){
 }
 function excerpt(row,ref,match,max=2000){const text=body(row,ref);if(text===null)return null;if(!match?.line)return row.content.slice(0,max);
  const lines=text.split("\n"),start=Math.max(0,match.line-4),end=Math.min(lines.length,Math.max(match.line+12,match.endLine||0),start+26);const prefix="Source ref: "+ref+"\nMatched source line "+match.line+" (bounded excerpt)\n\n";return prefix+lines.slice(start,end).join("\n").slice(0,max-prefix.length);}
-module.exports={createGraphSearch,body,excerpt,terms};
+module.exports={createGraphSearch,createLocalGraphParseCache,jsImports,resolveJsImports,body,excerpt,terms};
