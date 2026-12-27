@@ -13,6 +13,7 @@ const {createLocalWorkloadSettings}=require("../shared/local-workload-settings")
 const {createLocalChat}=require("./local-chat");
 const {createScheduledResearcherRuntime}=require("./scheduled-researcher-runtime"),{createResearcherHttp}=require("./researcher-http");
 const {createResearcherWorker}=require("./researcher-worker");
+const {createSelectedSourceAuthority}=require("./source-registry"),{createSelectedSourceHttp}=require("./selected-source-http");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 function canonicalDirectory(dir){
@@ -85,6 +86,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const history=createDemoHistory(db,{sourceSlug:source.slug,relationRef:source.ref}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
+  const selectedSources=createSelectedSourceHttp({auth,knowledge,authority:await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity})});
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
@@ -102,7 +104,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
     res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }
-   try{if(await dashboard.handle(req,res)||await researcherHttp.handle(req,res)||await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+   try{if(await selectedSources.handle(req,res)||await dashboard.handle(req,res)||await researcherHttp.handle(req,res)||await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});

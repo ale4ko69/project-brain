@@ -81,6 +81,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
    db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
    const table=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name),now=Date.now();
    try{
+    if(table("local_source_activation"))db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1,updated_at=? WHERE enabled=1").run(now);
     if(table("local_api_grants"))db.prepare("UPDATE local_api_grants SET revoked_at=COALESCE(revoked_at,?)").run(now);
     if(table("local_workload_settings"))db.exec("UPDATE local_workload_settings SET settings_json='{\"enabled\":false}',version=version+1");
     if(table("local_smtp_settings"))db.exec("DELETE FROM local_smtp_settings");
