@@ -171,3 +171,55 @@ test("password setup browser controller requires matching password and CSRF and 
  elements.newPassword.value=password;elements.confirmPassword.value=password;await elements.passwordSetup.events.submit({preventDefault(){}});
  assert.equal(calls[1].url,"/auth/local/password/setup");assert.equal(calls[1].options.headers["X-AI-Brain-CSRF"],csrf);assert.deepEqual(JSON.parse(calls[1].options.body),{password});assert.deepEqual(navigations,["/login"]);assert.equal(elements.newPassword.value,"");assert.equal(elements.confirmPassword.value,"");
 });
+
+test("local Project Settings requires durable owner, saves independent workloads, rejects raw/missing credentials and persists safely",async t=>{
+ const {config,accessKey}=await fixture(t);
+ const secret="synthetic-private-chat-credential",researchSecret="synthetic-private-research-credential",workloadEnv={CHAT_AI_API_KEY:secret};
+ let workspace=await startLocalWorkspace(config,{workloadEnv});const client=requests(config.origin);
+ const model=(overrides={})=>({enabled:true,provider:"openai-compatible",model:"fixture-model",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:10000,budget:{perDeployment:20,perPrincipal:10,maxInputTokens:8192,maxOutputTokens:1024,maxDailyTokens:24000},...overrides});
+ try{
+  assert.equal((await client.get("/settings")).status,302);
+  assert.equal((await client.post("/local/settings/get")).status,401);
+  await client.login(accessKey);
+  assert.equal((await client.get("/settings")).status,302);
+  assert.equal((await client.post("/local/settings/get")).status,403);
+  const setup=await client.post("/auth/local/password/setup",{password});assert.equal(setup.status,200);await client.login(password,true);
+  assert.equal((await client.post("/local/settings/get",{},{"X-AI-Brain-CSRF":"wrong"})).status,401);
+  assert.equal((await client.post("/local/settings/get",{},{Origin:"https://other.invalid"})).status,403);
+  assert.equal((await client.get("/settings",{"X-Forwarded-For":"127.0.0.1"})).status,403);
+  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Chat and Researcher execution are not enabled"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
+  const chatPage=await (await client.get("/")).text();assert(chatPage.includes('id="localSettingsNav" href="/settings"'));
+  const base=await (await client.post("/local/settings/get")).json();
+  assert.equal(base.source.slug,config.source.slug);assert.equal(base.source.ref,config.source.ref);assert.equal(base.source.indexStatus,"ready");
+  for(const role of ["chat","researcher"]){assert.equal(base.workloads[role].enabled,false);assert.equal(base.workloads[role].runtimeEnabled,false);assert.equal(base.workloads[role].externallyVerified,false);}
+  const save=(role,version,settings)=>client.post("/local/settings/save",{role,version,settings});
+  const missing=await save("researcher",0,model());assert.equal(missing.status,422);
+  assert.equal((await save("chat",0,model({model:secret}))).status,422);
+  assert.equal((await save("chat",0,model({apiKey:secret}))).status,422);
+  assert.equal((await save("chat",0,model({endpoint:"https://fixture.example.invalid/v1/"+secret+"/chat/completions"}))).status,422);
+  const chatSaved=await save("chat",0,model()),chatBody=await chatSaved.json();assert.equal(chatSaved.status,200);assert.equal(chatBody.workloads.chat.configurationComplete,true);assert.equal(chatBody.workloads.chat.runtimeEnabled,false);assert.equal(chatBody.workloads.researcher.enabled,false);assert(!JSON.stringify(chatBody).includes(secret));
+  assert.equal((await save("chat",0,model({model:"stale"}))).status,409);
+  const credentialDir=path.join(config.runtimeDir,"credentials");fs.mkdirSync(credentialDir,{mode:0o700});const researcherFile=path.join(credentialDir,"researcher.credential");fs.writeFileSync(researcherFile,researchSecret,{mode:0o600});
+  const researchSaved=await save("researcher",0,model({credential:"private-file",model:"research-model",endpoint:"https://research.example.invalid/v1/chat/completions",budget:{...model().budget,perDeployment:5,perPrincipal:5}}));assert.equal(researchSaved.status,200);
+  const saved=await researchSaved.json();assert.equal(saved.workloads.researcher.configurationComplete,true);assert.equal(saved.workloads.researcher.model,"research-model");assert(!JSON.stringify(saved).includes(researchSecret));
+  assert.equal(saved.workloads.chat.model,"fixture-model");
+  fs.chmodSync(researcherFile,0o644);assert.equal((await (await client.post("/local/settings/get")).json()).workloads.researcher.credentialConfigured,false);fs.chmodSync(researcherFile,0o600);
+  const chat=(await (await client.post("/auth/chats/create")).json()).chat;assert.notEqual((await client.post("/search",{mode:"ai",question:"orchid",chatId:chat.id,requestId:randomUUID()})).status,200);
+  await workspace.close();workspace=await startLocalWorkspace(config,{workloadEnv:{}});await client.login(password,true);
+  const persisted=await (await client.post("/local/settings/get")).json();assert.equal(persisted.workloads.chat.model,"fixture-model");assert.equal(persisted.workloads.chat.credentialConfigured,false);assert.equal(persisted.workloads.researcher.credentialConfigured,true);
+  const disabled=await (await save("chat",1,{enabled:false})).json();assert.equal(disabled.workloads.chat.enabled,false);assert.equal(disabled.workloads.researcher.enabled,true);
+  const nextPassword="synthetic replacement owner password";const changed=await client.post("/auth/local/password/change",{currentPassword:password,password:nextPassword});assert.equal(changed.status,200);
+  assert.equal((await client.post("/local/settings/get")).status,401);await client.login(nextPassword,true);assert.equal((await client.post("/local/settings/get")).status,200);
+ }finally{await workspace.close();}
+});
+
+test("settings route denies wrong principal and non-admin identity, even if an adapter reports a valid session",async()=>{
+ const {DatabaseSync}=require("node:sqlite"),{createProjectSettings}=require("../standalone/project-settings");const db=new DatabaseSync(":memory:");
+ try{
+  let identity={verified:true,role:"demo",subject:"owner",clientId:"ai-brain",identityProvider:"local-owner"};
+  const auth={method:"local-owner-key",cookieName:"pb-local-session-8080",checkRequest(){},getAdminSubject:()=>"owner",status:()=>({passwordSetupRequired:false}),authenticate:async()=>identity,resume:async()=>({identity,csrf:"X".repeat(43)})};
+  const route=createProjectSettings({db,auth,knowledge:{checkpoint:{get:()=>null}},source:{slug:"fixture",ref:"a".repeat(40)},vectorMode:"disabled",runtimeDir:"/tmp",env:{}});
+  async function get(){let status;await route.handle({method:"POST",url:"/local/settings/get",headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield "{}";}},{setHeader(){},writeHead(code){status=code;},end(){}});return status;}
+  assert.equal(await get(),403);identity={...identity,role:"admin",subject:"other"};assert.equal(await get(),403);identity={...identity,subject:"owner",identityProvider:"hosted"};assert.equal(await get(),403);identity={...identity,identityProvider:"local-owner",verified:false};assert.equal(await get(),403);
+ }finally{db.close();}
+});

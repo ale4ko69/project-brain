@@ -1,0 +1,65 @@
+"use strict";
+const path=require("node:path"),fs=require("node:fs");
+const {createAuthHttp}=require("../demo/auth-http");
+const {createPublicInfo}=require("../demo/public-info");
+const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
+const {containsCredential}=require("../demo/history");
+const html=fs.readFileSync(path.join(__dirname,"ui-settings.html"),"utf8");
+const script=fs.readFileSync(path.join(__dirname,"ui-settings.js"),"utf8");
+const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");
+const PATHS=new Set(["/settings","/local/settings/get","/local/settings/save","/local-assets/settings.js","/local-assets/settings.css"]);
+const publicInfo=createPublicInfo();
+const roleLabels={chat:"Chat",researcher:"Researcher"};
+function safeSettings(all){
+ const out={};
+ for(const role of Object.keys(roleLabels)){
+  const {available,...details}=all[role];
+  out[role]={...details,configurationComplete:available===true,runtimeEnabled:false,externallyVerified:false};
+ }
+ return out;
+}
+function createProjectSettings({db,auth,knowledge,source,vectorMode,runtimeDir,env=process.env}={}){
+ const security=createAuthHttp({adapter:auth});
+ const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
+ function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.subject===auth.getAdminSubject();}
+ function view(identity){
+  if(!durableOwner(identity))throw Error("Administrator required");
+  const state=knowledge.checkpoint.get(source.slug);
+  return {workloads:safeSettings(workloads.inspect(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode},authentication:{method:"local-owner-password",smtpConfigured:false,otpEnabled:false}};
+ }
+ async function readJson(req){
+  if(req.headers["content-type"]!=="application/json")throw Error("JSON required");
+  let raw="";for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>8192)throw Error("Request too large");}
+  const data=JSON.parse(raw);if(!data||typeof data!=="object"||Array.isArray(data))throw Error("Invalid settings request");return data;
+ }
+ async function handle(req,res){
+  if(!PATHS.has(req.url))return false;
+  res.setHeader("Cache-Control","no-store"); res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
+  res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+  function send(status,body,type="application/json"){res.writeHead(status,{"Content-Type":type+"; charset=utf-8"});res.end(type==="application/json"?JSON.stringify(body):body);return true;}
+  try{auth.checkRequest(req);}catch{return send(403,{error:"Local access required"});}
+  if(req.method==="GET"&&req.url==="/local-assets/settings.js")return send(200,script,"application/javascript");
+  if(req.method==="GET"&&req.url==="/local-assets/settings.css")return send(200,css,"text/css");
+  if(req.method==="GET"&&req.url==="/settings"){
+   try{const resumed=await security.resumeRequest(req);if(durableOwner(resumed.identity))return send(200,publicInfo.renderShell(html),"text/html");}catch{}
+   res.writeHead(302,{Location:"/","Cache-Control":"no-store"});res.end();return true;
+  }
+  if(req.method!=="POST"||!["/local/settings/get","/local/settings/save"].includes(req.url))return send(405,{error:"Method not allowed"});
+  let identity;try{identity=await security.authenticateRequest(req);}catch{return send(401,{error:"Authentication required"});}
+  try{if(!durableOwner(identity))return send(403,{error:"Password-authenticated local owner required"});}catch{return send(503,{error:"Local owner unavailable"});}
+  let data;try{data=await readJson(req);}catch{return send(400,{error:"Invalid or oversized settings request"});}
+  try{
+   const fresh=await security.authenticateRequest(req);
+   if(fresh.subject!==identity.subject||!durableOwner(fresh))return send(403,{error:"Password-authenticated local owner required"});
+   if(req.url==="/local/settings/get"){if(Object.keys(data).length)return send(400,{error:"Invalid read request"});return send(200,view(fresh));}
+   if(Object.keys(data).sort().join(",")!=="role,settings,version"||!Object.hasOwn(roleLabels,data.role)||!Number.isSafeInteger(data.version)||data.version<0||!data.settings||containsCredential(JSON.stringify(data.settings)))return send(400,{error:"Invalid settings. Credentials must remain in the local environment or private file."});
+   try{workloads.configure(fresh,data);}catch(error){
+    if(error.message==="Stale workload configuration")return send(409,{error:"Settings changed in another session. Reload before saving."});
+    return send(422,{error:"Invalid settings or missing role credential. Check the endpoint, model, budgets and the selected local credential. Previous settings are unchanged."});
+   }
+   return send(200,view(fresh));
+  }catch{return send(503,{error:"Settings unavailable. Reload and retry."});}
+ }
+ return {handle};
+}
+module.exports={createProjectSettings};

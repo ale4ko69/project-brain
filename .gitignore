@@ -212,3 +212,8 @@
 !/chrome-extension/build-zip.mjs
 !/chrome-extension/zip-package.py
 !/chrome-extension/test/zip.test.js
+
+!/standalone/project-settings.js
+!/standalone/ui-settings.html
+!/standalone/ui-settings.js
+!/standalone/ui-settings.css
