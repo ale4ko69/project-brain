@@ -218,3 +218,81 @@ verification step before making OTP the only durable sign-in method.
 Password sign-in remains independent from SMTP. A compatible external Auth
 Center is an entirely separate verified identity protocol, not this SMTP
 delivery adapter.
+
+### Password-authorized candidate SMTP settings
+
+A trusted local operator must first provision the owner mailbox using the
+existing local owner binding operation. This slice deliberately does not
+allow a browser session to reassign the owner mailbox, and it never converts
+OTP into the only durable sign-in method. A password-authenticated owner
+session (not bootstrap or OTP) can manage candidate and active SMTP settings
+through the internal `createLocalSmtpSettings(db, options)` API.
+
+Supply the private runtime SQLite database, ownerDirectory, exact direct
+loopback origin, accessAuth (a trusted callback returning the current local
+auth adapter), and private env/credentialDirectory as previously documented.
+The settings service validates the live owner password session and CSRF on
+each operation. The following are internal methods, not yet HTTP routes:
+
+- inspect(authInput): returns nonsecret candidate/active configuration,
+  current settings version, active revision, and the bound owner mailbox.
+- saveCandidate(authInput, {version, settings}): validates an explicitly
+  configured candidate and credential reference, stores it with optimistic
+  version checks, but never sends mail or replaces active settings.
+- startTest(authInput, {version, handle}): explicitly sends the candidate's
+  verification code to the fixed bound owner mailbox. It returns a separate
+  HttpOnly, SameSite=Strict, per-port test cookie; a UI must deliver the cookie
+  as a Set-Cookie header, not expose its handle to JavaScript.
+- resendTest(authInput, {version, handle}): explicitly resends that candidate
+  through the existing OTP throttling and challenge lifecycle.
+- verifyAndActivate(authInput, {version, handle, code}): validates the
+  one-use, delivered code, current candidate version, password session,
+  owner binding and unchanged configured credential before atomically
+  promoting candidate to active in SQLite. It returns a cleared challenge
+  cookie and safe settings, not a login session or credential. The UI must
+  obtain handle from the test cookie, never from a request-body override.
+- discardCandidate(authInput, {version}): deletes only candidate settings.
+- disable(authInput, {version}): explicitly disables the active configuration
+  without changing password authentication.
+
+Here authInput contains sessionId, csrf and requestOrigin obtained by the
+trusted HTTP layer after enforcing the exact loopback socket/Host/Origin
+policy, not arbitrary user-provided identity. Test challenges reuse the
+normal OTP generation, replay protection, expiry, attempt and resend
+controls. They are bound to a candidate revision, password session and
+owner credential generation, and are lost on process restart. Additional
+process-wide candidate send/verify bounds prevent edit/retry loops from
+resetting the limits (five sends per hour, at least sixty seconds apart,
+twenty verification requests per hour, within one runtime instance).
+A failed or expired challenge, wrong code, changed session or credential,
+or restart cannot promote a candidate. Neither the raw SMTP password nor
+the code or test token is saved in SQLite. The settings record contains the
+credential reference, nonsecret configuration and bound owner identity only.
+
+The trusted standalone startup can call activeTransport() to obtain the
+previously verified SMTP transport for createLocalOwnerAuth. It returns null
+if absent, stale, corrupt or missing its credential; this must never prevent
+password sign-in. Construction does not connect or send. An activated
+or replaced transport is enabled when the application rebuilds the local
+auth adapter or restarts through the standalone startup. The previous
+transport revision becomes invalid immediately on replacement/disable,
+including challenges and OTP-issued sessions, without expiring password
+sessions. Changes to external credential files/environment are operator-
+managed. An in-process credential snapshot refuses a changed or missing value,
+invalidating that active OTP transport and its challenges/sessions. Password
+access remains valid; verify a fresh candidate before reactivation. The
+snapshot is intentionally not persisted because a password-derived verifier
+would expose an offline guessing target. A restart can only check that the
+operator-managed reference is present and build a new in-memory snapshot, not
+prove the credential is the exact one tested before restart. Operators must
+not change the active reference before testing a replacement. Password text
+accidentally repeated in host, sender, username or recipient metadata is
+rejected before persistence; an unsafe or unavailable projection is withheld.
+
+Current tests exercise actual local password/OTP adapters and SQLite
+persistence/restart using synthetic mail, including failed replacement and
+activation replay. No live SMTP account is tested. The standalone
+HTTP/Settings UI, safe startup reload, and explicit user-driven test-send
+integration remain separate work. This is an optional second sign-in
+method with password recovery retained; it is not complete OTP-only
+initial setup.

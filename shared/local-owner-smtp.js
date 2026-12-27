@@ -1,5 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
+const {randomBytes,createHmac,timingSafeEqual}=require("node:crypto");
 const {normalizeOwnerEmail}=require("./local-owner-otp");
 const fail=()=>Error("Configured SMTP delivery unavailable");
 const keys=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
@@ -42,12 +43,30 @@ function createLocalOwnerSmtp({settings={enabled:false},ownerEmail,env={},creden
  if(!config.enabled)return null;
  const approved=mailbox(ownerEmail);
  if(!approved||typeof createTransport!=="function")throw fail();
- const resolve=()=>{try{return smtpCredential(config.credential,{env,credentialDirectory});}catch{throw fail();}};
+ const resolve=()=>{
+  try{
+   const value=smtpCredential(config.credential,{env,credentialDirectory});
+   // A password accidentally pasted into a host/mailbox/username field
+   // must never be persisted, projected or used as SMTP metadata. Host and
+   // domains are canonicalized, so compare case-insensitively as well.
+   const lower=value.toLowerCase();
+   if([config.host,config.sender,config.username,approved].some(field=>field.toLowerCase().includes(lower)))throw fail();
+   return value;
+  }catch{throw fail();}
+ };
  // Reject missing credentials before activating a candidate. A caller must keep
  // its prior working sign-in when config validation fails. No connection yet.
- resolve();
+ const credentialKey=randomBytes(32);
+ const fingerprint=()=>createHmac("sha256",credentialKey).update(resolve()).digest();
+ const initialFingerprint=fingerprint();
+ let credentialInvalidated=false;
+ function credentialUnchanged(){
+  if(credentialInvalidated)return false;
+  try{if(!timingSafeEqual(initialFingerprint,fingerprint()))credentialInvalidated=true;}catch{credentialInvalidated=true;}
+  return !credentialInvalidated;
+ }
  let busy=false;
- function inspect(){let credentialConfigured=false;try{resolve();credentialConfigured=true;}catch{}return {...config,credentialConfigured};}
+ function inspect(){try{resolve();return {...config,credentialConfigured:true};}catch{return {enabled:true,credentialConfigured:false};}}
  async function sendCode({to,code,expiresInSeconds}={}){
   if(mailbox(to)!==approved||typeof code!=="string"||!/^[0-9]{6}$/.test(code)||!int(expiresInSeconds,1,300)||busy)throw fail();
   busy=true;
@@ -69,6 +88,6 @@ function createLocalOwnerSmtp({settings={enabled:false},ownerEmail,env={},creden
   }catch{throw fail();}
   finally{clearTimeout(timer);controller.abort();try{transport?.close();}catch{}busy=false;}
  }
- return Object.freeze({inspect,sendCode});
+ return Object.freeze({inspect,sendCode,credentialUnchanged});
 }
 module.exports={normalizeSmtpSettings,createLocalOwnerSmtp};

@@ -41,6 +41,11 @@ function readOwner(directory){
   return record;
  }finally{fs.closeSync(fd);}
 }
+// Internal owner binding projection for optional local authentication adapters.
+function readLocalOwnerBinding({directory}={}){
+ const record=readOwner(directory);
+ return Object.freeze({subject:record.subject,generation:record.generation,email:record.email||null,passwordConfigured:record.version===3});
+}
 function writeNewFile(filename,record){
  const fd=fs.openSync(filename,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
  try{fs.writeFileSync(fd,JSON.stringify(record)+"\n");fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
@@ -141,7 +146,7 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),m
   const id=hash("session",sessionId),session=sessions.get(id);
   if(!session||(csrfRequired&&(typeof csrf!=="string"||!TOKEN.test(csrf)||!equal(csrf,session.csrf))))throw deny();
   let state;try{state=readOwner(dir);}catch{sessions.delete(id);throw deny();}
-  if(state.subject!==session.subject||state.generation!==session.generation){sessions.delete(id);throw deny();}
+  if(state.subject!==session.subject||state.generation!==session.generation||session.kind==="otp"&&typeof mailTransport?.revision==="function"&&(session.otpRevision===null||session.otpRevision!==mailTransport.revision())){sessions.delete(id);throw deny();}
   return {id,state,kind:session.kind,identity:Object.freeze({subject:state.subject,role:"admin",verified:true,clientId:"ai-brain",identityProvider:"local-owner",displayName:"Local owner",email:session.verifiedEmail||null,dailyLimit:null,invitationExpiresAt:null}),csrf:session.csrf};
  }
  async function login({accessKey,requestOrigin,sessionId}={}){
@@ -158,13 +163,15 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),m
   for(const [id,session] of sessions)if(session.subject!==state.subject||session.generation!==state.generation)sessions.delete(id);
   if(typeof sessionId==="string"&&TOKEN.test(sessionId))sessions.delete(hash("session",sessionId));
   if(sessions.size>=MAX_SESSIONS)throw deny();
+  const otpRevision=kind==="otp"&&typeof mailTransport?.revision==="function"?mailTransport.revision():null;
+  if(kind==="otp"&&typeof mailTransport?.revision==="function"&&otpRevision===null)throw deny();
   const id=token(),csrf=token(),expires=clock()+SESSION_MS;
-  sessions.set(hash("session",id),{subject:state.subject,generation:state.generation,csrf,expires,verifiedEmail,kind});
+  sessions.set(hash("session",id),{subject:state.subject,generation:state.generation,csrf,expires,verifiedEmail,kind,otpRevision});
   return {cookie:cookie(cookieName,id,SESSION_MS/1000),csrf,role:"admin",expiresAt:expires};
  }
  function status(){
   const current=readOwner(dir),method=current.version===3?PASSWORD_METHOD:METHOD;
-  return {status:"available",method,methods:[method,...(mailTransport&&current.email?["email-otp"]:[])],passwordSetupRequired:current.version!==3};
+  return {status:"available",method,methods:[method,...(mailTransport&&current.email&&(typeof mailTransport.revision!=="function"||mailTransport.revision()!==null)?["email-otp"]:[])],passwordSetupRequired:current.version!==3};
  }
  async function loginPassword({password,requestOrigin,sessionId}={}){
   sameOrigin(requestOrigin);rate();
@@ -196,8 +203,13 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),m
  const changePassword=input=>transitionPassword(input||{},false);
  async function resume({sessionId}={}){const result=verifiedSession(sessionId);return {identity:result.identity,csrf:result.csrf};}
  async function authenticate({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);return verifiedSession(sessionId,true,csrf).identity;}
+ function verifyPasswordSession({sessionId,csrf,requestOrigin}={}){
+  sameOrigin(requestOrigin);const {state,kind}=verifiedSession(sessionId,true,csrf);
+  if(kind!=="password"||state.version!==3)throw deny();
+  return Object.freeze({subject:state.subject,generation:state.generation,email:state.email||null});
+ }
  async function logout({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);const {id}=verifiedSession(sessionId,true,csrf);sessions.delete(id);return {cookie:cookie(cookieName,"",0)};}
  const otp=mailTransport===null?null:createLocalOwnerOtp({mailTransport,clock,sameOrigin,cookieName:COOKIE+"-otp-"+port,readOwner:()=>readOwner(dir),issueSession});
- return Object.freeze({method:METHOD,cookieName,checkRequest,status,login,loginPassword,setupPassword,changePassword,resume,authenticate,logout,getAdminSubject:()=>readOwner(dir).subject,...(otp?{otp}: {})});
+ return Object.freeze({method:METHOD,cookieName,checkRequest,status,login,loginPassword,setupPassword,changePassword,resume,authenticate,verifyPasswordSession,logout,getAdminSubject:()=>readOwner(dir).subject,...(otp?{otp}: {})});
 }
-module.exports={initializeLocalOwner,rotateLocalOwnerKey,resetLocalOwnerPassword,configureLocalOwnerEmail,createLocalOwnerAuth,LOCAL_OWNER_METHOD:METHOD,LOCAL_OWNER_PASSWORD_METHOD:PASSWORD_METHOD,LOCAL_OWNER_COOKIE:COOKIE};
+module.exports={readLocalOwnerBinding,initializeLocalOwner,rotateLocalOwnerKey,resetLocalOwnerPassword,configureLocalOwnerEmail,createLocalOwnerAuth,LOCAL_OWNER_METHOD:METHOD,LOCAL_OWNER_PASSWORD_METHOD:PASSWORD_METHOD,LOCAL_OWNER_COOKIE:COOKIE};
