@@ -158,3 +158,11 @@
 !/mcp/test/stdio.test.js
 !/demo/public-info.js
 !/tests/public-info.test.js
+!/api/
+!/api/handler.js
+!/api/README.md
+!/api/test/
+!/api/test/http.test.js
+!/sdk/
+!/sdk/client.mjs
+!/sdk/README.md
