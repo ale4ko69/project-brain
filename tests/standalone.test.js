@@ -41,7 +41,7 @@ test("standalone clean local workspace starts real FTS/graph, private owner logi
  assert.equal((await client.get("/",{"X-Forwarded-For":"127.0.0.1"})).status,403);
  await client.finishSetup(accessKey);
  const chatPage=await client.get("/");const html=await chatPage.text();assert(html.includes('data-workspace="local"'));assert(html.includes("Local source: orchid-project"));assert(!html.includes("What is AI Agent Fabric architecture?"));assert(!html.includes("public AI Agent Fabric"));
- assert.equal((await client.get("/admin")).status,404);assert.equal((await client.get("/dashboard")).status,404);
+ assert.equal((await client.get("/admin")).status,404);assert.equal((await client.get("/dashboard")).status,200);
  const chat=(await (await client.post("/auth/chats/create")).json()).chat;
  const query={question:"orchidProcessor",mode:"retrieval",chatId:chat.id,requestId:randomUUID()};
  const result=await client.post("/search",query);assert.equal(result.status,200);const saved=await result.json();
@@ -77,21 +77,21 @@ test("standalone refuses unapproved source, dirty source, wrong ref, non-local o
 });
 test("explicit Chroma mode uses isolated namespaced protocol fixture, not live semantic retrieval",async t=>{
  const {config,accessKey}=await fixture(t,{mode:"lexical-chroma",url:"http://127.0.0.1:8000/"});
- let collection=null,stored=[],names=[];
+ let collection=null,stored=[],names=[],vectorDown=false;
  const transport=async(url,opts)=>{
   const route=new URL(url).pathname,body=opts.body?JSON.parse(opts.body):null,reply=(status,v)=>new Response(JSON.stringify(v),{status});
   if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
   if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/);assert.equal(body.metadata.state,"building");assert.equal(body.metadata.dimensions,256);collection={id:"fixture",name:body.name,metadata:body.metadata,dimension:null};return reply(200,collection);}
   if(route.endsWith("/upsert")){assert.equal(collection.metadata.state,"building");assert(body.embeddings.every(v=>v.length===256));stored.push(...body.metadatas);collection.dimension=256;return reply(200,{});}
   if(opts.method==="PUT"&&route.endsWith("/fixture")){assert.equal(stored.length,collection.metadata.expectedCount);assert.equal(body.new_metadata.state,"complete");collection.metadata=body.new_metadata;return reply(200,{});}
-  if(route.endsWith("/count"))return reply(200,stored.length);
+  if(route.endsWith("/count"))return vectorDown?reply(503,{}):reply(200,stored.length);
   if(route.endsWith("/query"))return reply(200,{metadatas:[stored]});
   throw Error("Unexpected Chroma fixture request");
  };
  const workspace=await startLocalWorkspace(config,{vectorRequest:transport});t.after(()=>workspace.close());
  const client=requests(config.origin);await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
  const result=await (await client.post("/search",{question:"orchid",chatId:chat.id,requestId:randomUUID()})).json();
- assert.equal(result.retrievalStatus.vector,"ready");assert.match(result.vectorMode,/lexical-hash \(not semantic AI\)/);assert(names.length>0);assert(stored.every(m=>m.path.startsWith("orchid-project/")));await workspace.close();
+ assert.equal(result.retrievalStatus.vector,"ready");assert.match(result.vectorMode,/lexical-hash \(not semantic AI\)/);assert(names.length>0);assert(stored.every(m=>m.path.startsWith("orchid-project/")));const health=async()=>(await (await client.post("/local/dashboard/status")).json()).vectors;assert.deepEqual(await health(),{status:"ready",mode:"lexical-chroma",count:stored.length});vectorDown=true;assert.deepEqual(await health(),{status:"unavailable",mode:"lexical-chroma",count:null});await workspace.close();
 });
 
 test("real standalone password transition keeps private workspace identity and history after restart",async t=>{
@@ -255,7 +255,7 @@ test("local Chat executes one explicitly configured complete grounded request wi
   const result=events.at(-1).result;assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
   assert.equal((await client.post("/search",aiQuery)).status,200);assert.equal(calls.length,1,"idempotent replay does not spend");
   assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1,"local admin is subject to configured principal budget");
-  const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");
+  const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");const dashboard=await (await client.post("/local/dashboard/status")).json();assert.equal(dashboard.workloads.chat.usage.attempts,1);assert.equal(dashboard.workloads.chat.usage.inputTokens,123);assert.equal(dashboard.workloads.chat.usage.outputTokens,12);assert.equal(dashboard.workloads.chat.usage.measuredRequests,1);assert.equal(dashboard.workloads.researcher.usage.attempts,0);assert.equal(calls.length,1);
   await workspace.close();const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,provider,model,status,actual_input_tokens,actual_output_tokens,input_token_bound,output_token_bound FROM local_workload_ledger").all();assert.equal(rows.length,1);assert.equal(rows[0].role,"chat");assert.equal(rows[0].model,model.model);assert.equal(rows[0].status,"complete");assert.equal(rows[0].actual_input_tokens,123);assert.equal(rows[0].output_token_bound,256);assert(rows[0].input_token_bound<=8192);}finally{db.close();}
   workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});await client.login(password,true);
   assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1);
