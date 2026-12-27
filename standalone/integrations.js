@@ -32,7 +32,7 @@ function createIntegrations({auth,runtimeDir,origin}={}){
    if(req.headers["content-type"]!=="application/json"||req.headers["content-encoding"]!==undefined)return send(400,{error:"Invalid request"});
    let data="";for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>256)throw Error("Invalid request");}const parsed=JSON.parse(data);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length)return send(400,{error:"Invalid request"});
    const status=await artifact.status();const fresh=await security.authenticateRequest(req);if(!durable(fresh)||fresh.subject!==before.subject)return send(403,{error:"Owner access required"});
-   return send(200,{endpoint:origin+"/api/knowledge/v1",chrome:status,mcp:{state:"fixture-only",transport:"stdio",runtimeMounted:false}});
+   return send(200,{endpoint:origin+"/api/knowledge/v1",chrome:status,mcp:{state:"local-stdio",transport:"stdio",runtimeMounted:false,remoteEnabled:false,configurationExample:{mcpServers:{"project-brain-local":{command:"node",args:[path.resolve(__dirname,"../mcp/local-stdio.js")],env:{PROJECT_BRAIN_ENDPOINT:origin+"/api/knowledge/v1",PROJECT_BRAIN_ALLOW_INSECURE_LOOPBACK:"1"}}}}}});
   }catch{return send(403,{error:"Owner access required"});}
  }
  return {handle};

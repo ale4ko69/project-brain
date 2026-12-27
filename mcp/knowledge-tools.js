@@ -121,8 +121,8 @@ function createKnowledgeTools({ knowledge, resolveIdentity, authorizeSource } = 
   return Object.freeze({ wikiSearch, wikiPage });
 }
 
-function registerKnowledgeTools(server, options) {
-  const tools = createKnowledgeTools(options);
+function registerKnowledgeToolHandlers(server, tools) {
+  if(typeof tools?.wikiSearch!=="function"||typeof tools?.wikiPage!=="function")throw Error("Knowledge tool handlers required");
   const annotations = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   server.registerTool("wiki_search", {
     title: "Search indexed project knowledge",
@@ -137,4 +137,6 @@ function registerKnowledgeTools(server, options) {
   return tools;
 }
 
-module.exports = { createKnowledgeTools, registerKnowledgeTools };
+function registerKnowledgeTools(server, options) { return registerKnowledgeToolHandlers(server,createKnowledgeTools(options)); }
+
+module.exports = { createKnowledgeTools, registerKnowledgeTools, registerKnowledgeToolHandlers, wikiSearchInput, wikiPageInput };

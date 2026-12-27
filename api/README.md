@@ -80,3 +80,5 @@ node --test tests/local-api-grants.test.js
 ```
 
 The tests exercise actual `startLocalWorkspace`, durable owner setup/CSRF, SDK and CLI environment/stdin, source citations, stored hash only, denied bootstrap/invalid caller, exact synthetic extension origin and preflight, revocation, TTL/count, owner credential generation/ref invalidation, restart persistence and missing-adapter readiness. They do not verify Chrome's actual browser UI, remote access, hosted demo or production exposure. No live endpoint is enabled by this documentation.
+
+The [local MCP stdio bridge](../mcp/README.md#connect-a-real-local-agent) is another verified consumer of an explicit SDK/CLI credential. It forwards read-only tool calls through this same loopback HTTP SDK and never bypasses the current server ACL. No remote MCP listener is enabled.

@@ -243,3 +243,6 @@
 !/runtime/http-handler.js
 !/runtime/README.md
 !/tests/neutral-http-handler.test.js
+
+!/mcp/local-stdio.js
+!/mcp/test/local-stdio.test.js
