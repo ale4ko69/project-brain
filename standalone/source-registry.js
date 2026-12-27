@@ -75,6 +75,22 @@ function ensureRegistry(db,authority,index){
   if(primary.source.ref!==config.source.ref)db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=?").run(JSON.stringify(config.source),index.digest,index.count,Date.now(),primary.id);
  });
 }
+// The live workspace already holds its exclusive lock; this internal
+// helper only establishes/synchronizes the same approved primary identity.
+// It never registers, activates, reads or indexes a candidate source.
+function prepareRuntimePrimaryRegistry({db,config,workspaceIdentity,lockFd}={}){
+ if(!Number.isSafeInteger(lockFd)||lockFd<0||!config||!SHA.test(workspaceIdentity||""))throw fail("Verified runtime lock required");
+ const dir=directory(config.runtimeDir,{privateDir:true}),held=fs.fstatSync(lockFd),current=fs.lstatSync(path.join(dir,LOCK));
+ if(!held.isFile()||!current.isFile()||current.isSymbolicLink()||held.dev!==current.dev||held.ino!==current.ino||held.uid!==process.getuid()||held.nlink!==1||(held.mode&0o077)!==0)throw fail("Verified runtime lock required");
+ const owner=readLocalOwnerBinding({directory:dir}),workspace=JSON.parse(privateFile(dir,"workspace.json",1024).toString("utf8"));
+ if(!owner.passwordConfigured||!keys(workspace,"version,identity,namespace")||workspace.version!==1||workspace.identity!==workspaceIdentity||workspace.identity!==workspaceBindingIdentity(config,owner.subject)||!/^pb-local-[a-f0-9]{16}$/.test(workspace.namespace??""))throw fail("Verified durable owner and runtime binding required");
+ shape(config.source);validateLocalSource(config.source,dir);
+ const binding=physical(config.source),index=published(db,config.source);
+ ensureRegistry(db,{config,workspace,owner,binding},index);
+ const row=allRows(db).find(r=>r.state==="primary");
+ if(!row||row.source.ref!==config.source.ref||row.slug!==config.source.slug)throw fail("Verified primary source required");
+ return Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind});
+}
 // Index readiness is derived from the independently published checkpoint and
 // exact approved manifest, never a second mutable registry state. The
 // registered/disabled lifecycle still confers no serving authority.
@@ -309,4 +325,4 @@ async function main(){
  try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,verifyRegistryIndexes,createSelectedSourceAuthority};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry};
