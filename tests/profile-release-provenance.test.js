@@ -2,7 +2,7 @@
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),{spawnSync}=require("node:child_process");
 const {createPublicInfo}=require("../runtime/public-info");
 const project=path.resolve(__dirname,"..");
-const common=["package.json","runtime/http-handler.js","runtime/public-info.js","demo/ui-chat.html","demo/ui-chat.js"];
+const common=["package.json","runtime/http-handler.js","runtime/public-info.js","ui/ui-chat.html","ui/assets/ui-chat.js"];
 const files={
  production:["standalone/index.js","standalone/ui.js","standalone/ui-login.html","standalone/ui-login.js","standalone/ui-password-setup.html","standalone/ui-password-setup.js"],
  demo:["demo/index.js","demo/retrieval-admission.js","demo/ui-login.html","demo/ui-login.js"]

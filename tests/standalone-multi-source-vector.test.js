@@ -1,0 +1,136 @@
+"use strict";
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),http=require("node:http"),{once}=require("node:events"),{randomUUID}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
+const {spawn}=require("node:child_process");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource,listSources,repinCandidate,recoverCandidateRepin}=require("../standalone/source-registry"),{createPrivateChroma}=require("../runtime/vector"),{BGE_MODEL,BGE_DIMENSIONS}=require("../runtime/semantic");
+const PASSWORD="synthetic multi-source vector password",PREFIX="/local/sources/",CHROMA="/api/v2/tenants/default_tenant/databases/default_database/collections",artifactDigest="a".repeat(64),options={skip:process.platform!=="linux"&&"Linux source registry required"};
+async function listen(handler){const server=http.createServer(async(req,res)=>{try{let raw="";for await(const part of req)raw+=part;const reply=await handler(req,raw?JSON.parse(raw):null);res.writeHead(reply.status??200,{"Content-Type":"application/json"});res.end(JSON.stringify(reply.body??{}));}catch(e){server.failure=e;res.writeHead(500,{"Content-Type":"application/json"});res.end("{}");}});server.listen(0,"127.0.0.1");await once(server,"listening");return{server,url:"http://127.0.0.1:"+server.address().port+"/",close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};}
+async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
+function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
+function terminal(answers=[],hook=()=>{}){return {ask:async q=>{if(answers.length)return answers.shift();const m=/Type ((?:SCAN|REGISTER|INDEX|ACTIVATE|DEACTIVATE|REPIN|RECOVER) [^:]+):/.exec(q);hook(q);return m?.[1]??"";},write:()=>{}};}
+function client(origin){let cookie="",csrf="";async function post(route,body={},headers={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{}),...headers},body:JSON.stringify(body)});}async function login(value=PASSWORD,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return {post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login();}};}
+async function body(res,status=200){assert.equal(res.status,status);return res.json();}
+const payload=(row,other={})=>({sourceId:row.id,ref:row.ref,...other});
+async function services(t){
+ const collections=new Map(),writes=[],queries=[],gets=[],embeds=[],deletions=[];let wrongEmbedding=false,afterQuery=null;
+ const unit=i=>Array.from({length:BGE_DIMENSIONS},(_,n)=>n===i?1:0);
+ const embedding=await listen((req,body)=>{
+  if(req.method==="GET"&&req.url==="/health")return {body:{ready:true,model:BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest}};
+  assert.equal(req.method,"POST");assert.equal(req.url,"/embed");embeds.push(body.texts);return {body:{model:wrongEmbedding?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest,vectors:body.texts.map(x=>unit(/cedar/i.test(x)?0:1))}};
+ });
+ const chroma=await listen((req,body)=>{
+  assert(req.url.startsWith(CHROMA));const parts=req.url.slice(CHROMA.length).split("/").filter(Boolean).map(decodeURIComponent);
+  if(req.method==="POST"&&parts.length===0){assert(!collections.has(body.name));assert.equal(body.get_or_create,false);assert.equal(body.metadata.state,"building");const col={id:randomUUID(),name:body.name,metadata:body.metadata,dimension:null,rows:new Map()};collections.set(col.name,col);writes.push(["create",col.name]);return {body:publicCol(col)};}
+  if(req.method==="GET"&&parts.length===1){const col=collections.get(parts[0]);return col?{body:publicCol(col)}:{status:404};}
+  if(req.method==="DELETE"){deletions.push(parts[0]);throw Error("Unexpected deletion");}
+  const col=[...collections.values()].find(c=>c.id===parts[0]);assert(col);
+  if(req.method==="PUT"&&parts.length===1){assert.equal(col.rows.size,col.metadata.expectedCount);assert.equal(body.new_metadata.state,"complete");col.metadata=body.new_metadata;writes.push(["promote",col.name]);return {body:{}};}
+  if(req.method==="GET"&&parts[1]==="count")return {body:col.rows.size};
+  if(req.method==="POST"&&parts[1]==="upsert"){assert.equal(col.metadata.state,"building");for(let i=0;i<body.ids.length;i++){assert.equal(body.metadatas[i].ref,col.metadata.ref);assert(body.metadatas[i].path.startsWith(col.metadata.sourceSlug+"/"));col.rows.set(body.ids[i],{meta:body.metadatas[i],vector:body.embeddings[i].map(Math.fround)});}col.dimension=body.embeddings[0].length;writes.push(["upsert",col.name]);return {body:{}};}
+  if(req.method==="POST"&&parts[1]==="get"){assert(body.ids.length<=16);assert.deepEqual(body.include,["embeddings","metadatas"]);gets.push(col.name);const rows=[...col.rows.entries()].filter(([id])=>body.ids.includes(id)).reverse();return {body:{ids:rows.map(x=>x[0]),metadatas:rows.map(x=>x[1].meta),embeddings:rows.map(x=>x[1].vector)}};}
+  if(req.method==="POST"&&parts[1]==="query"){assert.equal(col.metadata.state,"complete");queries.push(col.metadata.sourceSlug);const rows=[...col.rows.values()].sort((a,b)=>b.vector.reduce((n,v,i)=>n+v*body.query_embeddings[0][i],0)-a.vector.reduce((n,v,i)=>n+v*body.query_embeddings[0][i],0)).slice(0,body.n_results);const foreign=col.metadata.sourceSlug==="primary"?"candidate":"primary";const result={body:{metadatas:[[{path:foreign+"/README.md",ref:col.metadata.ref,chunk:0},...rows.map(r=>r.meta)]]}};if(afterQuery)afterQuery(col);return result;}
+  throw Error("Unexpected fixture Chroma operation");
+ });
+ function publicCol(c){return {id:c.id,name:c.name,metadata:c.metadata,dimension:c.dimension};}
+ t.after(async()=>{await embedding.close();await chroma.close();});
+ return {collections,writes,queries,gets,embeds,deletions,embedding,chroma,setWrongEmbedding:v=>wrongEmbedding=v,setAfterQuery:v=>afterQuery=v};
+}
+async function fixture(t,mode="semantic-bge"){
+ const servicesFixture=await services(t),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-multivector-")),source=folder(base,"one/docs","Orchid primary documentation.\n"),candidate=folder(base,"two/docs","Cedar candidate documentation.\n"),runtime=path.join(base,"runtime");let ws;
+ t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
+ const answers=[source,"primary",runtime,String(await port()),"y","y"],installed=await installLocalWorkspace({sourceKind:"local-folder",ask:async()=>answers.shift(),write:()=>{},verifyAssets:()=>true});
+ const vector=mode==="semantic-bge"?{mode,url:servicesFixture.chroma.url,embeddingUrl:servicesFixture.embedding.url}:{mode,url:servicesFixture.chroma.url},config={...installed.config,vector};
+ // Explicit local service provisioning before first workspace binding. Only
+ // disposable synthetic loopback HTTP services are used in this suite.
+ fs.writeFileSync(installed.configFile,JSON.stringify(config,null,2)+"\n");
+ const start=async()=>{ws=await startLocalWorkspace(config,{requireInstallerConfig:true,schedulerEnabled:false});return ws;};
+ await start();const o=client(config.origin);await o.setup(installed.accessKey);const chat=(await body(await o.post("/auth/chats/create"))).chat;await ws.close();
+ const row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
+ return {...servicesFixture,base,source,candidate,runtime,config,configFile:installed.configFile,row,chatId:chat.id,start,close:async()=>ws.close()};
+}
+const index=(f,mode,extra={})=>indexSource({configFile:f.configFile,slug:f.row.slug,...terminal([mode]),...extra});
+const activate=f=>activateSource({configFile:f.configFile,slug:f.row.slug,...terminal()});
+const deactivate=f=>deactivateSource({configFile:f.configFile,slug:f.row.slug,...terminal()});
+async function available(o){return (await body(await o.post(PREFIX+"available"))).sources;}
+async function search(o,row,question="Cedar"){return o.post(PREFIX+"search",payload(row,{question}));}
+function collection(f,slug){return [...f.collections.values()].find(c=>c.metadata.sourceSlug===slug);}
+test("two-source semantic workspace: exact FTS-only candidate choice, explicit semantic mode publication, proof-bound selected search and isolated primary",options,async t=>{
+ const f=await fixture(t);assert.equal(f.collections.size,1);const initialWrites=f.writes.length;
+ const fts=await index(f,"fts-only");assert.equal(fts.indexMode,"fts-only");assert.equal(f.collections.size,1);assert.equal(f.writes.length,initialWrites);
+ await activate(f);await f.start();let o=client(f.config.origin);await o.login();assert.equal((await available(o))[0].indexMode,"fts-only");const before=f.queries.length,result=await body(await search(o,fts));assert.equal(result.result.retrievalStatus.vector,"unavailable");assert(result.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===fts.ref));assert.equal(f.queries.length,before);
+ const primary=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(primary.retrievalStatus.vector,"ready");assert(primary.citations.every(c=>c.path.startsWith("primary/")));await f.close();
+ await assert.rejects(()=>index(f,"semantic-bge"),/Deactivate/);await deactivate(f);
+ const semantic=await index(f,"semantic-bge");assert.equal(semantic.indexMode,"semantic-bge");assert.equal(semantic.indexStatus,"ready");assert.equal(f.collections.size,2);const primaryCollection=collection(f,"primary"),candidate=collection(f,"candidate");assert.notEqual(primaryCollection.name,candidate.name);assert.notEqual(primaryCollection.id,candidate.id);assert.equal(candidate.metadata.ref,semantic.ref);assert.equal(candidate.metadata.state,"complete");assert(candidate.rows.size>0);
+ const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"),{readOnly:true});try{const record=db.prepare("SELECT * FROM local_source_index_modes WHERE source_id=?").get(semantic.id),proof=JSON.parse(record.vector_proof_json);assert.equal(proof.slug,"candidate");assert.equal(proof.ref,semantic.ref);assert.equal(proof.snapshotDigest,candidate.metadata.snapshotDigest);assert.equal(proof.artifactDigest,artifactDigest);assert.equal(proof.count,candidate.rows.size);assert(!JSON.stringify(proof).includes(f.chroma.url));}finally{db.close();}
+ const writes=f.writes.length,embeds=f.embeds.length;
+ const corrupt=[...candidate.rows.values()][0],originalHash=corrupt.meta.chunkHash;corrupt.meta.chunkHash="d".repeat(64);await assert.rejects(()=>activate(f));assert.equal(f.writes.length,writes);corrupt.meta.chunkHash=originalHash;
+ await activate(f);assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);
+ await f.start();o=client(f.config.origin);await o.login();assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);assert.equal((await available(o))[0].indexMode,"semantic-bge");
+ const hybrid=await body(await search(o,semantic));assert.equal(hybrid.result.retrievalStatus.vector,"ready");assert.equal(hybrid.result.vectorMode,"semantic-bge-small-en-v1.5");assert(hybrid.result.citations.some(c=>c.channels.includes("vector")));assert(hybrid.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===semantic.ref));assert.equal(f.queries.at(-1),"candidate");
+ const selectedChat=(await body(await o.post(PREFIX+"chats/create",payload(semantic)))).chat;
+ const chatRequest=()=>payload(semantic,{chatId:selectedChat.id,requestId:randomUUID(),question:"Cedar",mode:"retrieval"});
+ const chatResult=await body(await o.post(PREFIX+"chat",chatRequest()));assert.equal(chatResult.source.sourceId,semantic.id);assert.equal(chatResult.retrievalStatus.vector,"ready");assert(chatResult.citations.some(c=>c.channels.includes("vector")));assert(chatResult.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===semantic.ref));
+ const page=await body(await o.post(PREFIX+"page",payload(semantic,{path:"candidate/README.md"})));assert.match(page.result.text,/Cedar/);
+ const digest=candidate.metadata.snapshotDigest;candidate.metadata.snapshotDigest="b".repeat(64);const queryCount=f.queries.length;assert.equal((await search(o,semantic)).status,503);assert.equal(f.queries.length,queryCount);assert.equal((await o.post(PREFIX+"chat",chatRequest())).status,503);assert.equal(f.queries.length,queryCount);assert.equal((await body(await o.post(PREFIX+"chats/get",payload(semantic,{id:selectedChat.id})))).turns.length,1);
+ const p=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(p.retrievalStatus.vector,"ready");assert(p.citations.every(c=>c.path.startsWith("primary/")));
+ candidate.metadata.snapshotDigest=digest;f.setAfterQuery(col=>{if(col===candidate)col.metadata.snapshotDigest="c".repeat(64);});assert.equal((await search(o,semantic)).status,503);f.setAfterQuery(null);candidate.metadata.snapshotDigest=digest;
+ assert.equal((await search(o,semantic)).status,200);await f.close();await deactivate(f);
+ const downgraded=await index(f,"fts-only");assert.equal(downgraded.indexMode,"fts-only");assert.equal(f.collections.size,2);assert.deepEqual(f.deletions,[]);await activate(f);
+ await f.start();o=client(f.config.origin);await o.login();const count=f.queries.length;assert.equal((await body(await search(o,downgraded))).result.retrievalStatus.vector,"unavailable");assert.equal(f.queries.length,count);await f.close();
+ assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);
+});
+test("interrupted vector mode publication is non-activatable until explicit exact proof retry; failed partial vector preserves FTS mode",options,async t=>{
+ const f=await fixture(t);
+ await assert.rejects(()=>index(f,"semantic-bge",{onPhase:name=>{if(name==="index-published")throw Error("fixture interrupted before proof");}}));
+ let row=(await listSources({configFile:f.configFile})).find(x=>x.slug==="candidate");assert.equal(row.indexStatus,"ready");assert.equal(row.indexMode,"unverified");assert.equal(f.collections.size,2);await assert.rejects(()=>activate(f),/mode proof required/);
+ const writes=f.writes.length,embeds=f.embeds.length;row=await index(f,"semantic-bge");assert.equal(row.indexMode,"semantic-bge");assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);
+ await activate(f);await f.start();const o=client(f.config.origin);await o.login();assert.equal((await search(o,row)).status,200);await f.close();
+ // A second disposable workspace with the same two sources tests a failed
+ // candidate vector build without destroying any complete collection.
+ const g=await fixture(t);const fts=await index(g,"fts-only");g.setWrongEmbedding(true);await assert.rejects(()=>index(g,"semantic-bge"));g.setWrongEmbedding(false);
+ const retained=(await listSources({configFile:g.configFile})).find(x=>x.slug==="candidate");assert.equal(retained.indexMode,fts.indexMode);assert.equal(retained.indexStatus,"ready");const partial=collection(g,"candidate");assert.equal(partial.metadata.state,"building");const before=g.writes.length;await assert.rejects(()=>index(g,"semantic-bge"));assert.equal(g.writes.length,before);assert.deepEqual(g.deletions,[]);
+ await activate(g);await g.start();const local=client(g.config.origin);await local.login();assert.equal((await body(await search(local,retained))).result.retrievalStatus.vector,"unavailable");await g.close();
+});
+test("read-only lexical proof validates source-derived vector bytes and same-ref distinct slugs; missing/foreign/tampered proofs never create",options,async t=>{
+ const f=await services(t),adapter=createPrivateChroma(f.chroma.url,{namespace:"pb-local-aaaaaaaaaaaaaaaa"}),ref="a".repeat(40),a=[{path:"one/README.md",content:"Same text"}],b=[{path:"two/README.md",content:"Same text"}];
+ await assert.rejects(()=>adapter.verifySnapshot("one",ref,a));assert.equal(f.collections.size,0);
+ await adapter.replace("one",ref,a);await adapter.replace("two",ref,b);const writes=f.writes.length,pa=await adapter.verifySnapshot("one",ref,a),pb=await adapter.verifySnapshot("two",ref,b);assert.notEqual(pa.collectionIdentityHash,pb.collectionIdentityHash);assert.notEqual(pa.snapshotDigest,pb.snapshotDigest);assert.equal(pa.ref,pb.ref);assert.equal(f.writes.length,writes);
+ await assert.rejects(()=>adapter.verifyProof("one",ref,pb));await assert.rejects(()=>adapter.verifySnapshot("one",ref,[{...a[0],content:"different"}]));assert.equal(f.writes.length,writes);
+ const result=await adapter.search("one","Same",ref,{proof:pa});assert.deepEqual(result,["one/README.md"]);
+ const col=collection(f,"one"),row=[...col.rows.values()][0],original=row.vector;row.vector=Array(256).fill(0);row.vector[0]=1;await assert.rejects(()=>adapter.verifySnapshot("one",ref,a),/lexical vector integrity/);row.vector=original;
+ const identity=col.id;col.id=randomUUID();await assert.rejects(()=>adapter.verifyProof("one",ref,pa));col.id=identity;assert.deepEqual(await adapter.verifyProof("one",ref,pa),pa);assert.deepEqual(f.deletions,[]);assert.equal(f.writes.length,writes);
+});
+
+test("configured lexical Chroma candidate serves proof-bound diagnostic vectors, never labeled semantic",options,async t=>{
+ const f=await fixture(t,"lexical-chroma"),row=await index(f,"lexical-chroma");assert.equal(row.indexMode,"lexical-chroma");assert.equal(f.collections.size,2);assert.equal(f.embeds.length,0);
+ await activate(f);await f.start();const o=client(f.config.origin);await o.login();assert.equal((await available(o))[0].indexMode,"lexical-chroma");const response=await body(await search(o,row));assert.equal(response.result.vectorMode,"lexical-hash (not semantic AI)");assert.equal(response.result.retrievalStatus.vector,"ready");assert(response.result.citations.some(c=>c.channels.includes("vector")));assert(response.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===row.ref));assert.equal(f.queries.at(-1),"candidate");assert.equal(f.embeds.length,0);await f.close();
+});
+
+const repin=(f,extra={})=>repinCandidate({configFile:f.configFile,slug:f.row.slug,...terminal(),...extra});
+function modeRecord(f,id){const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"),{readOnly:true});try{return db.prepare("SELECT * FROM local_source_index_modes WHERE source_id=?").get(id);}finally{db.close();}}
+test("same-mode semantic candidate refresh reuses verified prior chunks; tamper/failure retain previous exact proof and collection",options,async t=>{
+ const f=await fixture(t),old=await index(f,"semantic-bge");await activate(f);await f.start();let o=client(f.config.origin);await o.login();const chat=(await body(await o.post(PREFIX+"chats/create",payload(old)))).chat;await body(await o.post(PREFIX+"chat",payload(old,{chatId:chat.id,requestId:randomUUID(),question:"Cedar",mode:"retrieval"})));await f.close();await deactivate(f);
+ const oldCol=collection(f,"candidate"),oldProof=modeRecord(f,old.id),oldView=(await listSources({configFile:f.configFile})).find(x=>x.id===old.id);
+ fs.writeFileSync(path.join(f.candidate,"new.md"),"New maple documentation.");
+ const corrupt=oldCol.id;oldCol.id=randomUUID();const writes=f.writes.length;await assert.rejects(repin(f),/previous ready index/i);assert.equal(f.writes.length,writes);oldCol.id=corrupt;
+ const beforeEmbeds=f.embeds.flat().length;
+ // Real child process stops after committing the new vector proof journal, not
+ // the SQLite publication. Parent keeps synthetic loopback services alive.
+ const script="const {repinCandidate}=require("+JSON.stringify(path.join(__dirname,"../standalone/source-registry.js"))+");repinCandidate({configFile:process.argv[1],slug:'candidate',ask:async q=>q.match(/Type ([^:]+):/)[1],write:()=>{},onPhase:p=>{if(p==='vector-verified')process.exit(77)}}).catch(()=>process.exit(78));";
+ const child=spawn(process.execPath,["-e",script,f.configFile],{stdio:"ignore"});assert.equal((await once(child,"exit"))[0],77);
+ const oldWrites=f.writes.length,oldGets=f.gets.length;const recovered=await recoverCandidateRepin({configFile:f.configFile,...terminal()});assert.equal(recovered.ref,old.ref);assert.equal(f.writes.length,oldWrites);assert.equal(f.gets.length,oldGets);
+ const newCol=[...f.collections.values()].find(x=>x.metadata.sourceSlug==="candidate"&&x.metadata.ref!==old.ref);assert(newCol);assert.equal(newCol.metadata.state,"complete");assert.equal(newCol.metadata.reusedCount,1);assert.equal(newCol.metadata.embeddedCount,1);assert.equal(f.embeds.flat().length-beforeEmbeds,1);assert.equal(oldCol.metadata.state,"complete");
+ const newId=newCol.id;await assert.rejects(repin(f,{onPhase:p=>{if(p==="vector-verified")newCol.id=randomUUID();}}),/previous ready index/i);newCol.id=newId;
+ await assert.rejects(repin(f,{onPhase:p=>{if(p==="registry-written")throw Error("synthetic rollback");}}),/previous ready index/i);
+ assert.deepEqual(modeRecord(f,old.id),oldProof);assert.deepEqual((await listSources({configFile:f.configFile})).find(x=>x.id===old.id),oldView);
+ const writesBefore=f.writes.length,embedsBefore=f.embeds.length,result=await repin(f);assert.equal(result.ref,newCol.metadata.ref);assert.equal(result.source.indexMode,"semantic-bge");assert.equal(result.source.id,old.id);assert.equal(result.source.selectedAccess,"deactivated");assert.equal(f.writes.length,writesBefore);assert.equal(f.embeds.length,embedsBefore);assert.deepEqual(f.deletions,[]);
+ const newProof=modeRecord(f,old.id);assert.equal(newProof.source_ref,result.ref);assert.notEqual(newProof.source_proof,oldProof.source_proof);
+ await activate(f);await f.start();o=client(f.config.origin);await o.login();assert.equal((await search(o,old)).status,403);const newView=await body(await search(o,result.source));assert.equal(newView.result.retrievalStatus.vector,"ready");assert(newView.result.citations.every(c=>c.ref===result.ref&&c.path.startsWith("candidate/")));const stored=(await body(await o.post(PREFIX+"chats/get",payload(result.source,{id:chat.id})))).turns;assert.equal(stored.length,1);assert.equal(stored[0].sourceRef,old.ref);await f.close();
+ await deactivate(f);fs.writeFileSync(path.join(f.candidate,"new.md"),"Another changed maple chunk.");f.setWrongEmbedding(true);await assert.rejects(repin(f),/previous ready index/i);f.setWrongEmbedding(false);
+ const retained=(await listSources({configFile:f.configFile})).find(x=>x.id===old.id);assert.equal(retained.ref,result.ref);assert.equal(retained.indexStatus,"ready");assert.deepEqual(modeRecord(f,old.id),newProof);
+ const partial=[...f.collections.values()].find(x=>x.metadata.sourceSlug==="candidate"&&x.metadata.state==="building");assert(partial);const partialWrites=f.writes.length;await assert.rejects(repin(f),/previous ready index/i);assert.equal(f.writes.length,partialWrites);assert.deepEqual(f.deletions,[]);
+});
+test("FTS-only candidate refresh in configured semantic workspace does not contact vectors; lexical refresh keeps diagnostic proof",options,async t=>{
+ const f=await fixture(t),old=await index(f,"fts-only"),count=f.collections.size;fs.writeFileSync(path.join(f.candidate,"README.md"),"Revised Cedar.");
+ const r=await repin(f,{vectorRequest:async()=>assert.fail("FTS-only Chroma request"),embeddingRequest:async()=>assert.fail("FTS-only embedding request")});assert.equal(r.source.indexMode,"fts-only");assert.equal(r.source.id,old.id);assert.equal(f.collections.size,count);assert.equal(modeRecord(f,old.id).source_ref,r.ref);assert.equal(modeRecord(f,old.id).vector_proof_json,null);
+ const g=await fixture(t,"lexical-chroma"),lex=await index(g,"lexical-chroma");fs.writeFileSync(path.join(g.candidate,"README.md"),"Revised Cedar lexical.");const updated=await repin(g);assert.equal(updated.source.indexMode,"lexical-chroma");assert.equal(updated.source.id,lex.id);assert.equal(g.collections.size,3);assert.equal(g.embeds.length,0);assert.deepEqual(g.deletions,[]);await activate(g);await g.start();const o=client(g.config.origin);await o.login();assert.equal((await body(await search(o,updated.source))).result.retrievalStatus.vector,"ready");await g.close();
+});

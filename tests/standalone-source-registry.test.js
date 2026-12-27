@@ -1,12 +1,12 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync,spawn}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
 const PASSWORD="synthetic source registry password",options={skip:process.platform!=="linux"&&"Linux registry required"};
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function client(origin){let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}async function login(value,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return{post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login(PASSWORD);}};}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
 const git=(dir,...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
-const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
+const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN|ACTIVATE|DEACTIVATE|RECOVER) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
 async function makeFixture(t,sourceKind="local-folder"){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-registry-")),source=folder(base,"primary","Orchid original primary evidence.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
@@ -116,4 +116,62 @@ test("actual post-publication child crash retains lock but ready proof is derive
  await assert.rejects(()=>backupWorkspace({configFile:f.configFile,destination:path.join(f.base,"pending-backup"),...terminal()}),/candidate index failed verification/);
  assert(!fs.existsSync(lock));assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["crash-source","primary"]);
  await f.start();const o=client(f.config.origin);await o.login(PASSWORD);assert.notEqual((await o.post("/source/read",{path:"crash-source/README.md",ref:first.ref})).status,200);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:f.config.source.ref})).status,200);await f.close();
+});
+
+test("backup/restore preserves migrated source-scoped history UUIDs, revisions and separate chats; invalid history refused",options,async t=>{
+ const f=await makeFixture(t),primary=(await listSources({configFile:f.configFile}))[0],dir=folder(f.base,"history-candidate","Candidate scoped evidence.\n");await addFolder(f,dir,"history-candidate","Same label");const candidate=await index(f,"history-candidate");
+ const {createLocalSourceHistory,verifyLocalHistoryBindings}=require("../standalone/local-source-history"),{readLocalOwnerBinding}=require("../shared/local-owner-auth");
+ const ownerSubject=readLocalOwnerBinding({directory:f.runtime}).subject,workspaceIdentity=JSON.parse(fs.readFileSync(path.join(f.runtime,"workspace.json"))).identity,authority={ownerSubject,workspaceIdentity,primarySlug:primary.slug};
+ const owner={subject:ownerSubject,verified:true,role:"admin",clientId:"ai-brain",identityProvider:"local-owner",email:null};
+ const source=p=>({sourceId:p.id,slug:p.slug,ref:p.ref}),grant=(_identity,{sourceId,ref})=>[primary,candidate].map(source).find(p=>p.sourceId===sourceId&&p.ref===ref)||null;
+ // Synthetic authorized store fixture only: no runtime route activates a
+ // candidate here. Production authorization is a separate integration.
+ const open=db=>createLocalSourceHistory(db,{...authority,authorize:grant});
+ let db=database(f),candidateChatId,requestId=randomUUID();try{
+  const scoped=open(db),a=scoped.forSource(source(primary)),b=scoped.forSource(source(candidate));assert.equal(a.list(owner)[0].id,f.chatId);assert.equal(a.read(owner,f.chatId).turns[0].sourceRef,primary.ref);assert.deepEqual(b.list(owner),[]);
+  const chat=b.create(owner);candidateChatId=chat.id;b.append(owner,chat.id,requestId,"Candidate question","retrieval",{status:"retrieval-only",answer:null,citations:[{path:candidate.slug+"/README.md",ref:candidate.ref,title:"Fixture",excerpt:"Candidate evidence.",channels:["fts"]}],graph:[]});
+  assert(verifyLocalHistoryBindings(db,authority));db.prepare("UPDATE local_chat_source SET source_id=? WHERE chat_id=?").run(primary.id,candidateChatId);
+ }finally{db.close();}
+ await assert.rejects(()=>backupWorkspace({configFile:f.configFile,destination:path.join(f.base,"invalid-history"),...terminal()}),/source-scoped history failed verification/);
+ db=database(f);try{db.prepare("UPDATE local_chat_source SET source_id=? WHERE chat_id=?").run(candidate.id,candidateChatId);}finally{db.close();}
+ const backup=path.join(f.base,"history-backup"),restored=path.join(f.base,"history-restore");await backupWorkspace({configFile:f.configFile,destination:backup,...terminal()});
+ const output=await restoreWorkspace({backup,destination:restored,port:await port(),...terminal()});assert.equal(output.status,"restored");
+ db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{assert(verifyLocalHistoryBindings(db,authority));const scoped=open(db),a=scoped.forSource(source(primary)),b=scoped.forSource(source(candidate));assert.equal(a.list(owner)[0].id,f.chatId);assert.equal(b.list(owner)[0].id,candidateChatId);assert.equal(b.completed(owner,candidateChatId,requestId).result.citations[0].ref,candidate.ref);assert.throws(()=>a.read(owner,candidateChatId));}finally{db.close();}
+ const restoredConfig=JSON.parse(fs.readFileSync(output.configFile));await f.start(restoredConfig);const http=client(restoredConfig.origin);await http.login(PASSWORD);
+ const list=(await (await http.post("/auth/chats/list")).json()).chats;assert.deepEqual(list.map(c=>c.id),[f.chatId]);
+ for(const [route,body] of [["/auth/chats/get",{id:candidateChatId}],["/auth/chats/rename",{id:candidateChatId,title:"Cross-source"}],["/auth/chats/pin",{id:candidateChatId,pinned:true}],["/auth/chats/delete-turn",{id:candidateChatId,requestId}],["/auth/chats/delete",{id:candidateChatId}],["/search",{question:"Candidate question",mode:"retrieval",chatId:candidateChatId,requestId}]]){
+  assert.notEqual((await http.post(route,body)).status,200,route);
+ }
+ assert.notEqual((await http.post("/local/sources/chats/list",{sourceId:candidate.id,ref:candidate.ref})).status,200);
+ await f.close();db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{const scoped=open(db);assert.equal(scoped.forSource(source(candidate)).read(owner,candidateChatId).turns.length,1);}finally{db.close();}
+});
+
+test("candidate folder repin is atomic, approval scoped, preserves history and restores old ready index after transaction failure",options,async t=>{
+ const f=await makeFixture(t),dir=folder(f.base,"refresh","Cedar old evidence."),candidate=await addFolder(f,dir,"refresh");
+ await index(f,"refresh");await activateSource({configFile:f.configFile,slug:"refresh",...terminal()});
+ const repin=(extra={})=>repinCandidate({configFile:f.configFile,slug:"refresh",...terminal(),...extra});
+ fs.writeFileSync(path.join(dir,"README.md"),"Cedar revised evidence.");fs.writeFileSync(path.join(dir,"added.md"),"New evidence.");
+ await assert.rejects(repin(),/deactivate/);await deactivateSource({configFile:f.configFile,slug:"refresh",...terminal()});
+ const baseline=(await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id);
+ await assert.rejects(repin(terminal(["SCAN refresh","NO"])),/cancelled/);
+ await assert.rejects(repin({onPhase:phase=>{if(phase==="registry-written")throw Error("synthetic failure");}}),/previous ready index/);
+ assert.deepEqual((await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id),baseline);
+ const result=await repin();assert.equal(result.status,"published");assert.notEqual(result.ref,candidate.ref);assert.equal(result.source.id,candidate.id);assert.equal(result.source.selectedAccess,"deactivated");assert.deepEqual(result.counts,{added:1,modified:1,removed:0,renamed:0,unchanged:0});
+ await activateSource({configFile:f.configFile,slug:"refresh",...terminal()});await f.start();const o=client(f.config.origin);await o.login(PASSWORD);
+ const available=await(await o.post("/local/sources/available")).json();assert.equal(available.sources.find(x=>x.sourceId===candidate.id).ref,result.ref);
+ const history=await(await o.post("/auth/chats/get",{id:f.chatId})).json();assert.equal(history.turns.length,1);
+ const oldPage=await o.post("/local/sources/page",{sourceId:candidate.id,ref:candidate.ref,path:"refresh/README.md"});assert.notEqual(oldPage.status,200);
+ const newPage=await o.post("/local/sources/page",{sourceId:candidate.id,ref:result.ref,path:"refresh/README.md"});assert.equal(newPage.status,200);assert.match(JSON.stringify(await newPage.json()),/revised/);await f.close();
+});
+test("candidate Git refresh preserves branch, crash journal requires exact recovery and previous ready index",options,async t=>{
+ const f=await makeFixture(t),dir=folder(f.base,"git-refresh","Old evidence."),run=(...args)=>git(dir,...args);run("init","-q","-b","develop");run("config","user.name","Fixture");run("config","user.email","fixture@example.invalid");run("add",".");run("commit","-qm","old");
+ const candidate=await addSource({configFile:f.configFile,...terminal(["git",dir,"git-refresh","Git refresh","LOCAL"])});await index(f,candidate.slug);
+ fs.writeFileSync(path.join(dir,"README.md"),"New evidence.");run("add",".");run("commit","-qm","new");run("checkout","-qb","other");
+ await assert.rejects(repinCandidate({configFile:f.configFile,slug:candidate.slug,...terminal()}),/branch changed/);run("checkout","-q","develop");
+ const script="const {repinCandidate}=require("+JSON.stringify(path.join(__dirname,"../standalone/source-registry.js"))+");repinCandidate({configFile:process.argv[1],slug:'git-refresh',ask:async q=>q.match(/Type ([^:]+):/)[1],write:()=>{},onPhase:p=>{if(p==='registry-written')process.exit(77)}}).catch(()=>process.exit(78));";
+ const child=spawnSync(process.execPath,["-e",script,f.configFile],{encoding:"utf8"});assert.equal(child.status,77,child.stderr);
+ await assert.rejects(listSources({configFile:f.configFile}),/Stop the workspace/);
+ const recovered=await recoverCandidateRepin({configFile:f.configFile,...terminal()});assert.equal(recovered.ref,candidate.ref);
+ const preserved=(await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id);assert.equal(preserved.ref,candidate.ref);assert.equal(preserved.indexStatus,"ready");
+ const updated=await repinCandidate({configFile:f.configFile,slug:candidate.slug,...terminal()});assert.equal(updated.ref,run("rev-parse","HEAD"));assert.equal(updated.source.id,candidate.id);assert.equal(updated.source.branch,"develop");
 });
