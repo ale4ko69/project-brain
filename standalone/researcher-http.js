@@ -1,7 +1,7 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path"),{createPublicInfo}=require("../demo/public-info"),{canonicalSourcePath}=require("../shared/source-access-policy");
+const fs=require("node:fs"),path=require("node:path"),{createPublicInfo}=require("../runtime/public-info"),{canonicalSourcePath}=require("../shared/source-access-policy");
 const html=fs.readFileSync(path.join(__dirname,"ui-researcher.html"),"utf8"),script=fs.readFileSync(path.join(__dirname,"ui-researcher.js"),"utf8");
-const publicInfo=createPublicInfo(),PREFIX="/local/researcher/",actions=new Set(["status","enqueue","run","cancel","note","recover"]),TOKEN=/^[A-Za-z0-9_-]{43}$/;
+const publicInfo=createPublicInfo("production"),PREFIX="/local/researcher/",actions=new Set(["status","enqueue","run","cancel","note","recover"]),TOKEN=/^[A-Za-z0-9_-]{43}$/;
 function cookie(req,name){
  const raw=req.headers.cookie;if(typeof raw!=="string"||raw.length>4096)throw Error("Invalid cookie");
  const matches=raw.split(";").map(v=>v.trim()).filter(v=>v.startsWith(name+"="));
