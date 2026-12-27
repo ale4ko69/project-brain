@@ -1,20 +1,37 @@
 # Installation, configuration and operations
 
-Project Brain's current private demonstration has been verified on a dedicated Linux VM using Node 24, SQLite, a private Chroma service, and a CPU embedding worker. A complete public, reproducible installation is still being prepared. Do not execute the archived legacy application or point it at existing production data. A clean deployment will require a verified release manifest, supported runtime/dependencies, fresh storage, explicit auth and workload settings, private networking, and an administrator-approved model/provider configuration.
+The default `main` branch is a private standalone knowledge workspace. It uses Node.js 24 on supported POSIX systems, SQLite FTS5 and structural CodeGraph search. The separately hosted online demonstration uses the permanent `demo` branch, not a default local runtime or shared production target.
 
-See [configuration contract](configuration.md). Use the generic root [.env.example](../.env.example) as a configuration shape, not as active settings. Keep actual environment files, keys, DBs, auth endpoints, account identifiers, logs and backups outside version control. Ingress must be HTTPS, storage and embedding services private. Never run automatic AI or scanner jobs before deliberate configuration. Grouped offline tests cover owner isolation, quotas and grounded source retrieval; live checks require separate authorization.
+## First launch
 
-Before releasing, audit rights, third-party licenses, dependencies, secret scanning, and the exact file allowlist. Backup/restore of SQLite is already used for private updates; coordinated backup of all stores, retention, restore verification and a one-command clean setup remain planned. The demonstration is not a claim of complete production readiness.
+From a trusted, clean checkout, run one interactive command in a private terminal:
+
+```sh
+npm run setup:local
+# or, for an approved Linux documentation folder:
+npm run setup:folder
+```
+
+Review and approve the exact source and revision, a new private runtime directory and a free loopback port. The installer verifies pinned browser assets and requests permission before downloading them. Copy the one-time owner key privately, open the printed loopback address, choose a permanent password, and sign in again. Never capture bootstrap credentials in shared logs. Restart from the same saved owner-only configuration:
+
+```sh
+npm start -- /absolute/private/project-brain-runtime/config.json
+```
+
+For setup, documented vector modes, recovery, registry and explicit workload configuration, see the [local workspace guide](../standalone/README.md) and [configuration contract](configuration.md). Do not expose the loopback runtime via a public reverse proxy or tunnel. No provider credentials, separate Chroma or model service, or paid AI request is necessary for the default retrieval-only setup.
 
 ## Browser asset installation
 
-The source checkout retains original license texts, not prebuilt/minified browser libraries. From the project root, run `node tools/vendor/vendor-install.mjs --root .` (or `npm run vendor:install`) using Node 24 on the intended Linux host. The installer retrieves only the exact version-pinned files in the manifest, verifies SHA-256 and size before publishing each asset, and never overwrites a mismatched file or executes a downloaded asset. Run `npm run vendor:verify` after installation; the offline installer test is `npm run vendor:test`. Browser assets must be installed before running the full application test suite or using the UI. No actual private runtime configuration is included. See [vendor installer](../tools/vendor/README.md) and [third-party notices](third-party.md).
+The source checkout retains original license texts, not prebuilt/minified browser libraries. Run `npm run vendor:install` to retrieve only the exact version-pinned manifest files with verified SHA-256 and size; a mismatched file is never overwritten. Verify them with `npm run vendor:verify`. The offline installer test is `npm run vendor:test`. Browser assets must be verified before the UI and grouped application tests. Do not redistribute installed model weights or binaries indiscriminately; read the [third-party notices](third-party.md) and the [vendor installer](../tools/vendor/README.md).
 
+## Retrieval, workloads and recovery
 
-## Retrieval and workload safety
+The knowledge request has a 15-second retrieval deadline and cancellation is propagated to the private vector and embedding HTTP clients when configured. Client disconnect stops follow-on work; an already-running ONNX kernel in the separately provisioned bounded worker may still finish. A configured vector service failure is explicitly reported rather than silently switching to another vector mode. The local owner configures each AI workload's provider and limits independently. Retrieval does not dispatch a model; optional Chat/Researcher requests are bounded by their configured model and quota policy, with no automatic provider fallback or retry. Recognizable credential shapes are rejected before retrieval/model/history, but this is not comprehensive secret detection: never submit private credentials.
 
-The separately hosted demonstration limits retrieval independently of daily AI request/token quotas: 10 knowledge-search admissions per verified subject and 20 for the deployment per minute. This includes retrieval-only questions and any actual retrieval for AI answers or explicitly enabled fallback. Exhausted AI quota is checked before expensive retrieval; if evidence fallback is not enabled, no retrieval or model call is started. A retrieval limit returns 429 and a Retry-After value. These per-process admission limits apply only to the hosted demo profile, not private local-owner workspaces, and are not a distributed rate-limit contract. Local owner-configured AI workload limits and shared concurrency/deadline safeguards remain active.
+Workload reservations remain charged to request/token bounds even if a provider returns no usage. On supported Linux single-host deployment, owner lease recovery requires verified dead process identity; alive, inaccessible or ambiguous owners are not abandoned. Do not share one private runtime database between machine clones, containers or independent processes.
 
-The knowledge request has a 15-second retrieval deadline and cancellation is propagated to private Chroma and the embedding HTTP client. Client disconnect stops follow-on work; an already-running ONNX kernel in the separate bounded single-batch worker may still complete. AI requests have a bounded application deadline and provider timeout. Recognizable credential shapes (such as API keys, long Bearer/JWT tokens, explicit OTP codes or password assignments) are rejected before retrieval/model/history, but this is not a comprehensive secret detector: do not submit secrets or private credentials.
+An explicitly approved source index is published atomically, with previous checkpoints preserved on failure. Use the existing stopped-workspace recovery/repin commands rather than changing private identities or forcibly deleting uncertain locks. Additional sources have exact independent pins and explicit activation. Follow the [local workspace guide](../standalone/README.md) for current supported scope; a stopped vector-disabled workspace can be backed up and restored to a new private directory with verified manifests and copied dispatch authority disabled. Portable vector collection backups and Windows ACL support are not yet established.
 
-Workload reservations remain charged to the daily request/token bounds even if the provider returns no usage. On a supported Linux single-host deployment, a separate owner lease records the service UID, hashed local machine and boot identity, PID namespace/start time. Recovery marks a reserved attempt failed with unknown actual usage only when the original process is demonstrably dead (or the same host rebooted); active, inaccessible or ambiguous owners are not abandoned. Use the same service UID and PID namespace; do not share this SQLite database across hosts, machine clones or independent containers. A legacy reservation without an owner lease remains blocked and needs operator investigation and a verified exclusive maintenance procedure; do not delete the row or refund uncertain spend. No automatic model retry is provided.
+## Release staging
+
+Use the [release staging guide](../tools/release/README.md) for the exact reviewed branch, source SHA, external file allowlist and separate target configuration. Production staging does not activate any service. Verify rights, license/notice inventory, dependencies, secret exclusion and source closure before publication. Keep actual environment, credentials, databases, source data and backups private. Do not use a public demo deployment as the target for a private workspace.
