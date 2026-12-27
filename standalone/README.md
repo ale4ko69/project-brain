@@ -1,10 +1,10 @@
 # Project Brain: initial private local workspace
-This is a **working single-owner, single approved Git source, retrieval-first entrypoint** for POSIX systems (Linux or a verified POSIX VM). It is not the hosted demonstration and never contacts hosted authentication. It contacts an AI provider only after the owner explicitly configures Chat and selects AI answer. The temporary local owner key is used only to establish a permanent owner password. The UI uses the ordinary Project Brain shell, private chat history and source viewer.
+This is a **working single-owner, single approved Git or documentation-folder source, retrieval-first entrypoint** for POSIX systems (Linux or a verified POSIX VM). It is not the hosted demonstration and never contacts hosted authentication. It contacts an AI provider only after the owner explicitly configures Chat and selects AI answer. The temporary local owner key is used only to establish a permanent owner password. The UI uses the ordinary Project Brain shell, private chat history and source viewer.
 
 ## Installation and first launch
-Prerequisites: Node.js 24, npm, Git, a clean local Git checkout you are authorized to index, and private owner-controlled POSIX storage. No paid APIs are needed. Browser assets are pinned and verified; the installer downloads only documented third-party browser dependencies.
+Prerequisites: Node.js 24, npm, private owner-controlled POSIX storage, plus a clean Git checkout and Git for Git mode, or a specifically approved non-confidential documentation folder on Linux for folder mode. No paid APIs are needed. Browser assets are pinned and verified; the installer downloads only documented third-party browser dependencies.
 
-From a trusted Project Brain `main` checkout, run the supported interactive first-run command:
+From a trusted Project Brain `main` checkout, run the supported interactive first-run command for a Git source:
 
 ```sh
 npm run setup:local
@@ -18,6 +18,20 @@ The installer asks for these settings:
 4. Loopback port (8080 by default). It refuses an occupied or invalid port.
 5. Permission to download pinned browser assets if verification shows they are missing or invalid.
 
+### Alternative: one local documentation-folder source (Linux)
+
+If you have documentation, text or code in an ordinary directory rather than a Git checkout, use the separate supported first-run command:
+
+```sh
+npm run setup:folder
+```
+
+The operator selects one canonical absolute non-confidential folder, a stable unique slug (suggested from its basename), a **new** private runtime outside it and Project Brain, and the loopback port. The installer asks first for approval to **read that exact folder**, then calculates the candidate's 64-character content SHA-256 and displays its included/excluded file counts. It asks for approval of that exact revision before creating anything. Pinned browser assets are verified separately, and the candidate and folder identity are checked again after prompts/downloads before any runtime is written. No Git repository or external AI/provider is required for this mode.
+
+Choose either Git or folder mode for one new workspace, not both. Folder setup saves an owner-only config with `kind: "local-folder"`, `folderDir`, `sourceRoot`, the approved content `ref` and private inode/device `expectedBinding`. Do not make up the revision/binding or copy it from another folder. The saved identity remains stable across restarts. Search, citations, history and optional SDK/CLI/MCP read-only grants refer to that exact captured indexed revision. Hidden/private/credential-like files and links are excluded by the [folder loader policy](../docs/local-folder-source.md); this is not comprehensive DLP. Do not approve a confidential folder.
+
+Restart with the same saved `npm start -- <private-config>` command described below. Edits made after the workspace starts do not change its indexed snapshot or allow live file reads. If the included folder content changes before the next restart, startup refuses the unapproved revision **before touching the index**; restoring the exact approved content permits restart. A replaced folder root/binding is also refused, and changing a binding does not reassign the existing runtime. An explicit incremental candidate approval/repinning workflow is separate future work; no automatic reindex, folder repin or arbitrary HTTP source registration is enabled by this setup.
+
 The installer preflights the source, port and assets before writing anything. It creates an owner-only runtime (0700), private `config.json` (0600), and the owner identity record containing a hashed temporary key, never its plaintext. It prints the bootstrap key **once in the interactive terminal** and starts the workspace. Do not capture or share terminal output containing the key.
 
 Open the printed `http://127.0.0.1:<port>` address on the same computer. Enter the temporary owner key, choose and confirm a 15–128-character password, and sign in again with that password. Ordinary workspace actions are unavailable until password setup completes. The bootstrap key and its session are invalidated after setup. No email, hosted authentication or paid AI calls are used.
@@ -30,9 +44,9 @@ npm start -- /absolute/private/project-brain-runtime/config.json
 
 The existing `npm run start:local -- <config>` is an equivalent explicit alias. The hosted demo startup and indexing commands are not supported installation commands on `main`.
 
-A verified clean commit snapshot is reconciled on each launch; an already published identical snapshot is reused after integrity checks. Search and code graph produce citations to the approved snapshot; click a citation to inspect the file. Chat history persists across restarts, and cannot be repurposed for another source or owner. Sessions expire and are invalidated by restart. This service rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
+A verified pinned source snapshot (clean Git commit or approved folder content revision) is reconciled on each launch; an already published identical snapshot is reused after integrity checks. Search and code graph produce citations to the approved snapshot; click a citation to inspect the file. Chat history persists across restarts, and cannot be repurposed for another source or owner. Sessions expire and are invalidated by restart. This service rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
 
-For advanced operators the lower-level command `node standalone/index.js init <new-private-runtime-dir>` still creates an owner identity without a config. The config contract is illustrated below. Use exactly the full commit hash, canonical paths, and an owner-controlled file. `expectedOrigin: null` explicitly approves a local repository without a remote identity check; alternatively set its exact credential-free HTTPS origin.
+For advanced Git operators the lower-level command `node standalone/index.js init <new-private-runtime-dir>` still creates an owner identity without a config. The config contract is illustrated below. Use exactly the full commit hash, canonical paths, and an owner-controlled file. `expectedOrigin: null` explicitly approves a local repository without a remote identity check; alternatively set its exact credential-free HTTPS origin.
 
 ```json
 {
@@ -131,9 +145,9 @@ Project Settings reports observed vector service/index health and the expected m
 
 ## Project Settings
 
-After signing in with the durable local owner password, open **Settings → Project Settings** in the chat header or visit `/settings`. Temporary-key sessions cannot open or modify this page. The page displays the approved source, pinned revision, index and vector status, password change and local recovery instructions, and independent Chat and Researcher configuration.
+After signing in with the durable local owner password, open **Settings → Project Settings** in the chat header or visit `/settings`. Temporary-key sessions cannot open or modify this page. The page displays the approved source kind (Git commit or local documentation folder), slug, pinned revision, index and vector status without exposing local paths or private binding, password change and local recovery instructions, and independent Chat and Researcher configuration.
 
-For either workload, save or disable the provider, exact model identifier, exact chat-completions endpoint, local credential source, timeout, request limits, and input/output/daily token budgets. Chat becomes available when its explicit saved configuration, local credential and pinned source are ready; Researcher execution is not enabled yet. Saving a configuration does not contact the endpoint, verify provider credentials remotely, or incur charges. A locally present credential is not proof that a provider accepts it. Retrieval is the default; select AI answer explicitly to make a provider request. Each request uses only authorized evidence from the pinned source and the configured owner/deployment request and token limits, without demo quotas or silent fallback. Chat returns a complete grounded JSON response rather than streaming partial sections. Provider failure, quota exhaustion, revoked credentials, or changed configuration/source withholds the answer without saving a partial result.
+For either workload, save or disable the provider, exact model identifier, exact chat-completions endpoint, local credential source, timeout, request limits, and input/output/daily token budgets. Chat becomes available when its explicit saved configuration, local credential and pinned source are ready; Researcher supports explicitly queued and run manual file jobs using an independently configured provider and budget. The local Researcher lifecycle is verified with synthetic provider responses; live external provider acceptance and automatic scheduling are not verified/enabled. Saving a configuration does not contact the endpoint, verify provider credentials remotely, or incur charges. A locally present credential is not proof that a provider accepts it. Retrieval is the default; select AI answer explicitly to make a provider request. Each request uses only authorized evidence from the pinned source and the configured owner/deployment request and token limits, without demo quotas or silent fallback. Chat returns a complete grounded JSON response rather than streaming partial sections. Provider failure, quota exhaustion, revoked credentials, or changed configuration/source withholds the answer without saving a partial result.
 
 Choose one credential source per workload:
 
@@ -145,15 +159,15 @@ The UI never accepts, renders, or returns provider secrets. A missing or invalid
 To change the local owner password, enter the current password, choose and confirm the new password from Project Settings. A successful change revokes existing sessions and requires a new sign-in. Use the explicit operator recovery command below if the current password is lost.
 
 ## Scope and recovery
-- The source must be clean, explicitly approved, inside its configured source root, and checked out at the exact full ref. The loader reads supported committed files, never executes project code or reads ignored/untracked files.
-- Changing the source identity, owner or vector configuration requires a separate new private runtime. A new revision of the same source can be pinned explicitly on the next launch; old historical citations keep their former ref and cannot open a different snapshot.
-- This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-first. No hosted demo invitations, Researcher execution, organization administration, or external MCP endpoints are enabled here. Chat AI is opt-in and independently configured. Those are separate restoration stages.
+- Git mode requires a clean approved checkout at its exact full commit ref, and reads only supported committed files. Folder mode requires the exact approved local content revision and persistent binding, uses the conservative local-folder filter, and does not follow links. Neither executes source code.
+- Changing the source identity, owner or vector configuration requires a separate new private runtime. A new Git revision can be pinned explicitly on the next launch. The initial folder mode does not silently repin changed content; explicit folder revision publication remains a separate workflow. Old historical citations keep their former ref and cannot open a different snapshot.
+- This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-first. No hosted demo invitations, automatic Researcher scheduling, organization administration, or external MCP endpoints are enabled here. Chat AI and manual Researcher execution are opt-in and independently configured; actual external providers must be verified separately. Those are separate restoration stages.
 - Normal shutdown uses Ctrl+C and releases the runtime lock. An interrupted/crashed index may leave a lock, pending local build or legacy pending checkpoint. Do not delete them automatically; first verify the process is stopped and preserve the private database. Index/lock recovery tooling is a separate task.
 - If the temporary key is lost or the password needs resetting, stop the workspace, then run `npm run recover:local -- /absolute/private/project-brain-runtime` in a private terminal and type `RESET` when asked. It generates a new temporary key, revokes old credentials, and preserves the owner identity and history. Restart using the saved config and choose a new password. It refuses recovery while the workspace lock exists. Do not delete a lock automatically.
 - Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.
 
 ## Verification
-Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. Run `node --test tests/local-atomic-index.test.js` for real SQLite transaction-failure injection, prior snapshot preservation, file-manifest change detection, same-ref reuse and build-lease isolation. These fixtures do not prove a live external Chroma installation or BGE inference.
+Run `node --test tests/standalone.test.js tests/standalone-folder.test.js` after verifying the pinned browser assets. The folder suite exercises operator approval, refusal on changed content or root identity, actual local HTTP retrieval/citations, read-only settings metadata, and restart history with disposable synthetic folders. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. Run `node --test tests/local-atomic-index.test.js` for real SQLite transaction-failure injection, prior snapshot preservation, file-manifest change detection, same-ref reuse and build-lease isolation. These fixtures, including the atomic-index baseline PR #57 and local-folder onboarding tests, do not prove a live external Chroma installation, BGE inference, paid-provider acceptance or hosted release. The Node.js 24/POSIX installer is tested; a complete backup/restore workflow remains pending.
 
 ## Optional read-only integrations
 
@@ -210,4 +224,4 @@ Select an approved indexed file, queue it (no model call), then explicitly
 acknowledge the possible cost and Run. Review the durable job stage or cancel
 a running job; completed notes are private generated artifacts with source
 citations, not updates to the approved source index. Nothing is automatically
-scheduled or rerun after restart. See [Researcher](../docs/researcher.md).
+scheduled or rerun after restart. Manual execution is verified with synthetic provider responses, not a live paid provider. See [Researcher](../docs/researcher.md).

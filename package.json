@@ -13,6 +13,7 @@
     "start": "node standalone/index.js serve",
     "start:local": "node standalone/index.js serve",
     "setup:local": "node standalone/index.js setup",
+    "setup:folder": "node standalone/index.js setup-folder",
     "recover:local": "node standalone/index.js recover",
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",

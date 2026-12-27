@@ -15,6 +15,7 @@ const proc=fd=>`/proc/self/fd/${fd}`;
 const child=(fd,name)=>path.join(proc(fd),name);
 const signature=stat=>[stat.dev,stat.ino,stat.mode,stat.nlink,stat.uid,stat.gid,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(":");
 const same=(a,b)=>signature(a)===signature(b);
+const sameDirectoryIdentity=(a,b)=>a.isDirectory()&&b.isDirectory()&&!a.isSymbolicLink()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino;
 const changed=()=>Error("Approved folder changed during scan; no snapshot returned");
 function bounded(value,min,max){return Number.isSafeInteger(value)&&value>=min&&value<=max;}
 function canonicalAbsolute(value){return typeof value==="string"&&value.length<=4096&&!/[\x00-\x1f\x7f]/.test(value)&&path.isAbsolute(value)&&path.resolve(value)===value&&path.parse(value).root!==value;}
@@ -33,7 +34,12 @@ function bindingFor(root,folder){return Object.freeze({rootDevice:String(root.de
 function mountId(fd){const match=/^mnt_id:\s*(\d+)$/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`,"utf8"));if(!match)throw Error("Safe local directory traversal unavailable");return match[1];}
 function openDirectory(parent,name,expected){
  const before=fs.lstatSync(child(parent,name),{bigint:true});if(!before.isDirectory()||before.isSymbolicLink()||expected&&!same(before,expected))throw changed();
- const fd=fs.openSync(child(parent,name),DIR_FLAGS);try{const after=fs.fstatSync(fd,{bigint:true});if(!same(before,after))throw changed();return fd;}catch(error){fs.closeSync(fd);throw error;}
+ const fd=fs.openSync(child(parent,name),DIR_FLAGS);try{const after=fs.fstatSync(fd,{bigint:true});
+  // Canonical ancestors may contain unrelated changing siblings (e.g. /tmp).
+  // Identity/type + O_NOFOLLOW are sufficient there; their mutable timestamps
+  // or directory size are not source evidence. Actual scanned descendants
+  // supply an expected entry stat and still require the full signature.
+  if(!sameDirectoryIdentity(before,after)||(expected&&!same(before,after)))throw changed();return fd;}catch(error){fs.closeSync(fd);throw error;}
 }
 // Walk canonical absolute paths from an opened filesystem root, then use only
 // descriptor-relative operations. Every ancestor is O_NOFOLLOW. Linux procfs
