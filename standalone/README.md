@@ -82,3 +82,7 @@ To change the local owner password, enter the current password, choose and confi
 
 ## Verification
 Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. The Chroma fixture does not prove a live external Chroma installation.
+
+## Optional read-only integrations
+
+A durable owner may explicitly enable a scoped local machine credential for the CLI, SDK or installed Chrome extension. This is independent of browser login and uses the same exact loopback listener only. Install the locked optional API schema dependency and follow the [verified standalone API activation and grant-management guide](../api/README.md#verified-standalone-loopback-activation). No API grants are created automatically; hosted demo and remote network access remain disabled. Ordinary local UI setup does not require this optional dependency.

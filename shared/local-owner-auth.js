@@ -209,7 +209,10 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),m
   return Object.freeze({subject:state.subject,generation:state.generation,email:state.email||null});
  }
  async function logout({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);const {id}=verifiedSession(sessionId,true,csrf);sessions.delete(id);return {cookie:cookie(cookieName,"",0)};}
+ // Internal machine-credential authority only: no generation secret crosses HTTP.
+ function currentApiGrantOwner(){const state=readLocalOwnerBinding({directory:dir});if(!state.passwordConfigured)throw deny();return Object.freeze({subject:state.subject,generationProof:hash("api-grant-owner",state.generation)});}
+ function apiGrantOwner({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);const current=verifiedSession(sessionId,true,csrf);if(current.state.version!==3||current.kind!=="password")throw deny();return Object.freeze({subject:current.state.subject,generationProof:hash("api-grant-owner",current.state.generation)});}
  const otp=mailTransport===null?null:createLocalOwnerOtp({mailTransport,clock,sameOrigin,cookieName:COOKIE+"-otp-"+port,readOwner:()=>readOwner(dir),issueSession});
- return Object.freeze({method:METHOD,cookieName,checkRequest,status,login,loginPassword,setupPassword,changePassword,resume,authenticate,verifyPasswordSession,logout,getAdminSubject:()=>readOwner(dir).subject,...(otp?{otp}: {})});
+ return Object.freeze({method:METHOD,cookieName,checkRequest,status,login,loginPassword,setupPassword,changePassword,resume,authenticate,verifyPasswordSession,logout,apiGrantOwner,currentApiGrantOwner,getAdminSubject:()=>readOwner(dir).subject,...(otp?{otp}: {})});
 }
 module.exports={readLocalOwnerBinding,initializeLocalOwner,rotateLocalOwnerKey,resetLocalOwnerPassword,configureLocalOwnerEmail,createLocalOwnerAuth,LOCAL_OWNER_METHOD:METHOD,LOCAL_OWNER_PASSWORD_METHOD:PASSWORD_METHOD,LOCAL_OWNER_COOKIE:COOKIE};
