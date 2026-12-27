@@ -8,7 +8,7 @@ const project = path.resolve(__dirname, "..");
 const version = require("../package.json").version;
 const placeholder = '<div class="db-release-version" id="deployedVersion" hidden aria-label="Deployed version"></div>';
 
-const sharedFiles=["package.json","runtime/http-handler.js","runtime/public-info.js","demo/ui-chat.html","demo/ui-chat.js"];
+const sharedFiles=["package.json","runtime/http-handler.js","runtime/public-info.js","ui/ui-chat.html","ui/assets/ui-chat.js"];
 const profileFiles={
   production:["standalone/index.js","standalone/ui.js","standalone/ui-login.html","standalone/ui-login.js","standalone/ui-password-setup.html","standalone/ui-password-setup.js"],
   demo:["demo/index.js","demo/retrieval-admission.js","demo/ui-login.html","demo/ui-login.js"]

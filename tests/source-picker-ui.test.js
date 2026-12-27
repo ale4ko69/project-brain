@@ -1,13 +1,13 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
-const {normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult,readChatResponse,savedTurn,displayCitation}=require("../demo/ui-chat");
+const {normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult,readChatResponse,savedTurn,displayCitation}=require("../ui/assets/ui-chat");
 const {renderChat}=require("../standalone/ui");
-const code=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.js"),"utf8");
+const code=fs.readFileSync(path.join(__dirname,"../ui/assets/ui-chat.js"),"utf8");
 const sourceUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,sourceRef=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const uuid=c=>c.repeat(8)+"-"+c.repeat(4)+"-"+c.repeat(4)+"-"+c.repeat(4)+"-"+c.repeat(12);
 const a={sourceId:uuid("a"),slug:"primary",ref:"a".repeat(40),label:"Shared",kind:"git",branch:"main",branchState:"branch",indexMode:"semantic-bge",primary:true},b={sourceId:uuid("b"),slug:"candidate",ref:"b".repeat(40),label:"Shared",kind:"git",branch:"develop",branchState:"branch",indexMode:"fts-only",primary:false};
 test("existing Shoelace source ComboBox appears only in local render; exact branch names and source revisions are validated",()=>{
- const html=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.html"),"utf8"),local=renderChat(html,"primary","disabled");
+ const html=fs.readFileSync(path.join(__dirname,"../ui/ui-chat.html"),"utf8"),local=renderChat(html,"primary","disabled");
  assert(!html.includes("localSourcePicker"));assert.match(local,/<sl-select id="localSourcePicker"[^>]*disabled/);assert.match(local,/id="localSourcePickerWrap"[^>]*hidden/);assert(!local.includes('<select id="localSourcePicker"'));
  const values=normalizeSourceOptions([a,b]);assert.equal(sourceLabel(values[0]),"Shared (primary) · main");assert.equal(sourceLabel(values[1]),"Shared (candidate) · develop");
  for(const value of [{...a,branch:null,branchState:"unknown"},{...a,branch:null,branchState:"detached"},{...a,kind:"local-folder",branch:null,branchState:"not-applicable"}])assert(sourceLabel(normalizeSourceOptions([value])[0]).length>0);
