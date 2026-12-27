@@ -245,6 +245,24 @@ async function indexSource({configFile,slug,ask,write,onPhase=()=>{},vectorReque
   write("Verified isolated candidate index ready in "+modeLabel(mode)+" mode. Activate separately if desired.");return publicRow(db,row,authority);
  });
 }
+async function renameSource({configFile,slug,ask,write}={}){
+ requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
+ return withRegistry(configFile,async({db,authority,current})=>{
+  const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state==="disabled")throw fail("Only an existing non-disabled source may be renamed");
+  const answer=await ask("New non-sensitive display label (1–80 characters): ");
+  if(typeof answer!=="string")throw fail("Choose a non-sensitive display label of 1–80 characters");
+  const next=label(answer.trim().normalize("NFC"));
+  if(next===row.display_label){current();return publicRow(db,row,authority);}
+  write("Change display label for "+slug+" from "+JSON.stringify(row.display_label)+" to "+JSON.stringify(next)+". Permanent source identity, exact revision, index, history and access are unchanged.");
+  if(await ask("Approve this display label only? Type RENAME "+slug+": ")!=="RENAME "+slug)throw fail("Rename cancelled; source unchanged");
+  current();tx(db,()=>{
+   const fresh=allRows(db).find(r=>r.id===row.id);if(!equal(fresh,row))throw fail("Registry changed after approval");
+   if(db.prepare("UPDATE local_source_registry SET display_label=?,updated_at=? WHERE id=? AND slug=? AND state=? AND display_label=? AND updated_at=?").run(next,Date.now(),row.id,slug,row.state,row.display_label,row.updated_at).changes!==1)throw fail("Registry changed after approval");
+  });
+  write("Display label updated; source identity and access unchanged.");
+  return publicRow(db,allRows(db).find(r=>r.id===row.id),authority);
+ });
+}
 async function disableSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
  return withRegistry(configFile,async({db,authority,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row,authority);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");revokeActivation(db,row.id);});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id),authority);});
@@ -353,9 +371,9 @@ function readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespa
  return {registryStatus:registered?"initialized":"not-initialized",workspaceVectorMode:modeLabel(config.vector.mode),mutationMode:"stopped-terminal-only",selectedAvailability:"not-checked",sources:[{...primary,...indexDetails(primary.slug,primary.ref,primary.indexStatus)},...candidates]};
 }
 async function main(){
- process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate"].includes(op)||["disable","index","activate","deactivate"].includes(op)&&!slug||!["disable","index","activate","deactivate"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable -- <config.json> <slug>");
+ process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate","rename"].includes(op)||["disable","index","activate","deactivate","rename"].includes(op)&&!slug||!["disable","index","activate","deactivate","rename"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable/rename -- <config.json> <slug>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:m=>process.stdout.write(m+"\n")};
- try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
+ try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
