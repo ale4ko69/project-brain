@@ -187,3 +187,30 @@ test("fixed hosted administrator adapter rejects non-admin, changed identity, an
  const hosted=require("../demo").createHandler({auth:adapter,knowledge:{},adminApi,hostedAdmissionRoutes:null});
  let status;await hosted({method:"POST",url:"/auth/admin/dashboard",headers:{}},{setHeader(){},writeHead(code){status=code;},end(){}});assert.equal(status,200);
 });
+
+test("hosted authenticated chat displays one fixed approved source and authorized ready revision only",async()=>{
+ const {createHandler}=require("../demo");
+ let role="demo",granted=true,state="ready",revision="a".repeat(40),checks=0;
+ const auth={method:"email-otp",resume:async({sessionId})=>{if(sessionId!=="S".repeat(43))throw Error("denied");return {identity:{verified:true,role,subject:"fixture",email:"fixture@example.invalid"}};},authenticate:async()=>({verified:true,role,subject:"fixture"})};
+ const knowledge={checkpoint:{get(slug){assert.equal(slug,"ai-agent-fabric");checks++;return {state,ref:revision,privatePath:"/private/fixture"};}}};
+ const sourcePolicy={proof(identity,slug){assert.equal(identity.role,role);assert.equal(slug,"ai-agent-fabric");return granted?1:null;}};
+ const handler=createHandler({auth,knowledge,sourcePolicy,sourceSlug:"forged-override"});
+ const call=async(url,{session=true,method="GET"}={})=>{
+  let status,body;const headers={};
+  await handler({method,url,headers:session?{cookie:"__Host-ai-brain-session="+"S".repeat(43)}:{},async *[Symbol.asyncIterator](){yield "{}";}},{setHeader(k,v){headers[k]=v;},writeHead(code,values){status=code;Object.assign(headers,values);},end(value){body=value;}});
+  return {status,body,headers};
+ };
+ const assertFixed=html=>{
+  assert.match(html,/<sl-select id="hostedSourcePicker"[^>]* disabled><sl-option value="fabric">AI Agent Fabric<\/sl-option><\/sl-select>/);
+  assert(!html.includes('id="localSourcePicker"'));
+  assert(!html.includes("forged-override"));
+  assert(!html.includes("/private/fixture"));
+ };
+ const login=await call("/",{session:false});assert(!login.body.includes('id="hostedSourcePicker"'));assert.equal(checks,0);
+ for(const r of ["demo","admin"]){role=r;const chat=await call("/");assert.equal(chat.status,200);assertFixed(chat.body);assert(chat.body.includes("Pinned revision: "+revision));}
+ revision="b".repeat(64);const refreshed=await call("/preview");assertFixed(refreshed.body);assert(refreshed.body.includes("Pinned revision: "+revision));
+ granted=false;const denied=await call("/");assertFixed(denied.body);assert(denied.body.includes("Pinned revision unavailable"));assert(!denied.body.includes(revision));assert.equal(checks,3);
+ granted=true;state="building";assert((await call("/")).body.includes("Pinned revision unavailable"));
+ state="ready";revision='<script>alert(1)</script>';const invalid=await call("/");assert(invalid.body.includes("Pinned revision unavailable"));assert(!invalid.body.includes(revision));
+ for(const url of ["/local/sources/chats/available","/local/sources/chat","/local/sources/page"])assert.notEqual((await call(url,{method:"POST"})).status,200);
+});
