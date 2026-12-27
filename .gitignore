@@ -259,3 +259,7 @@
 !/standalone/ui-researcher.html
 !/standalone/ui-researcher.js
 !/tests/standalone-researcher.test.js
+
+!/shared/approved-folder-source.js
+!/tests/approved-folder-source.test.js
+!/docs/local-folder-source.md
