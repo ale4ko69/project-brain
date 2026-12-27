@@ -21,3 +21,5 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [Initial standalone workspace setup](../standalone/README.md)
 - [Command-line interface (CLI)](../cli/README.md)
 - [Chrome extension build and connection guide](../chrome-extension/README.md)
+
+- [Approved local documentation-folder loader and registry contract](local-folder-source.md)

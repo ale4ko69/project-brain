@@ -80,9 +80,10 @@ test("explicit Chroma mode uses isolated namespaced protocol fixture, not live s
  let collection=null,stored=[],names=[];
  const transport=async(url,opts)=>{
   const route=new URL(url).pathname,body=opts.body?JSON.parse(opts.body):null,reply=(status,v)=>new Response(JSON.stringify(v),{status});
-  if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-orchid-project$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
-  if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-orchid-project$/);collection={id:"fixture",metadata:body.metadata};return reply(200,collection);}
-  if(route.endsWith("/upsert")){stored.push(...body.metadatas);return reply(200,{});}
+  if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
+  if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/);assert.equal(body.metadata.state,"building");assert.equal(body.metadata.dimensions,256);collection={id:"fixture",name:body.name,metadata:body.metadata,dimension:null};return reply(200,collection);}
+  if(route.endsWith("/upsert")){assert.equal(collection.metadata.state,"building");assert(body.embeddings.every(v=>v.length===256));stored.push(...body.metadatas);collection.dimension=256;return reply(200,{});}
+  if(opts.method==="PUT"&&route.endsWith("/fixture")){assert.equal(stored.length,collection.metadata.expectedCount);assert.equal(body.new_metadata.state,"complete");collection.metadata=body.new_metadata;return reply(200,{});}
   if(route.endsWith("/count"))return reply(200,stored.length);
   if(route.endsWith("/query"))return reply(200,{metadatas:[stored]});
   throw Error("Unexpected Chroma fixture request");
@@ -193,7 +194,7 @@ test("local Project Settings requires durable owner, saves independent workloads
   assert.equal((await client.post("/local/settings/get",{},{"X-AI-Brain-CSRF":"wrong"})).status,401);
   assert.equal((await client.post("/local/settings/get",{},{Origin:"https://other.invalid"})).status,403);
   assert.equal((await client.get("/settings",{"X-Forwarded-For":"127.0.0.1"})).status,403);
-  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Researcher execution is not enabled"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
+  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Researcher becomes available for explicit manual file jobs"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
   const chatPage=await (await client.get("/")).text();assert(chatPage.includes('id="localSettingsNav" href="/settings"'));
   const base=await (await client.post("/local/settings/get")).json();
   assert.equal(base.source.slug,config.source.slug);assert.equal(base.source.ref,config.source.ref);assert.equal(base.source.indexStatus,"ready");
@@ -247,7 +248,7 @@ test("local Chat executes one explicitly configured complete grounded request wi
   const save=(role,version,settings)=>client.post("/local/settings/save",{role,version,settings});
   assert.equal((await save("researcher",0,{...model,model:"research-only",endpoint:"https://research.example.invalid/v1/chat/completions"})).status,200);
   assert.equal((await save("chat",0,model)).status,200);assert.equal(calls.length,0);
-  const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,false);
+  const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,true);
   assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,true);
   const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/json/);
   const result=await response.json();assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);

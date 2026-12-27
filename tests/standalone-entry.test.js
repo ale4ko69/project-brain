@@ -9,6 +9,7 @@ test("demo profile exposes explicit hosted commands, with separate local aliases
  assert.equal(scripts["index:demo"],"node demo/index.js index");
  assert.equal(scripts["start:local"],"node standalone/index.js serve");
  assert.equal(scripts["setup:local"],"node standalone/index.js setup");
+ assert.equal(scripts["setup:folder"],"node standalone/index.js setup-folder");
  assert.equal(scripts["publish:demo"],"node tools/release/publish-demo.mjs");
 });
 test("standalone explicit command without an explicit config fails closed",()=>{

@@ -68,7 +68,109 @@ design.
 
 This foundation has been tested against real synthetic local Git snapshots,
 SQLite storage, owner password sessions, and mocked external provider
-responses. No actual model was called. Standalone HTTP and Researcher UI,
-durable multi-file batches, scheduling, pause/resume, historical-revision
+responses. No actual model was called. Durable multi-file batches, scheduling, pause/resume, historical-revision
 artifact export, and integration with a separate validated research wiki
 remain follow-up work. The hosted demo behavior is unchanged.
+
+### Local Researcher page
+
+In the standalone workspace, sign in with the durable owner password and open
+Researcher from the existing navigation. Configure its own model/provider,
+credential reference and budget in Project Settings. Availability only
+means the local configuration, approved source and credential are ready; it
+does not perform a remote verification or paid model call.
+
+The page lists the exact approved indexed snapshot paths and allows filtering
+the file chooser. Queue selected file creates a durable job with no model
+dispatch. Check the explicit cost acknowledgement and select Run on an
+individual queued job. While the request is in progress the page polls
+status without model calls; the current stage is displayed and Cancel asks
+the active runner to abort. Closing the in-flight HTTP request cancels it.
+A dispatched request may still consume provider credits. The page shows
+complete notes as text only, with buttons to view exact indexed source
+citations. A note becomes unavailable if its approved source revision or
+fingerprint changes.
+
+Interrupted recovery requires explicit confirmation that the previous worker
+has stopped, within the locked local runtime. It marks old running jobs
+interrupted without replay or model calls; a live worker cannot be marked
+interrupted. Queued jobs are never automatically started on restart.
+
+The password-only local routes, all POST with CSRF, are
+/local/researcher/status, /enqueue, /run, /cancel, /note and /recover
+(under the same prefix). The browser obtains the actual source/ref/path list
+from status; enqueue rejects paths not in that snapshot and the job runner
+again checks the indexed file. No arbitrary filesystem path or hosted
+authentication is accepted. The hosted demo remains unchanged.
+
+Test evidence: actual standalone HTTP with synthetic Git files, private
+SQLite, durable password, separate Chat/Researcher configurations, mocked
+Researcher responses and restart. No actual external model, paid workload,
+automatic schedule or source mutation was used.
+
+## Optional durable Researcher scheduling foundation
+
+The local manual Researcher page remains manual. No timer, automatic worker
+or outward model dispatch is started by this module. The independent
+`standalone/local-research-schedule.js` primitive is disabled by default
+and is designed for a later explicitly enabled, exclusively locked local
+workspace worker.
+
+A durable password-authenticated owner explicitly approves one schedule for
+one exact approved indexed file and current source revision, with an interval
+of 60–10,080 minutes and 1–100 finite occurrences, at most 90 days total.
+Approval validates the current Researcher-only configured provider, model,
+credential availability, version and request/token limits. It binds the
+owner credential generation, exact source/file fingerprint and workload
+configuration to the approval. No model calls are made on approval, save,
+restart, inspection or by this primitive itself. Duplicate active schedules
+for the same file/revision are rejected; queue admission is bounded.
+
+The internal API creates schedules through
+approve(authInput,{approved:true,path,ref,intervalMinutes,maxOccurrences}),
+lists durable schedule/occurrence state, and pauses a versioned schedule
+through pause(authInput,{id,version}). A paused or blocked schedule is not
+implicitly resumed: the owner must explicitly approve a fresh schedule.
+Password reset/change, owner mailbox rebinding, source/ref/fingerprint
+change, workload revision/provider/model/budget change or absent credential
+blocks a due schedule rather than falling back or using another model.
+A schedule can outlive the original password session, but never its bound
+owner generation. The raw owner generation, credentials and internal
+proofs are never returned in list projections.
+
+The trusted future worker must explicitly construct the service with
+exclusiveRuntime:true, workerEnabled:true and a typed execute callback.
+tick() processes at most one due occurrence. It checks the independent
+Researcher ledger and configured allowance before claiming; exhausted quota
+skips that occurrence. A due slot more than five minutes overdue is recorded
+as missed, including the number of elapsed slots; there is no burst
+catch-up on restart. Skipped and attempted occurrences consume the finite
+schedule allowance, so no unbounded retry schedule develops.
+
+A claim is stored durably with a unique schedule/occurrence key before the
+dispatcher runs. The callback receives only a fixed approved source/ref/path,
+evidence fingerprint, schedule/occurrence ID, current Researcher model
+identity and an internal prepared Researcher adapter. It must reserve its own
+actual request/token quota in the existing persistent Researcher ledger, use
+the provided authorize callback before dispatch and immediately before the
+atomic note commit, and honor the abort signal. The scheduler's preliminary
+budget check is not a reservation. Scheduled jobs must eventually invoke the
+real independent Researcher runner; the callback is not a generic execution
+or arbitrary prompt facility. The schedule primitive never calls the paid
+adapter directly and does not publish notes.
+
+If a process dies after a durable claim, the scheduler reports recovery
+required; it will not replay the uncertain occurrence or dispatch another
+until a password owner explicitly confirms the previous worker stopped
+under the exclusive runtime lock. Recovery marks the claim interrupted and
+pauses that schedule. Concurrent ticks are blocked, and pausing revokes
+the in-flight authorization and aborts the callback where possible. A
+provider attempt already dispatched may still be charged.
+
+Tests exercise real synthetic Git snapshots, SQLite restart persistence,
+password sessions, separate configured workload identities, actual ledger
+quota checks and the typed synthetic callback. No real or mocked external
+model requests are made in this scheduler slice. Actual scheduled
+Researcher runner/ledger dispatch integration, durable worker lifecycle,
+UI controls, explicit enablement, and real browser acceptance are separate
+follow-up work. Hosted demonstration behavior remains unchanged.

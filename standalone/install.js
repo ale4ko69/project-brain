@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),net=require("node:net"),{execFileSync,spawnSync}=require("node:child_process");
-const {inside}=require("../shared/project-layout"),{loadApprovedGitSource}=require("../shared/approved-git-source");
+const {inside}=require("../shared/project-layout"),{loadApprovedGitSource}=require("../shared/approved-git-source"),{loadApprovedFolderSource}=require("../shared/approved-folder-source");
 const {initializeLocalOwner,createLocalOwnerAuth,rotateLocalOwnerKey,resetLocalOwnerPassword,readLocalOwnerBinding,configureLocalOwnerEmail}=require("../shared/local-owner-auth");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 class SetupError extends Error {}
@@ -13,8 +13,8 @@ function newRuntimePath(raw,sourceDir){
  try{fs.lstatSync(raw);throw new SetupError("Runtime already exists. Use the documented restart or recovery command; no files changed.");}catch(e){if(e.code!=="ENOENT")throw e;}
  return raw;
 }
-function sourceDirectory(raw){
- if(typeof raw!=="string"||!path.isAbsolute(raw)||path.resolve(raw)!==raw||fs.realpathSync(raw)!==raw||!fs.lstatSync(raw).isDirectory())throw new SetupError("Choose a canonical absolute Git checkout directory");
+function sourceDirectory(raw,kind="git"){
+ if(typeof raw!=="string"||!path.isAbsolute(raw)||path.resolve(raw)!==raw||fs.realpathSync(raw)!==raw||!fs.lstatSync(raw).isDirectory())throw new SetupError(kind==="local-folder"?"Choose a canonical absolute approved documentation folder":"Choose a canonical absolute Git checkout directory");
  return raw;
 }
 function gitRef(dir){
@@ -38,26 +38,39 @@ function writeConfig(runtimeDir,config){
  return filename;
 }
 // Interactive caller supplies ask/write; setup itself never prints or persists the generated key.
-async function installLocalWorkspace({ask,write,verifyAssets=()=>vendorCommand(true),downloadAssets=()=>vendorCommand(false)}={}){
+async function installLocalWorkspace({sourceKind="git",ask,write,verifyAssets=()=>vendorCommand(true),downloadAssets=()=>vendorCommand(false)}={}){
  checkPlatform();
- if(typeof ask!=="function"||typeof write!=="function")throw new SetupError("Interactive setup requires explicit operator input");
- const checkoutDir=sourceDirectory((await ask("Absolute path of your approved local Git checkout: ")).trim());
- const ref=gitRef(checkoutDir),suggested=path.basename(checkoutDir).toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/^-+/,"").slice(0,64)||"my-project";
+ if(typeof ask!=="function"||typeof write!=="function"||!["git","local-folder"].includes(sourceKind))throw new SetupError("Interactive setup requires explicit operator input");
+ const isFolder=sourceKind==="local-folder";if(isFolder&&process.platform!=="linux")throw new SetupError("Approved documentation-folder setup requires Linux safe filesystem support");
+ const checkoutDir=sourceDirectory((await ask(isFolder?"Absolute path of your approved non-confidential documentation folder: ":"Absolute path of your approved local Git checkout: ")).trim(),sourceKind);
+ const ref=isFolder?null:gitRef(checkoutDir),suggested=path.basename(checkoutDir).toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/^-+/,"").slice(0,64)||"my-project";
  const slug=(await ask("Stable project slug ["+suggested+"]: ")).trim()||suggested;
  if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))throw new SetupError("Slug must contain 1–64 lowercase letters, digits or hyphens and start with a letter or digit");
  const runtimeDir=newRuntimePath((await ask("Absolute path of a NEW private runtime directory: ")).trim(),checkoutDir);
  const portText=(await ask("Loopback HTTP port [8080]: ")).trim()||"8080";
  if(!/^[1-9][0-9]{3,4}$/.test(portText)||Number(portText)<1024||Number(portText)>65535)throw new SetupError("Choose a port from 1024 to 65535");
- const origin="http://127.0.0.1:"+portText,source={approvedSource:true,slug,sourceRoot:checkoutDir,checkoutDir,ref,expectedOrigin:null};
- write("Pinned commit: "+ref+". The source is read-only; ignored/untracked files are not indexed. Initial retrieval uses SQLite FTS and CodeGraph; vector search and AI generation are disabled.");
- if((await ask("Approve indexing this committed local source into the private runtime? [y/N]: ")).trim().toLowerCase()!=="y")throw new SetupError("Source approval declined; no runtime created");
- try{await loadApprovedGitSource(source);}catch{throw new SetupError("Approved source must be a clean Git checkout at the pinned commit; no runtime created");}await verifyPort(Number(portText));
+ const origin="http://127.0.0.1:"+portText;let source;
+ if(isFolder){
+  const approved={approvedSource:true,kind:"local-folder",slug,sourceRoot:checkoutDir,folderDir:checkoutDir};
+  write("Only the selected documentation folder will be scanned, without executing files. Hidden/private/credential-like and unsupported files are excluded, but the filter cannot identify every secret. Use only approved non-confidential material.");
+  if((await ask("Approve reading this exact local folder to prepare a candidate snapshot? [y/N]: ")).trim().toLowerCase()!=="y")throw new SetupError("Source approval declined; no runtime created");
+  let snapshot;try{snapshot=await loadApprovedFolderSource(approved);}catch{throw new SetupError("Approved local documentation folder unavailable or unsafe; no runtime created");}
+  write("Pinned content SHA-256: "+snapshot.ref+". "+snapshot.files.length+" included files; "+snapshot.skipped+" excluded entries. Initial retrieval uses SQLite FTS and CodeGraph; vector search and AI generation are disabled.");
+  if((await ask("Approve indexing this exact content revision into the private runtime? [y/N]: ")).trim().toLowerCase()!=="y")throw new SetupError("Content revision approval declined; no runtime created");
+  source={...approved,ref:snapshot.ref,expectedBinding:snapshot.binding};
+ }else{
+  source={approvedSource:true,slug,sourceRoot:checkoutDir,checkoutDir,ref,expectedOrigin:null};
+  write("Pinned commit: "+ref+". The source is read-only; ignored/untracked files are not indexed. Initial retrieval uses SQLite FTS and CodeGraph; vector search and AI generation are disabled.");
+  if((await ask("Approve indexing this committed local source into the private runtime? [y/N]: ")).trim().toLowerCase()!=="y")throw new SetupError("Source approval declined; no runtime created");
+  try{await loadApprovedGitSource(source);}catch{throw new SetupError("Approved source must be a clean Git checkout at the pinned commit; no runtime created");}
+ }
+ await verifyPort(Number(portText));
  if(!await verifyAssets()){
   if((await ask("Pinned browser assets need installation. Download the documented pinned assets now? [y/N]: ")).trim().toLowerCase()!=="y")throw new SetupError("Browser assets unavailable; no runtime created");
   if(!await downloadAssets()||!await verifyAssets())throw new SetupError("Pinned browser asset installation or verification failed; no runtime created");
  }
  // Re-check after interactive prompts and downloads, before writing any data.
- newRuntimePath(runtimeDir,checkoutDir);try{await loadApprovedGitSource(source);}catch{throw new SetupError("Approved source changed during setup; no runtime created");}await verifyPort(Number(portText));
+ newRuntimePath(runtimeDir,checkoutDir);try{const snapshot=isFolder?await loadApprovedFolderSource(source):await loadApprovedGitSource(source);if(snapshot.ref!==source.ref)throw Error("Source changed");}catch{throw new SetupError("Approved source changed during setup; no runtime created");}await verifyPort(Number(portText));
  const config={runtimeDir,origin,source,vector:{mode:"disabled"}};
  fs.mkdirSync(runtimeDir,{mode:0o700});
  const configFile=writeConfig(runtimeDir,config);
