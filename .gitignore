@@ -141,3 +141,4 @@
 !/tools/release/publish-demo.mjs
 !/tools/release/README.md
 !/tests/release-stage.test.js
+!/docs/development-restoration.md
