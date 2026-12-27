@@ -322,3 +322,5 @@
 !/tests/standalone-selected-chat.test.js
 
 !/tests/source-picker-ui.test.js
+
+!/tests/chat-json-export.test.js
