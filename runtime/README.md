@@ -187,3 +187,12 @@ neutral Chat template after its existing authorization checks. About's
 shared attestation requires the new exact template/controller paths;
 the old paths are not accepted or retained. Replace all three source
 paths in both profile release allowlists.
+
+## Explicit history authorization source
+
+The shared auth transport receives the approved source slug from its
+actual entrypoint when a source policy is supplied. It uses that exact
+scope for transcript import and history replay proofs before and after
+authentication revalidation, never a default public project. The hosted
+entrypoint retains its fixed approved public slug; local history authority
+and persisted history schema are unchanged.
