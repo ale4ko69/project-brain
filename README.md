@@ -9,6 +9,26 @@ An intelligent assistant that understands software projects through their source
 
 [Try the demo](https://ai.isravip.com/) · [Key capabilities](#key-capabilities) · [How it works](#how-it-works) · [Documentation](#documentation)
 
+## Hosted demo branch
+
+This checkout is the permanent `demo` branch, used to build the separately hosted demonstration. It does not automatically deploy or start a hosted service. Approved hosted operators use only the explicit `npm run start:demo` (the existing supervised service invokes `node demo/index.js serve`) and `npm run index:demo` with independent private configuration. Public users should use the online demo link above or install from the default `main` branch for their own project.
+
+## Run a private local workspace
+
+A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports an explicitly approved local Git checkout, private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication; retrieval requires no paid AI requests.
+
+From a Project Brain `main` checkout, run this interactive setup command in a private terminal:
+
+```sh
+npm run setup:local
+```
+
+It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches on `main` use the saved private config with `npm start -- /absolute/private/project-brain-runtime/config.json`. The explicit `npm run start:local -- <config>` alias remains available for local regression testing in this checkout. See the [local workspace setup and recovery guide](standalone/README.md).
+
+Use the default `main` branch for a private workspace. The separately hosted online demo is built from the permanent `demo` branch and is not the default local startup path. Shared modules still have historical `demo/` filenames while their implementation is being separated; do not launch them directly for a private installation. See [release staging](tools/release/README.md) for explicit branch selection.
+
+This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Optional semantic BGE retrieval is available with separately provisioned local services; actual external model/service installation still needs validation. Researcher, multi-source administration and Windows ACL support are still being restored.
+
 ## What is Project Brain?
 
 A software project contains far more knowledge than its source files alone. Architecture, technical decisions, API documentation, implementation details, dependencies, and operational procedures are often spread across many files. Finding a relevant document is helpful, but understanding how several parts of a system work together can require hours of reading.

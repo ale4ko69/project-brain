@@ -12,7 +12,7 @@ const NOTICE_FILES = Object.freeze([
   ["/about/notices/gridjs", "Grid.js — original license", "ui/assets/vendor/gridjs/LICENSE"],
   ["/about/notices/shoelace", "Shoelace — original license", "ui/assets/vendor/shoelace/LICENSE.md"]
 ]);
-const IDENTITY_FILES = ["package.json", "demo/index.js", "demo/public-info.js", "demo/ui-chat.html", "demo/ui-login.html"];
+const IDENTITY_FILES = ["package.json", "demo/index.js", "runtime/http-handler.js", "demo/public-info.js", "demo/ui-chat.html", "demo/ui-login.html"];
 const PLACEHOLDER = '<div class="db-release-version" id="deployedVersion" hidden aria-label="Deployed version"></div>';
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]); }
 function readFixed(root, relative, max = 4 * 1024 * 1024) {
@@ -36,7 +36,7 @@ function releaseIdentity(root) {
   const validStage = version && stage?.format === 1 && stage.activation === false &&
     ((stage.profile === "production" && stage.branch === "main") || (stage.profile === "demo" && stage.branch === "demo")) &&
     typeof stage.commit === "string" && /^[a-f0-9]{40}$/.test(stage.commit) && Array.isArray(stage.files) &&
-    IDENTITY_FILES.every(relative => {
+    (stage.profile === "demo" ? [...IDENTITY_FILES, "demo/retrieval-admission.js"] : IDENTITY_FILES).every(relative => {
       const matches = stage.files.filter(entry => entry?.path === relative);
       const data = readFixed(root, relative);
       return matches.length === 1 && data !== null && matches[0].bytes === data.length &&

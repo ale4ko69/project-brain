@@ -18,7 +18,7 @@ let busy=false;
 const server=http.createServer(async(req,res)=>{
  res.setHeader("Cache-Control","no-store");
  const send=(status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value));};
- if(req.method==="GET"&&req.url==="/health")return send(200,{ready:true,model:canonical});
+ if(req.method==="GET"&&req.url==="/health")return send(200,{ready:true,model:canonical,dims:384});
  if(req.method!=="POST"||req.url!=="/embed")return send(404,{error:"Not found"});
  if(busy)return send(429,{error:"Busy"});
  busy=true;

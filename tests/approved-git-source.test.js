@@ -82,3 +82,31 @@ test("hosted demo adapter still refuses arbitrary origins and publishes exactly 
  assert.equal(calls[0][0],"ai-agent-fabric");assert.equal(calls[0][2],source.ref);
  assert.deepEqual(calls[0][1].map(f=>f.relativePath),["README.md","one.js","two.js"]);
 });
+
+test("approved arbitrary Git source flows through scoped history and display; foreign scope cannot be replayed",async t=>{
+ const {repo}=setup(t),a=repo("first","alpha-project","orchid"),b=repo("second","beta-project","cedar");
+ const db=new DatabaseSync(":memory:"),historyDb=new DatabaseSync(":memory:");t.after(()=>{db.close();historyDb.close();});
+ const knowledge=createKnowledge(db,{vectorAdapter:{replace:async()=>{},search:async()=>["alpha-project/one.js","beta-project/one.js"]}});
+ for(const src of [a,b]){const scan=await loadApprovedGitSource(src);await knowledge.index(scan.slug,scan.files,scan.ref);}
+ const first=await knowledge.search(a.slug,"orchid"),second=await knowledge.search(b.slug,"cedar");
+ const {createDemoHistory}=require("../demo/history"),{displayCitation}=require("../demo/ui-chat"),{randomUUID}=require("node:crypto");
+ const owner={verified:true,role:"admin",clientId:"ai-brain",subject:randomUUID()},other={...owner,subject:randomUUID()};
+ const scoped=createDemoHistory(historyDb,{sourceSlug:a.slug}),chat=scoped.create(owner),req=randomUUID();
+ const mixed={...first,citations:[...first.citations,...second.citations],graph:[...first.graph,...second.graph,{source:first.citations[0].path,target:second.citations[0].path}],retrievalSources:{fts:[...first.retrievalSources.fts,...second.retrievalSources.fts],vector:[...first.retrievalSources.vector,...second.retrievalSources.vector],graph:[...first.retrievalSources.graph,...second.retrievalSources.graph]}};
+ const stored=scoped.append(owner,chat.id,req,"Orchid?","retrieval",mixed);
+ assert(stored.citations.length>0);assert(stored.citations.every(c=>displayCitation(c)&&c.path.startsWith(a.slug+"/")));
+ assert(stored.graph.every(e=>e.source.startsWith(a.slug+"/")&&e.target.startsWith(a.slug+"/")));
+ for(const paths of Object.values(stored.retrievalSources))assert(paths.every(p=>p.startsWith(a.slug+"/")));
+ assert(!JSON.stringify(stored).includes(b.slug));
+ assert.throws(()=>scoped.read(other,chat.id),/unavailable/);
+ assert.throws(()=>scoped.append(owner,chat.id,randomUUID(),"Mixed?","ai",{...mixed,status:"grounded-ai",answer:"potential foreign content"}),/scope mismatch/);
+ const grounded=scoped.append(owner,chat.id,randomUUID(),"Orchid detail?","ai",{...first,status:"grounded-ai",answer:"Orchid details"});
+ assert(grounded.citations.length>0);
+ assert.equal(scoped.context(owner,chat.id,a.ref).length,1);
+ assert.equal(scoped.context(owner,chat.id,b.ref).length,0);
+ assert.throws(()=>createDemoHistory(historyDb,{sourceSlug:b.slug}),/scope mismatch/);
+ assert.throws(()=>createDemoHistory(historyDb),/scope mismatch/);
+ assert.equal(createDemoHistory(historyDb,{sourceSlug:a.slug}).read(owner,chat.id).turns.length,2);
+ for(const bad of ["../secret","alpha-project/../secret","alpha-project//secret","https://example.invalid","alpha-project/a\\b","/alpha-project/readme"])assert(!displayCitation({path:bad,ref:a.ref}));
+ assert(!displayCitation({path:a.slug+"/README.md",ref:"HEAD"}));
+});

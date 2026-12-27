@@ -10,8 +10,11 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "index": "node demo/index.js index",
-    "start": "node demo/index.js serve",
+    "start:demo": "node demo/index.js serve",
+    "index:demo": "node demo/index.js index",
+    "start:local": "node standalone/index.js serve",
+    "setup:local": "node standalone/index.js setup",
+    "recover:local": "node standalone/index.js recover",
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",

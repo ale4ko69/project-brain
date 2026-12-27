@@ -1,0 +1,199 @@
+# Project Brain: initial private local workspace
+This is a **working single-owner, single approved Git source, retrieval-first entrypoint** for POSIX systems (Linux or a verified POSIX VM). It is not the hosted demonstration and never contacts hosted authentication. It contacts an AI provider only after the owner explicitly configures Chat and selects AI answer. The temporary local owner key is used only to establish a permanent owner password. The UI uses the ordinary Project Brain shell, private chat history and source viewer.
+
+## Installation and first launch
+Prerequisites: Node.js 24, npm, Git, a clean local Git checkout you are authorized to index, and private owner-controlled POSIX storage. No paid APIs are needed. Browser assets are pinned and verified; the installer downloads only documented third-party browser dependencies.
+
+From a trusted Project Brain `main` checkout, run the supported interactive first-run command:
+
+```sh
+npm run setup:local
+```
+
+The installer asks for these settings:
+
+1. Absolute path of a clean, approved local Git checkout. It resolves and displays the current full commit hash, then asks for explicit permission to index that snapshot. It does not fetch or execute source code.
+2. Stable source slug (suggested from the folder name).
+3. Absolute path of a **new** private runtime directory, outside both Project Brain and the approved source. The parent directory must exist.
+4. Loopback port (8080 by default). It refuses an occupied or invalid port.
+5. Permission to download pinned browser assets if verification shows they are missing or invalid.
+
+The installer preflights the source, port and assets before writing anything. It creates an owner-only runtime (0700), private `config.json` (0600), and the owner identity record containing a hashed temporary key, never its plaintext. It prints the bootstrap key **once in the interactive terminal** and starts the workspace. Do not capture or share terminal output containing the key.
+
+Open the printed `http://127.0.0.1:<port>` address on the same computer. Enter the temporary owner key, choose and confirm a 15–128-character password, and sign in again with that password. Ordinary workspace actions are unavailable until password setup completes. The bootstrap key and its session are invalidated after setup. No email, hosted authentication or paid AI calls are used.
+
+If initialization fails in preflight, correct the displayed condition and rerun setup. An existing runtime is never overwritten. After setup creates the runtime, use its saved configuration to start or restart:
+
+```sh
+npm start -- /absolute/private/project-brain-runtime/config.json
+```
+
+On `main`, `npm start -- <config>` is the default. This `demo` checkout intentionally has no bare startup script; the explicit `npm run start:local -- <config>` remains available for isolated local regression testing. The hosted demo startup and indexing commands are not supported installation commands on `main`.
+
+A verified clean commit snapshot is indexed into private SQLite on each launch. Search and code graph produce citations to the approved snapshot; click a citation to inspect the file. Chat history persists across restarts, and cannot be repurposed for another source or owner. Sessions expire and are invalidated by restart. This service rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
+
+For advanced operators the lower-level command `node standalone/index.js init <new-private-runtime-dir>` still creates an owner identity without a config. The config contract is illustrated below. Use exactly the full commit hash, canonical paths, and an owner-controlled file. `expectedOrigin: null` explicitly approves a local repository without a remote identity check; alternatively set its exact credential-free HTTPS origin.
+
+```json
+{
+  "runtimeDir": "/absolute/private/project-brain-runtime",
+  "origin": "http://127.0.0.1:8080",
+  "source": {
+    "approvedSource": true,
+    "slug": "my-project",
+    "sourceRoot": "/absolute/sources/my-project",
+    "checkoutDir": "/absolute/sources/my-project",
+    "ref": "replace-with-exact-commit-sha",
+    "expectedOrigin": null
+  },
+  "vector": { "mode": "disabled" }
+}
+```
+
+## Vector search
+
+The interactive installer defaults to `vector: { "mode": "disabled" }`: actual SQLite FTS5 and CodeGraph, with vector search explicitly unavailable. There is no implicit model download or vector fallback.
+
+For optional lexical vectors, provision a dedicated local Chroma v2 service and choose this setting in a **newly initialized** workspace:
+
+```json
+"vector": { "mode": "lexical-chroma", "url": "http://127.0.0.1:8000/" }
+```
+
+Lexical hash vectors are not semantic embeddings.
+
+### Optional local semantic BGE
+
+Semantic mode combines real FTS5 and CodeGraph with BGE embedding vectors stored in Chroma. Configure it deliberately on the same private POSIX host/VM; no hosted service or paid API is needed.
+
+1. Provision a dedicated Chroma server with the v2 collection API (`/api/v2/tenants/default_tenant/databases/default_database/collections`). Use a verified Chroma release and its own private empty data directory, never a shared development or demo database. For an already installed Chroma CLI that supports this syntax, start it locally:
+
+   ```sh
+   chroma run --path /absolute/private/chroma-data --host 127.0.0.1 --port 8000
+   ```
+
+   The independent Chroma service is not automatically installed or fetched by Project Brain. The exact external installation package/OS support must be validated by the operator.
+
+2. Install the repository's explicitly declared optional `@huggingface/transformers` dependency (version 3.8.1) in the trusted Project Brain checkout if not already available. This is a separate opt-in dependency installation, not part of retrieval-only setup. The root package does not currently lock all transitive dependencies:
+
+   ```sh
+   npm install --include=optional --no-save --package-lock=false
+   ```
+
+3. Obtain and independently verify the approved local quantized model artifacts for the exact model ID `Xenova/bge-small-en-v1.5` (English-oriented BGE-small, 384 dimensions). Specify a private absolute root with the model layout:
+
+   ```text
+   /absolute/private/approved-models/
+     Xenova/bge-small-en-v1.5/
+       config.json
+       tokenizer.json
+       tokenizer_config.json
+       onnx/model_quantized.onnx
+   ```
+
+   Include any other model/tokenizer assets required by the pinned Transformers.js package. The operator must verify the artifact revision and checksums separately; the runtime validates the declared model and actual embedding dimensions/norm, not the model's cryptographic provenance.
+
+4. Launch the existing CPU-only embedding worker in a separate terminal. It listens on exact IPv4 loopback port 8092 and forbids remote model fetching:
+
+   ```sh
+   EMBEDDING_MODEL_DIR=/absolute/private/approved-models npm run embedding
+   ```
+
+   Its `/health` response must identify the exact BGE model, `dims: 384` and `ready: true`. Neither service may use the workspace HTTP port.
+
+5. Initialize a new private runtime using the lower-level `node standalone/index.js init <new-private-runtime-dir>` command, create the private JSON config from the example above with the exact approved source and replace `vector` with:
+
+   ```json
+   "vector": {
+     "mode": "semantic-bge",
+     "url": "http://127.0.0.1:8000/",
+     "embeddingUrl": "http://127.0.0.1:8092/"
+   }
+   ```
+
+   Then launch with `npm run start:local -- /absolute/private/workspace-config.json`. The first-run key still requires password setup. Start indexing only after the verified BGE worker and Chroma service are ready. A failed semantic index refuses startup; it does not switch to lexical vectors.
+
+Local semantic collections are immutable per source revision, under a private runtime namespace independent of demo collections. The versioned name is the namespace followed by `-v-` and the first 32 hexadecimal characters of SHA256 of the source slug, a NUL byte and the full commit ref. The complete slug and commit are checked in metadata as well. The runtime checks source slug, exact commit, model, 384 dimensions, 1200-character chunks with 1000-character stride, snapshot digest, count, completion state and namespace before querying. A new revision uses a separately created collection marked `building`. Only after its count, dimensions and metadata are verified is the candidate marked `complete` with the [Chroma v2 collection metadata update](https://api.trychroma.com/docs/) and re-verified. The same completed revision is reused without embedding or rewriting it. Older completed revisions are retained; the local semantic adapter never deletes collections automatically. Changing vector mode or service URLs requires a new private runtime. Query embeddings use the model's retrieval instruction; index embeddings do not. The configured chunk cap is 2600, batches are limited to four, and failed or partial indexing never publishes a ready source. During normal search, a vector service failure is reported as unavailable; FTS and CodeGraph can still supply evidence without lexical-vector substitution.
+
+### Semantic recovery and prior revisions
+
+If a new index fails, the previous complete semantic vector collection stays untouched, but the current SQLite/wiki/CodeGraph checkpoint can be pending or failed. This is **not** an automatic rollback or an automatic guarantee that the old revision is immediately searchable. The current checkpoint must authorize the exact revision; an old collection is never substituted for a newly configured revision.
+
+If a candidate is still `building`, has an incorrect count, or has incompatible metadata, a restart refuses to overwrite or delete it. Before any manual recovery, stop the workspace and preserve the private runtime database and dedicated Chroma data directory. Use only the verified operator tooling of the local Chroma instance to inspect the exact revision-bound collection name and metadata (namespace, source slug, ref, snapshot digest, expected count and state). Remove only a **positively identified incomplete candidate** after backup and explicit operator approval; never delete a previous complete collection or an incompatible collection whose ownership is uncertain. Automatic cleanup and transactional SQLite/wiki/graph rollback are not implemented. If ownership or index recovery is uncertain, use separate new private runtime/storage and keep the existing data intact for review.
+
+To deliberately restore search on the previous approved commit, stop the workspace, check out that exact clean Git commit and restore its explicit pinned config, then start again. This rebuilds the SQLite/wiki/graph snapshot from that approved commit and reuses the matching complete semantic vector collection. It does not expose stale citations from a different revision. An interrupted process may also leave the runtime lock or pending checkpoint; follow the general recovery precautions below.
+
+Project Settings reports observed vector service/index health and the expected model/dimension/count without revealing service addresses. A ready protocol status does not prove semantic answer quality. The actual external BGE/Chroma installation remains a separate local validation: automated coverage runs real HTTP protocol fixtures with synthetic vectors, not a live model or Chroma executable.
+
+## Project Settings
+
+After signing in with the durable local owner password, open **Settings → Project Settings** in the chat header or visit `/settings`. Temporary-key sessions cannot open or modify this page. The page displays the approved source, pinned revision, index and vector status, password change and local recovery instructions, and independent Chat and Researcher configuration.
+
+For either workload, save or disable the provider, exact model identifier, exact chat-completions endpoint, local credential source, timeout, request limits, and input/output/daily token budgets. Chat becomes available when its explicit saved configuration, local credential and pinned source are ready; Researcher execution is not enabled yet. Saving a configuration does not contact the endpoint, verify provider credentials remotely, or incur charges. A locally present credential is not proof that a provider accepts it. Retrieval is the default; select AI answer explicitly to make a provider request. Each request uses only authorized evidence from the pinned source and the configured owner/deployment request and token limits, without demo quotas or silent fallback. Chat returns a complete grounded JSON response rather than streaming partial sections. Provider failure, quota exhaustion, revoked credentials, or changed configuration/source withholds the answer without saving a partial result.
+
+Choose one credential source per workload:
+
+- **Local environment**: Chat uses `CHAT_AI_API_KEY`; Researcher uses `RESEARCHER_AI_API_KEY`. Supply it privately to the server process before starting. Restart after changing the process environment.
+- **Private file**: create a `credentials` directory under the private runtime with owner-only permissions (0700). Put the corresponding credential in the fixed regular file `chat.credential` or `researcher.credential` with owner-only permissions (0600). No symlinks or shared/hard-linked files. Supply secrets privately; do not include them in commands, logs, the project config or Git.
+
+The UI never accepts, renders, or returns provider secrets. A missing or invalid selected credential prevents an enabled configuration from replacing the previous saved settings. Disabling one workload does not affect the other. Email OTP/SMTP is optional and disabled by default; procedure below requires explicit verification before activation.
+
+To change the local owner password, enter the current password, choose and confirm the new password from Project Settings. A successful change revokes existing sessions and requires a new sign-in. Use the explicit operator recovery command below if the current password is lost.
+
+## Scope and recovery
+- The source must be clean, explicitly approved, inside its configured source root, and checked out at the exact full ref. The loader reads supported committed files, never executes project code or reads ignored/untracked files.
+- Changing the source identity, owner or vector configuration requires a separate new private runtime. A new revision of the same source can be pinned explicitly on the next launch; old historical citations keep their former ref and cannot open a different snapshot.
+- This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-first. No hosted demo invitations, Researcher execution, organization administration, or external MCP endpoints are enabled here. Chat AI is opt-in and independently configured. Those are separate restoration stages.
+- Normal shutdown uses Ctrl+C and releases the runtime lock. An interrupted/crashed index may leave a lock or pending checkpoint. Do not delete them automatically; first verify the process is stopped and preserve the private database. Index/lock recovery tooling is a separate task.
+- If the temporary key is lost or the password needs resetting, stop the workspace, then run `npm run recover:local -- /absolute/private/project-brain-runtime` in a private terminal and type `RESET` when asked. It generates a new temporary key, revokes old credentials, and preserves the owner identity and history. Restart using the saved config and choose a new password. It refuses recovery while the workspace lock exists. Do not delete a lock automatically.
+- Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.
+
+## Verification
+Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. These fixtures do not prove a live external Chroma installation or BGE inference.
+
+## Optional read-only integrations
+
+A durable owner may explicitly enable a scoped local machine credential for the CLI, SDK or installed Chrome extension. This is independent of browser login and uses the same exact loopback listener only. Install the locked optional API schema dependency and follow the [verified standalone API activation and grant-management guide](../api/README.md#verified-standalone-loopback-activation). No API grants are created automatically; hosted demo and remote network access remain disabled. Ordinary local UI setup does not require this optional dependency.
+
+Open **Integrations** from the local chat gear menu to see SDK, CLI, MCP and Chrome Extension setup, client status, exact copyable commands, and password-owner credential issuance/revocation. Credentials are shown once and copied only on explicit request; no machine credential is created merely by opening the page. MCP now has a verified same-computer stdio client over the scoped SDK/CLI grant and the loopback knowledge API; see [MCP setup](../mcp/README.md#connect-a-real-local-agent). The agent host must launch it explicitly, and no remote MCP listener is mounted. The owner-only Chrome ZIP download is available only after building the current version into the fixed private runtime subdirectory `chrome-extension-release`, using the exact build command displayed in Integrations. The server re-verifies every download against the exact current approved extension source bytes and checksum, refuses missing, altered, wrong-version, symlink or extra files, and exposes no arbitrary runtime files. No hosted demo navigation or download route is added.
+
+### Optional native Email OTP (local owner)
+
+The local password remains the primary recovery method. Email OTP is optional;
+it is not enabled during installation and never contacts the hosted demo's
+identity service. Set the durable local password before enabling email.
+
+1. Stop the local workspace. Bind the operator-approved owner mailbox in a
+   private terminal:
+   `node standalone/index.js bind-mailbox <private-runtime-dir>`.
+   Enter the mailbox (or REMOVE) and confirm BIND. The command refuses a
+   running workspace, preserves the password and clears older SMTP
+   candidates/activations. No email is sent.
+2. Install the optional pinned SMTP component:
+   `npm ci --prefix shared/smtp-runtime --ignore-scripts`.
+   Provide SMTP_AUTH_PASSWORD in the private local server environment or
+   place the password in `<private-runtime-dir>/credentials/smtp.credential`
+   (0700 directory and 0600 regular single-link file on POSIX). Never put a
+   password in settings metadata, command arguments, source, or browser text.
+3. Restart the workspace with its existing private config and sign in using
+   the owner password. Open Project Settings → Authentication & email.
+   Enter SMTP host, port, required STARTTLS or implicit TLS, sender,
+   username, dedicated credential reference and bounded timeout. Save
+   candidate. Saving does not send mail or change the previous active
+   configuration.
+4. Only when ready, click Send verification code. Enter the six-digit code
+   received at the bound mailbox and click Verify & activate. The old active
+   settings remain in effect if the code or delivery fails. A successful
+   activation revokes stale Email OTP sessions/challenges, not password
+   sessions. Restart the workspace to load the verified active transport.
+   The local login page then offers both Password and Email OTP.
+5. Use the password to change these settings, disable Email OTP, or change
+   the password. OTP sessions cannot save administrator settings or change
+   the password. Password recovery remains the existing explicit stopped-
+   workspace recovery command. Missing SMTP credentials or runtime dependency
+   do not prevent password sign-in.
+
+SMTP integration is verified with synthetic injected transport and actual
+local HTTP/authentication; an operator-provided SMTP account must still be
+verified by the explicit test step. For credentials, TLS, retry limits and
+restart snapshot limitations, see [Authentication and permissions](../docs/access.md).

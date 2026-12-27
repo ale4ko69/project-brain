@@ -1,0 +1,16 @@
+.local-settings-main{min-width:0;min-height:0;overflow:auto;background:var(--bg-app);color:var(--text-primary)}
+.local-settings-main .db-topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;position:sticky;top:0;background:var(--bg-app);z-index:2}
+.local-settings-content{padding:20px 24px;max-width:1280px;margin:auto}
+.local-settings-content .db-card{padding:18px;margin-bottom:20px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--bg-card)}
+.local-settings-content p{line-height:1.6;margin:10px 0;color:var(--text-secondary)}
+.local-settings-content a,.local-settings-main .db-topbar a{color:var(--accent-2)}
+.local-details{display:grid;grid-template-columns:minmax(125px,auto) minmax(0,1fr);gap:8px 18px;margin:16px 0}
+.local-details dt{font-weight:600;color:var(--text-muted)}.local-details dd{margin:0;overflow-wrap:anywhere}
+.local-workloads{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px;margin-top:16px}
+.local-workload{min-width:0;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--bg-inset);padding:16px}
+.local-workload h4{margin:0 0 8px;font-size:17px}
+.local-settings-content .settings-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.local-settings-content [data-field="endpoint"],.local-settings-content [data-field="allowHttpLoopback"]{grid-column:1/-1}
+.local-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.local-settings-content .form-hint{min-height:1.4em}
+@media(max-width:720px){.local-settings-layout{display:block;height:auto;min-height:100dvh;overflow:visible}.local-settings-layout .db-sidebar{padding:10px 14px}.local-settings-layout .db-brand-row{padding:0 0 10px}.local-settings-layout .db-nav{display:flex;flex-direction:row;flex-wrap:wrap}.local-settings-layout .db-nav-label{display:none}.local-settings-main{overflow:visible}.local-settings-content{padding:12px}.local-settings-content .settings-form-grid{grid-template-columns:minmax(0,1fr)}}

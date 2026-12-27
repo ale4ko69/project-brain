@@ -15,3 +15,9 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 
 - [Development restoration specification](development-restoration.md)
 - [MCP component and tested setup](../mcp/README.md)
+- [Knowledge HTTP API contract and tested setup](../api/README.md)
+- [JavaScript SDK and tested setup](../sdk/README.md)
+
+- [Initial standalone workspace setup](../standalone/README.md)
+- [Command-line interface (CLI)](../cli/README.md)
+- [Chrome extension build and connection guide](../chrome-extension/README.md)
