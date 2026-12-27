@@ -165,3 +165,25 @@ test("hosted admission extension preserves uniform access requests, role revalid
  for(const route of ["/auth/access-request","/auth/invitations/list","/auth/notifications/list","/auth/demo/observability"])assert.equal((await call(local,route)).status,404);
  assert.equal(calls,1);assert.equal(delivery,0);
 });
+test("fixed hosted administrator adapter rejects non-admin, changed identity, and local access",async()=>{
+ const {createAuthHttp}=require("../runtime/auth-http"),{createHostedAdminRoutes}=require("../demo/admin-http");
+ const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+ const owner={role:"admin",subject:"owner"},other={role:"admin",subject:"other"},guest={role:"demo",subject:"guest"};
+ let responses=[owner],calls=0;
+ const adapter={authenticate:async()=>responses.length>1?responses.shift():responses[0]};
+ const adminApi={dashboard:async()=>({private:"fixture"}),registerSource:()=>{calls++;return {created:true};}};
+ const extension=createHostedAdminRoutes({adminApi});
+ const routes=["dashboard","sources/list","sources/register","sources/rename","sources/remove","sources/policy","teams/list","teams/save","teams/membership","scanner/start","scanner/status","models/list","models/select"];
+ for(const route of routes)assert.equal(extension.matches("/auth/admin/"+route),true);
+ for(const url of ["/auth/admin/unknown","/auth/admin/dashboard?other","/auth/admin/../dashboard"])assert.equal(extension.matches(url),false);
+ const transport=createAuthHttp({adapter,hostedAdmissionRoutes:extension});
+ const local=createAuthHttp({adapter:{method:LOCAL_OWNER_METHOD,cookieName:LOCAL_OWNER_COOKIE+"-8090",checkRequest(){}}});
+ const call=async(target,url,method="POST")=>{let status,body;await target.handle({method,url,headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield "{}";}},{writeHead(code){status=code;},end(value){body=JSON.parse(value);}});return {status,body};};
+ responses=[guest];assert.equal((await call(transport,"/auth/admin/sources/register")).status,403);assert.equal(calls,0);
+ responses=[owner,other];assert.equal((await call(transport,"/auth/admin/sources/register")).status,401);assert.equal(calls,0);
+ responses=[owner,guest];const withheld=await call(transport,"/auth/admin/dashboard");assert.equal(withheld.status,401);assert(!JSON.stringify(withheld.body).includes("private"));
+ responses=[owner];assert.equal((await call(transport,"/auth/admin/dashboard")).status,200);assert.equal((await call(transport,"/auth/admin/dashboard","GET")).status,405);
+ for(const route of routes)assert.equal((await call(local,"/auth/admin/"+route)).status,404);
+ const hosted=require("../demo").createHandler({auth:adapter,knowledge:{},adminApi,hostedAdmissionRoutes:null});
+ let status;await hosted({method:"POST",url:"/auth/admin/dashboard",headers:{}},{setHeader(){},writeHead(code){status=code;},end(){}});assert.equal(status,200);
+});

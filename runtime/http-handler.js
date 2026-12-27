@@ -24,7 +24,7 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
  if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp&&localWorkspace.allowLocalOtp!==true||localWorkspace.sourceSlug!==sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.setupHtml!=="string"||typeof auth.status!=="function"||typeof localWorkspace.renderChat!=="function"||!history||chat&&(chat.kind!=="local-grounded-chat"||chat.sourceSlug!==localWorkspace.sourceSlug||typeof chat.resultCurrent!=="function")||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
  const slug=sourceSlug;
  const publicInfo=createPublicInfo(profile==="local"?"production":"demo");
- const authHttp=createAuthHttp({adapter:auth,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,hostedAdmissionRoutes,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
+ const authHttp=createAuthHttp({adapter:auth,history,profiles,sourcePolicy,chatProvider:chat,hostedAdmissionRoutes,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
  return async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");

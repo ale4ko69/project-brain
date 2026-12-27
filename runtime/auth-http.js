@@ -1,7 +1,7 @@
 "use strict";
 const {randomBytes}=require("node:crypto");
 const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
-const paths=new Set(["/auth/status","/auth/local/login","/auth/local/password/setup","/auth/local/password/login","/auth/local/password/change","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/admin/dashboard","/auth/admin/sources/list","/auth/admin/sources/register","/auth/admin/sources/rename","/auth/admin/sources/remove","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/admin/sources/policy","/auth/admin/teams/list","/auth/admin/teams/save","/auth/admin/teams/membership","/auth/admin/scanner/start","/auth/admin/scanner/status","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect","/auth/admin/models/list","/auth/admin/models/select"]);
+const paths=new Set(["/auth/status","/auth/local/login","/auth/local/password/setup","/auth/local/password/login","/auth/local/password/change","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect"]);
 const names=new Set(["__Host-ai-brain-otp","__Host-ai-brain-session"]);
 function cookies(header,localCookieName=null,localOtpName=null){
  const found=new Map();
@@ -22,7 +22,7 @@ async function json(req,maxBytes=2048){
 }
 // Never read forwarding headers here. Deployment-specific ingress may provide a
 // separately verified requestKey callback; the default uses the actual socket.
-function createAuthHttp({adapter=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,chatProvider=null,providerSettings=null,hostedAdmissionRoutes=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
+function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=null,chatProvider=null,hostedAdmissionRoutes=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
  const localOwner=adapter?.method===LOCAL_OWNER_METHOD;
  if(hostedAdmissionRoutes!==null&&(localOwner||typeof hostedAdmissionRoutes.matches!=="function"||typeof hostedAdmissionRoutes.handle!=="function"||typeof hostedAdmissionRoutes.recover!=="function"))throw Error("Explicit hosted auth route adapter required");
  const localCookieName=localOwner?adapter.cookieName:null;
@@ -126,32 +126,6 @@ function createAuthHttp({adapter=null,adminApi=null,history=null,profiles=null,s
     if(req.url.endsWith("/pin"))return send(200,{chat:history.pin(fresh,body.id,body.pinned)});
     if(req.url.endsWith("/delete-turns"))return send(200,{deleted:history.removeTurns(fresh,body.id,body.requestIds)});if(req.url.endsWith("/delete-turn"))return send(200,{deleted:history.removeTurn(fresh,body.id,body.requestId)});if(req.url.endsWith("/delete"))return send(200,{deleted:history.remove(fresh,body.id)});
     return send(404,{error:"Not found"});
-   }
-   if(req.url.startsWith("/auth/admin/")){
-    if(!adminApi)throw Error("Administration unavailable");
-    const identity=await authenticateRequest(req);
-    if(identity.role!=="admin")return send(403,{error:"Administrator required"});
-    let result;
-    if(req.url==="/auth/admin/dashboard")result=await adminApi.dashboard(identity);
-    else if(req.url.startsWith("/auth/admin/models/")){if(!providerSettings)throw Error("Provider settings unavailable");if(req.url.endsWith("/list"))result=providerSettings.inspect(identity);else {const body=await json(req),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");result=providerSettings.select(fresh,body);}}
-    else if(req.url.startsWith("/auth/admin/scanner/")){if(!scanner)throw Error("Scanner unavailable");if(req.url.endsWith("/status"))result=scanner.status(identity);else {await json(req);const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");result=scanner.start(fresh);}}
-    else if(req.url==="/auth/admin/sources/policy"||req.url.startsWith("/auth/admin/teams/")){
-     if(!sourcePolicy)throw Error("Source policy unavailable");
-     if(req.url.endsWith("/list"))result={teams:sourcePolicy.listTeams(identity)};
-     else {const body=await json(req),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");
-      if(req.url.endsWith("/policy")){sourcePolicy.change(fresh,body);result=adminApi.listSources(fresh);}
-      else if(req.url.endsWith("/save"))result={teams:sourcePolicy.saveTeam(fresh,body)};
-      else if(req.url.endsWith("/membership"))result={teams:sourcePolicy.membership(fresh,body)};
-      else return send(404,{error:"Not found"});
-     }
-    }
-    else if(req.url==="/auth/admin/sources/list")result=adminApi.listSources(identity);
-    else if(req.url==="/auth/admin/sources/register"){const body=await json(req),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");result=adminApi.registerSource(fresh,body);}
-    else if(req.url==="/auth/admin/sources/rename"){const body=await json(req),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");result=adminApi.renameSource(fresh,body);}
-    else if(req.url==="/auth/admin/sources/remove"){const body=await json(req),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");result=adminApi.removeSource(fresh,body);}else return send(404,{error:"Not found"});
-    const fresh=await authenticateRequest(req);
-    if(fresh.subject!==identity.subject||fresh.role!=="admin")throw Error("Administrator required");
-    return send(200,result);
    }
    if(req.url==="/auth/logout"){
     const outcome=await adapter.logout({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin});
