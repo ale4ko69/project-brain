@@ -9,6 +9,8 @@ const {createPrivateChroma}=require("./vector");
 const {createBgeEmbedding}=require("./semantic");
 const {createDemoChat}=require("./chat");
 const {createDemoResearcher}=require("./researcher");const {createManualEnrichment}=require("./researcher-enrichment");
+const {LOCAL_OWNER_METHOD}=require("../shared/local-owner-auth");
+const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createAuthHttp}=require("./auth-http");const {createDemoProfiles}=require("./profiles");const {createSourcePolicy}=require("./source-policy");const {createPinnedScanner}=require("./scanner");const {createProviderSettings}=require("./provider-settings");const {createDemoObservability}=require("./guest-observability");
 const {createAuthAdapter}=require("./auth-adapter");
 const {createDemoInvitations}=require("./invitations");
@@ -44,8 +46,10 @@ async function runIndex(env,c,knowledge,allowed=()=>true){
  }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
 }
 function digest(value){return createHash("sha256").update(String(value)).digest();}
-function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false}){
+function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null}){
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex demo access token");
+ if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp||typeof localWorkspace.sourceSlug!=="string"||canonicalSourcePath(localWorkspace.sourceSlug+"/file")!==localWorkspace.sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.renderChat!=="function"||!history||chat||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
+ const slug=localWorkspace?.sourceSlug||"ai-agent-fabric";
  const publicInfo=createPublicInfo();
  const authHttp=createAuthHttp({adapter:auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,guestObservability,notifications,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
@@ -55,6 +59,9 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
   res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'");
   let streaming=false;const send=(status,body,type="application/json")=>{if(res.destroyed)return;if(streaming){if(!res.destroyed)res.end(JSON.stringify({type:status>=400?"error":"final",status,result:body})+"\n");return;}res.writeHead(status,{"Content-Type":type+"; charset=utf-8"});res.end(type==="application/json"?JSON.stringify(body):body);};
+  if(localWorkspace){try{auth.checkRequest(req);}catch{return send(403,{error:"Local access required"});}
+   if(["/admin","/dashboard","/researcher","/researcher-stats","/original-login"].includes(req.url))return send(404,{error:"Not found"});
+  }
   const publicPage=req.method==="GET"?publicInfo.route(req.url):null;
   if(publicPage){
    res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
@@ -78,7 +85,7 @@ function createHandler({token,knowledge,chat=null,auth=null,invitations=null,adm
    if(adminPage&&req.url!=="/admin"&&!adminApi)return send(503,{error:"Administration unavailable"});
    const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"ui-chat.html":"ui-login.html");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{return send(200,publicInfo.renderShell(fs.readFileSync(path.join(__dirname,file),"utf8")),"text/html");}
+   try{let html=localWorkspace&&!identity?localWorkspace.loginHtml:fs.readFileSync(path.join(__dirname,file),"utf8");if(localWorkspace&&identity)html=localWorkspace.renderChat(html);return send(200,publicInfo.renderShell(html),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url.startsWith("/preview-assets/shoelace/")){

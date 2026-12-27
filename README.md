@@ -9,6 +9,18 @@ An intelligent assistant that understands software projects through their source
 
 [Try the demo](https://ai.isravip.com/) · [Key capabilities](#key-capabilities) · [How it works](#how-it-works) · [Documentation](#documentation)
 
+## Run a private local workspace
+
+A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports an explicitly approved local Git checkout, private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication or paid AI requests.
+
+Follow the [local workspace setup guide](standalone/README.md). After the initial owner and source setup, launch it with:
+
+```sh
+npm run start:local -- /absolute/private/workspace-config.json
+```
+
+This is an initial retrieval-only installation, not full hosted feature parity. Semantic embeddings, Researcher, the first-run settings UI and a complete one-command installer are still being restored.
+
 ## What is Project Brain?
 
 A software project contains far more knowledge than its source files alone. Architecture, technical decisions, API documentation, implementation details, dependencies, and operational procedures are often spread across many files. Finding a relevant document is helpful, but understanding how several parts of a system work together can require hours of reading.

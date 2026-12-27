@@ -1,0 +1,112 @@
+"use strict";
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),{randomBytes,createHash}=require("node:crypto"),{spawnSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
+const {inside}=require("../shared/project-layout");
+const {loadApprovedGitSource}=require("../shared/approved-git-source");
+const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
+const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../demo");
+const {loginHtml,loginScript,renderChat}=require("./ui");
+const project=fs.realpathSync(path.resolve(__dirname,".."));
+const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+function canonicalDirectory(dir){
+ if(typeof dir!=="string"||!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir||!fs.lstatSync(dir).isDirectory())throw Error("Canonical absolute directory required");
+ return dir;
+}
+function privateDirectory(raw){
+ if(process.platform==="win32"||typeof process.getuid!=="function")throw Error("Standalone initial runtime requires POSIX owner-only storage");
+ const dir=canonicalDirectory(raw),stat=fs.lstatSync(dir);
+ if(stat.uid!==process.getuid()||(stat.mode&0o077)!==0||inside(project,dir)||inside(dir,project))throw Error("Private runtime outside project required");
+ return dir;
+}
+function fixedFile(dir,name,{create=false}={}){
+ const file=path.join(dir,name);
+ if(create&&!fs.existsSync(file)){const fd=fs.openSync(file,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);fs.closeSync(fd);}
+ const stat=fs.lstatSync(file);
+ if(!stat.isFile()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)!==0||fs.realpathSync(file)!==file)throw Error("Private owner-only runtime file required");
+ return file;
+}
+function writeNew(dir,name,record){
+ const fd=fs.openSync(path.join(dir,name),fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(record)+"\n");fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+}
+function validateConfig(raw){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!=="origin,runtimeDir,source,vector")throw Error("Explicit standalone config requires runtimeDir, origin, source and vector");
+ const runtimeDir=privateDirectory(raw.runtimeDir),source=raw.source;
+ if(!source||Object.keys(source).sort().join(",")!=="approvedSource,checkoutDir,expectedOrigin,ref,slug,sourceRoot"||source.approvedSource!==true||typeof source.slug!=="string"||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(source.slug)||typeof source.ref!=="string"||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref))throw Error("Explicit approved Git source descriptor required");
+ const root=canonicalDirectory(source.sourceRoot),checkout=canonicalDirectory(source.checkoutDir);
+ if(!inside(root,checkout)||inside(root,runtimeDir)||inside(runtimeDir,root))throw Error("Separate approved source and runtime directories required");
+ if(source.expectedOrigin!==null&&(typeof source.expectedOrigin!=="string"||!source.expectedOrigin.startsWith("https://")||source.expectedOrigin.includes("@")||source.expectedOrigin.includes("?")||source.expectedOrigin.includes("#")))throw Error("Explicit local null origin or credential-free HTTPS origin required");
+ const vector=raw.vector;
+ if(!vector||!(vector.mode==="disabled"&&Object.keys(vector).join(",")==="mode"||vector.mode==="lexical-chroma"&&Object.keys(vector).sort().join(",")==="mode,url"&&/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/$/.test(vector.url)&&Number(new URL(vector.url).port)<=65535))throw Error("Explicit disabled vector or isolated loopback lexical Chroma required");
+ return {runtimeDir,origin:raw.origin,source:{...source},vector:{...vector}};
+}
+function verifyVendor(){
+ const outcome=spawnSync(process.execPath,[path.join(project,"tools/vendor/vendor-install.mjs"),"--root",project,"--verify-only"],{encoding:"utf8",timeout:15000,maxBuffer:128*1024});
+ if(outcome.status!==0)throw Error("Pinned browser assets missing or invalid; run npm run vendor:install and npm run vendor:verify");
+}
+function bindWorkspace(config,ownerSubject){
+ const {runtimeDir,source,vector}=config,identity=hash([source.slug,source.sourceRoot,source.checkoutDir,source.expectedOrigin,ownerSubject,vector.mode,vector.url??null]);
+ const filename=path.join(runtimeDir,"workspace.json");
+ if(!fs.existsSync(filename))writeNew(runtimeDir,"workspace.json",{version:1,identity,namespace:"pb-local-"+randomBytes(8).toString("hex")});
+ const file=fixedFile(runtimeDir,"workspace.json");if(fs.statSync(file).size>1024)throw Error("Invalid workspace binding");
+ const record=JSON.parse(fs.readFileSync(file,"utf8"));
+ if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
+ return record;
+}
+async function startLocalWorkspace(raw,{vectorRequest=fetch}={}){
+ const config=validateConfig(raw),{runtimeDir,source,vector}=config;
+ const auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
+ verifyVendor();
+ const lock=path.join(runtimeDir,".workspace.lock"),fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
+ let db,server,closed=false;
+ async function close(){
+  if(closed)return;closed=true;
+  try{if(server?.listening)await new Promise(resolve=>server.close(resolve));}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
+ }
+ try{
+  const snapshot=await loadApprovedGitSource(source);
+  const binding=bindWorkspace(config,auth.getAdminSubject());
+  const vectorAdapter=vector.mode==="lexical-chroma"?createPrivateChroma(vector.url,{request:vectorRequest,namespace:binding.namespace}):null;
+  const filename=fixedFile(runtimeDir,"workspace.sqlite",{create:true});
+  for(const suffix of ["-journal","-wal","-shm"])if(fs.existsSync(filename+suffix))fixedFile(runtimeDir,"workspace.sqlite"+suffix);
+  db=new DatabaseSync(filename);
+  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter}:{vectorDisabled:true});
+  const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
+  const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
+  if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
+  const handle=createHandler({auth,knowledge,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  server=http.createServer(async(req,res)=>{
+   try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
+   if(req.method==="GET"&&req.url==="/local-assets/login.js"){
+    res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(loginScript);return;
+   }
+   try{await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+  });
+  server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});
+  return {close,origin:config.origin,sourceSlug:source.slug,sourceRef:source.ref,vectorMode:vector.mode};
+ }catch(e){await close();throw e;}
+}
+function initializeRuntime(dir){
+ if(process.platform==="win32"||typeof process.getuid!=="function")throw Error("Standalone initial runtime requires POSIX owner-only storage");
+ if(typeof dir!=="string"||!path.isAbsolute(dir)||path.resolve(dir)!==dir||inside(project,dir)||inside(dir,project)||fs.realpathSync(path.dirname(dir))!==path.dirname(dir))throw Error("Canonical new runtime path outside the source required");
+ fs.mkdirSync(dir,{mode:0o700});
+ return initializeLocalOwner({directory:dir});
+}
+function readConfig(file){
+ if(typeof file!=="string"||!path.isAbsolute(file)||fs.realpathSync(file)!==file)throw Error("Explicit canonical config path required");
+ const stat=fs.statSync(file);if(!stat.isFile()||stat.size>8192||stat.uid!==process.getuid()||(stat.mode&0o022)!==0)throw Error("Explicit owner-controlled config required");
+ return JSON.parse(fs.readFileSync(file,"utf8"));
+}
+async function main(){
+ process.umask(0o077);
+ const [command,arg,...rest]=process.argv.slice(2);if(!arg||rest.length||!["init","serve"].includes(command))throw Error("Usage: node standalone/index.js init <new-runtime-dir> OR serve <config.json>");
+ if(command==="init"){
+  if(!process.stdout.isTTY||!process.stdin.isTTY)throw Error("Initialize only in an interactive private terminal; never redirect the owner key");
+  const result=initializeRuntime(arg);process.stdout.write("Local owner access key (copy privately; shown once): "+result.accessKey+"\n");return;
+ }
+ const workspace=await startLocalWorkspace(readConfig(arg));
+ console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
+ for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
+}
+if(require.main===module)main().catch(()=>{console.error("Standalone startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and vector prerequisites. See standalone/README.md.");process.exitCode=1;});
+module.exports={startLocalWorkspace,initializeRuntime};
