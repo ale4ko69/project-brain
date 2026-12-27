@@ -282,3 +282,6 @@
 
 !/standalone/researcher-worker.js
 !/tests/standalone-schedule.test.js
+
+!/standalone/workspace-backup.js
+!/tests/standalone-backup.test.js

@@ -46,7 +46,7 @@ The operator must have already set the durable owner password and own the privat
 2. Type the complete displayed `REPIN <64-character-candidate-hash>` to approve publication. Cancel or a changed candidate during review leaves the previous index and config untouched. The command rescans and checks the same candidate, current owner/source binding and old verified manifest again before committing.
 3. On success, restart from the **same** installer-owned private config (production folder startup verifies it under the workspace lock and refuses stale copies): `npm start -- /absolute/private/project-brain-runtime/config.json`. The new revision uses the existing atomic FTS/CodeGraph/manifest publication, retains chat history and invalidates the old source ref for citation reads and scoped integration credentials. Old historical citation metadata is retained; an old ref cannot open new content. This is not archival of previous source bytes or rollback of a successful new publication.
 
-On a failed index transaction, the prior ready index and exact prior config are retained. The fact the old snapshot is retained does not make unapproved folder changes readable at normal startup: restore its exact pinned content or retry an explicit repin. The first safe operation supports vector-disabled folder workspaces only; Git repin through this command, vector collection updates, live refresh, multi-source registry and full backup/restore remain separate work. There are no paid provider calls or remote API operations.
+On a failed index transaction, the prior ready index and exact prior config are retained. The fact the old snapshot is retained does not make unapproved folder changes readable at normal startup: restore its exact pinned content or retry an explicit repin. The first safe operation supports vector-disabled folder workspaces only; Git repin through this command, vector collection updates, live refresh, multi-source registry and vector-aware backup/restore remain separate work. There are no paid provider calls or remote API operations.
 
 #### Recovery after an interrupted repin
 
@@ -205,7 +205,7 @@ To change the local owner password, enter the current password, choose and confi
 - Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.
 
 ## Verification
-Run `node --test tests/standalone.test.js tests/standalone-folder.test.js tests/standalone-folder-repin.test.js` after verifying the pinned browser assets. The folder suites exercise operator approval, refusal on changed content or root identity, actual local HTTP retrieval/citations, read-only settings metadata, restart history, explicit revision diffs, injected SQLite publication failure and real child-process crashes/recovery with disposable synthetic folders. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. Run `node --test tests/local-atomic-index.test.js` for real SQLite transaction-failure injection, prior snapshot preservation, file-manifest change detection, same-ref reuse, actual changed-only FTS writes, ranked full-rebuild parity, atomic legacy migration, manifest/content tamper denial, graph parse-cache reuse, moved-import resolution, clean graph parity and build-lease isolation. These fixtures, including the atomic-index baseline PR #57 and local-folder onboarding tests, do not prove a live external Chroma installation, BGE inference, paid-provider acceptance or hosted release. The Node.js 24/POSIX installer is tested; a complete backup/restore workflow remains pending.
+Run `node --test tests/standalone.test.js tests/standalone-folder.test.js tests/standalone-folder-repin.test.js` after verifying the pinned browser assets. The folder suites exercise operator approval, refusal on changed content or root identity, actual local HTTP retrieval/citations, read-only settings metadata, restart history, explicit revision diffs, injected SQLite publication failure and real child-process crashes/recovery with disposable synthetic folders. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. Run `node --test tests/local-atomic-index.test.js` for real SQLite transaction-failure injection, prior snapshot preservation, file-manifest change detection, same-ref reuse, actual changed-only FTS writes, ranked full-rebuild parity, atomic legacy migration, manifest/content tamper denial, graph parse-cache reuse, moved-import resolution, clean graph parity and build-lease isolation. These fixtures, including the atomic-index baseline PR #57 and local-folder onboarding tests, do not prove a live external Chroma installation, BGE inference, paid-provider acceptance or hosted release. The Node.js 24/POSIX installer and vector-disabled private offline backup/restore are tested; vector-aware backup and source rebinding remain pending.
 
 ## Optional read-only integrations
 
@@ -286,3 +286,42 @@ password-protected Researcher page. Shutdown aborts and waits for the active
 tick before closing the database. Missed intervals are skipped, uncertain
 occurrences require explicit stopped-worker recovery, and any new schedule
 requires fresh owner approval. See [Researcher](../docs/researcher.md).
+
+
+## Private offline backup and restore
+
+This Linux/Node.js 24 workflow is for one **stopped, vector-disabled** standalone workspace with a durable password owner, an installer-owned private `config.json`, and a verified ready format-2 local index. It supports either approved local Git or approved local-folder sources at their existing pinned revision. It does not read or copy external sources during backup, change credentials on the original runtime, contact a provider, or touch the hosted demo.
+
+Choose a private owner-only directory on trusted encrypted storage **outside the Project Brain checkout, all Git checkouts, source and runtime**. The command creates the final named directory itself and refuses an existing path. Stop the original workspace, including all process/worker activity. From the Project Brain repo:
+
+```sh
+umask 077
+mkdir -m 700 "$HOME/pb-private-backups"    # only if it does not already exist
+npm run backup:local -- /absolute/private/runtime/config.json "$HOME/pb-private-backups/example-2026-12-27"
+```
+
+Read the warning and type `BACKUP` at the interactive prompt. A successful backup contains exactly:
+
+- `config.json` (private pinned source/runtime configuration),
+- `local-owner.json` (owner UUID, password hash, generation, optional mailbox),
+- `workspace.json` (source/owner binding and namespace),
+- `workspace.sqlite` (index, evidence bodies, chat history, profile, ledger, research and private settings),
+- `backup-manifest.json` (format, source/ref, verified index digests, file sizes and SHA-256 checksums).
+
+Treat **the entire backup as sensitive private data**, including stored evidence, history, settings, password hash and owner record. The workflow does not encrypt the backup; which means the operator must use trusted encrypted storage and not share, email, commit or publish these files. It copies no external source checkout, environment variables, provider or SMTP credential files, generated Chrome ZIP, or unrecognized runtime files. Indexed evidence in the database may nevertheless contain sensitive material, so never treat it as a public export. SHA-256 detects accidental corruption; it does not prove trust or authenticity of a maliciously replaced backup. Only restore backups you created and trust.
+
+Restore is an explicit new-copy operation. Make an owner-only parent directory outside the source, original runtime and backup. Choose a free, **different** loopback port, and keep the original stopped while verifying the recovered copy. Example:
+
+```sh
+mkdir -m 700 "$HOME/pb-private-restores"   # only if it does not already exist
+npm run restore:local -- "$HOME/pb-private-backups/example-2026-12-27" "$HOME/pb-private-restores/recovered" 8081
+npm run start:local -- "$HOME/pb-private-restores/recovered/config.json"
+```
+
+Type `RESTORE` at the prompt. This checks the manifest and every checksum, SQLite integrity and foreign keys, ready checkpoint, current published index/content manifest, workspace/owner identity, and the exact original approved source revision. It requires the source still be at its original canonical path and binding: clean pinned Git commit or identical folder root/device/inode and content ref. Source migration, changed paths, folder inode changes, repinning as part of restore, and source-unavailable/off-machine restores are not inferred or supported. The original runtime itself need not be available to restore, but this is not an original-path overwrite or a source backup.
+
+The restored copy preserves the durable owner identity and password, source pin, index, chat/profile/history, completed Researcher data and usage ledgers. It rotates the copied owner generation, revokes copied machine API grants, disables both AI workload settings, clears SMTP activation/candidates, pauses active schedules and marks pending research jobs/running occurrences interrupted. This deliberately avoids old keys, mail, provider calls and automation replay. No plaintext provider/SMTP secrets are copied; sign in with the preserved password and separately reconfigure fresh credentials, SMTP, integration grants, and any schedules only after checking history and search. A future source rebind or full deployment migration is not implied.
+
+The runtime lock prevents backup while a workspace is running. Start the restored copy without `PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED` unless explicitly enabling its worker; copied schedules are paused and old dispatch settings are disabled even if the worker is enabled. Pending repin/owner locks, SQLite WAL/SHM/journal sidecars, unsupported vector mode, unavailable ready manifest, non-private/symlinked/hardlinked files, existing destinations and unexpected backup members are refused. This first implementation bounds SQLite at 1 GiB. A failed/interrupted backup may leave a private partial directory without a valid final manifest; a failed/interrupted restore may leave a **locked** private partial directory. Never manually unlock it or use it as a live workspace. Preserve for local review or remove that exact designated incomplete copy after confirming its purpose; retry with a **new** destination. Neither failure overwrites the original. Old ordinary workspace locks are never automatically cleared.
+
+Run `node --test tests/standalone-backup.test.js` for disposable Linux fixtures: actual private folder and Git installer, verified backup, real standalone restore/restart, preserved sign-in/history/citations, stale API grant rejection, disabled provider/SMTP settings, paused schedule, and refusal of running/unsafe/tampered/unapproved copies. Vector/Chroma collections, externally provisioned credentials, encryption/key management, archive portability, cross-platform ACLs and in-place recovery remain outside this first tested scope.
