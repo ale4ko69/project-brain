@@ -214,3 +214,18 @@ test("hosted authenticated chat displays one fixed approved source and authorize
  state="ready";revision='<script>alert(1)</script>';const invalid=await call("/");assert(invalid.body.includes("Pinned revision unavailable"));assert(!invalid.body.includes(revision));
  for(const url of ["/local/sources/chats/available","/local/sources/chat","/local/sources/page"])assert.notEqual((await call(url,{method:"POST"})).status,200);
 });
+
+test("history import and replay authorization bind the explicit server-approved source, never a fallback",async()=>{
+ const {createAuthHttp}=require("../runtime/auth-http");
+ const identity={subject:"owner",role:"admin"},adapter={authenticate:async()=>identity};
+ const proofCalls=[];let allow=true,denySecond=false,reads=0,imports=0;
+ const sourcePolicy={proof(_identity,slug){assert.equal(slug,"approved-fixture");proofCalls.push(slug);return allow&&!(denySecond&&proofCalls.length===2)?1:null;}};
+ const history={read(){reads++;return {chat:{id:"fixture"}};},importTranscript(){imports++;return {id:"fixture"};}};
+ for(const sourceSlug of [undefined,"../outside","two/slugs"])assert.throws(()=>createAuthHttp({adapter,sourcePolicy,sourceSlug}),/approved source scope/);
+ const transport=createAuthHttp({adapter,sourcePolicy,sourceSlug:"approved-fixture",history});
+ const post=async(url,body)=>{let status;await transport.handle({method:"POST",url,headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield JSON.stringify(body);}},{writeHead(code){status=code;},end(){}});return status;};
+ assert.equal(await post("/auth/chats/get",{id:"fixture"}),200);assert.equal(reads,1);
+ assert.equal(await post("/auth/chats/import",{format:"markdown",text:"fixture"}),200);assert.equal(imports,1);
+ allow=false;assert.equal(await post("/auth/chats/get",{id:"fixture"}),403);assert.equal(await post("/auth/chats/import",{format:"markdown",text:"fixture"}),403);assert.equal(reads,1);assert.equal(imports,1);
+ allow=true;denySecond=true;proofCalls.length=0;assert.equal(await post("/auth/chats/import",{format:"markdown",text:"fixture"}),401);assert.equal(imports,1);
+});

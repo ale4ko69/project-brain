@@ -1,6 +1,7 @@
 "use strict";
 const {randomBytes}=require("node:crypto");
 const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+const {canonicalSourcePath}=require("../shared/source-access-policy");
 const paths=new Set(["/auth/status","/auth/local/login","/auth/local/password/setup","/auth/local/password/login","/auth/local/password/change","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect"]);
 const names=new Set(["__Host-ai-brain-otp","__Host-ai-brain-session"]);
 function cookies(header,localCookieName=null,localOtpName=null){
@@ -22,8 +23,9 @@ async function json(req,maxBytes=2048){
 }
 // Never read forwarding headers here. Deployment-specific ingress may provide a
 // separately verified requestKey callback; the default uses the actual socket.
-function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=null,chatProvider=null,hostedAdmissionRoutes=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
+function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=null,sourceSlug=null,chatProvider=null,hostedAdmissionRoutes=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
  const localOwner=adapter?.method===LOCAL_OWNER_METHOD;
+ if(sourcePolicy&&(typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug))throw Error("Explicit approved source scope required");
  if(hostedAdmissionRoutes!==null&&(localOwner||typeof hostedAdmissionRoutes.matches!=="function"||typeof hostedAdmissionRoutes.handle!=="function"||typeof hostedAdmissionRoutes.recover!=="function"))throw Error("Explicit hosted auth route adapter required");
  const localCookieName=localOwner?adapter.cookieName:null;
  if(localOwner&&!(typeof localCookieName==="string"&&localCookieName.startsWith(LOCAL_OWNER_COOKIE+"-")&&/^[1-9][0-9]{3,4}$/.test(localCookieName.slice(LOCAL_OWNER_COOKIE.length+1))))throw Error("Invalid local owner cookie policy");
@@ -117,11 +119,11 @@ function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=nu
    if(req.url.startsWith("/auth/chats/")){
     if(!history)throw Error("Chat history unavailable");
     const identity=await authenticateRequest(req);
-    if(req.url.endsWith("/list"))return send(200,{chats:history.list(identity)});if(req.url.endsWith("/import")){if(sourcePolicy&&sourcePolicy.proof(identity,"ai-agent-fabric")==null)return send(403,{error:"Source access unavailable"});const body=await json(req,135000),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role||sourcePolicy&&sourcePolicy.proof(fresh,"ai-agent-fabric")==null)throw Error("Chat unavailable");if(Object.keys(body).some(k=>!["format","text"].includes(k)))throw Error("Invalid transcript");return send(200,{chat:history.importTranscript(fresh,body)});}
+    if(req.url.endsWith("/list"))return send(200,{chats:history.list(identity)});if(req.url.endsWith("/import")){if(sourcePolicy&&sourcePolicy.proof(identity,sourceSlug)==null)return send(403,{error:"Source access unavailable"});const body=await json(req,135000),fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role||sourcePolicy&&sourcePolicy.proof(fresh,sourceSlug)==null)throw Error("Chat unavailable");if(Object.keys(body).some(k=>!["format","text"].includes(k)))throw Error("Invalid transcript");return send(200,{chat:history.importTranscript(fresh,body)});}
     const body=await json(req),fresh=await authenticateRequest(req);
     if(fresh.subject!==identity.subject||fresh.role!==identity.role)throw Error("Chat unavailable");
     if(req.url.endsWith("/create"))return send(200,{chat:history.create(fresh)});
-    if(req.url.endsWith("/get")){if(sourcePolicy&&sourcePolicy.proof(fresh,"ai-agent-fabric")==null)return send(403,{error:"Source access unavailable"});return send(200,history.read(fresh,body.id));}
+    if(req.url.endsWith("/get")){if(sourcePolicy&&sourcePolicy.proof(fresh,sourceSlug)==null)return send(403,{error:"Source access unavailable"});return send(200,history.read(fresh,body.id));}
     if(req.url.endsWith("/rename"))return send(200,{chat:history.rename(fresh,body.id,body.title)});
     if(req.url.endsWith("/pin"))return send(200,{chat:history.pin(fresh,body.id,body.pinned)});
     if(req.url.endsWith("/delete-turns"))return send(200,{deleted:history.removeTurns(fresh,body.id,body.requestIds)});if(req.url.endsWith("/delete-turn"))return send(200,{deleted:history.removeTurn(fresh,body.id,body.requestId)});if(req.url.endsWith("/delete"))return send(200,{deleted:history.remove(fresh,body.id)});
