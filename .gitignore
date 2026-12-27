@@ -272,3 +272,6 @@
 
 !/standalone/local-research-schedule.js
 !/tests/local-research-schedule.test.js
+
+!/standalone/scheduled-researcher-runtime.js
+!/tests/scheduled-researcher-runtime.test.js

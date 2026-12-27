@@ -174,3 +174,48 @@ model requests are made in this scheduler slice. Actual scheduled
 Researcher runner/ledger dispatch integration, durable worker lifecycle,
 UI controls, explicit enablement, and real browser acceptance are separate
 follow-up work. Hosted demonstration behavior remains unchanged.
+
+### Fixed scheduled Researcher runner integration
+
+The trusted standalone integration entry point is
+`createScheduledResearcherRuntime({db, auth, ownerDirectory, knowledge, source,
+workloads, sourceAllowed, exclusiveRuntime:true, workerEnabled:false})`.
+It constructs the manual Researcher management API and scheduling API over
+the same private SQLite database. The default worker is disabled. There is
+no arbitrary dispatcher parameter and no exposed scheduled execution method
+on the returned manual Researcher object. The integration is not mounted in
+standalone startup yet and has no timer or automatic restart execution.
+
+When a future trusted runtime explicitly enables worker ticks and calls
+schedules.tick(), the fixed internal dispatcher creates exactly one job linked
+durably to the schedule occurrence. It confirms the persisted claim, bound
+owner generation, current exact approved indexed file/ref/fingerprint,
+Researcher provider/model/version and configured budget before dispatch and
+before publication. It runs the same fixed prompt/evidence validation and
+actual persistent Researcher ledger reservation/finalization as a manual job.
+No Chat credential, implicit fallback or separate extra model request occurs.
+Manual and scheduled jobs share the same Researcher request/token quota and
+single active job limit.
+
+A scheduled job cannot be started through the manual Run method, even if
+found queued after a crash. An occurrence can create only one linked local job.
+Success updates the generated note, job status and schedule occurrence
+completion within the same SQLite transaction. If commit fails, the note
+and completion roll back but the already attempted provider request remains
+charged. The occurrence is not retried. Revoked owner generation, paused
+schedule, changed source/provider/config or cancellation denies publication.
+
+Explicit stopped-worker recovery in the scheduling API marks its durable
+uncertain occurrence and linked queued/running job interrupted, and pauses
+that schedule, without dispatch. Manual recovery excludes linked scheduled
+jobs. Completed notes remain bound to their original current indexed source;
+their linkage is visible in job status, not stored as source material.
+
+Tests exercise actual fixed scheduled dispatch using a synthetic approved
+Git repository, real owner password, SQLite storage, separate Chat/Researcher
+settings, and mocked provider responses. They verify shared quota, exact
+Researcher credential, completion/occurrence atomicity (including injected
+commit failure), pause and owner/model revocation, restart and uncertain
+claim recovery. No live provider call was made. Worker startup, durable
+timer/enablement control, schedule management UI, and real browser/live
+provider acceptance remain separate work.
