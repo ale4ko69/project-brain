@@ -118,12 +118,20 @@ test("failed new semantic revision preserves previous complete collection; parti
  const ref=f.git("rev-parse","HEAD"),next={...f.config,source:{...f.config.source,ref}};
  f.setFailAt(f.embeds.length+2);
  await assert.rejects(()=>startLocalWorkspace(next),/Invalid BGE vectors\/model/);
+ const {DatabaseSync}=require("node:sqlite"),priorDb=new DatabaseSync(path.join(f.config.runtimeDir,"workspace.sqlite"),{readOnly:true});
+ try{
+  assert.equal(priorDb.prepare("SELECT ref FROM local_knowledge_checkpoint WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);
+  assert.equal(priorDb.prepare("SELECT state FROM local_knowledge_checkpoint WHERE slug=?").get(f.config.source.slug).state,"ready");
+  assert.equal(priorDb.prepare("SELECT ref FROM demo_graph_search_state WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);
+  assert.equal(priorDb.prepare("SELECT ref FROM local_index_manifest WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);
+  const persisted=priorDb.prepare("SELECT content FROM wiki_search WHERE path=?").get(f.config.source.slug+"/processor.js").content;assert(!persisted.startsWith("Source ref: "));assert(persisted.includes("orchidProcessor"));
+ }finally{priorDb.close();}
  assert.equal(f.collections.size,2);assert.equal(original.id,originalId);assert.equal(JSON.stringify(original.metadata),originalMetadata);assert.equal(JSON.stringify(original.rows),originalRows);assert.equal(original.metadata.state,"complete");
  const candidate=[...f.collections.values()].find(c=>c.metadata.ref===ref);assert(candidate);assert.equal(candidate.metadata.state,"building");assert(candidate.rows.length>0&&candidate.rows.length<candidate.metadata.expectedCount);
  const partialRows=JSON.stringify(candidate.rows),writes=f.upserts.length,promotions=f.promotions.length,embedCount=f.embeds.length;
  f.setFailAt(null);await assert.rejects(()=>startLocalWorkspace(next),/collection incomplete; explicit recovery required/);
  assert.equal(JSON.stringify(candidate.rows),partialRows);assert.equal(f.upserts.length,writes);assert.equal(f.promotions.length,promotions);assert.equal(f.embeds.length,embedCount);assert.deepEqual(f.deletions,[]);
- // No automatic SQLite rollback. Rebuild the explicitly reapproved old checkout,
+ // Previously published SQLite state is preserved. Restart only with the explicitly reapproved old checkout,
  // which must be pinned to the actual previous commit before it can be served.
  f.git("checkout","--detach",f.config.source.ref);
  workspace=await startLocalWorkspace(f.config);const client=requests(f.config.origin);

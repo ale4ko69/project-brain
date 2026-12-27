@@ -254,3 +254,21 @@
 
 !/standalone/local-researcher.js
 !/tests/local-researcher.test.js
+
+!/standalone/researcher-http.js
+!/standalone/ui-researcher.html
+!/standalone/ui-researcher.js
+!/tests/standalone-researcher.test.js
+
+!/shared/approved-folder-source.js
+!/tests/approved-folder-source.test.js
+!/docs/local-folder-source.md
+
+!/shared/local-index-manifest.js
+!/tests/local-atomic-index.test.js
+
+!/standalone/local-source.js
+!/tests/standalone-folder.test.js
+
+!/standalone/local-research-schedule.js
+!/tests/local-research-schedule.test.js

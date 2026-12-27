@@ -15,19 +15,25 @@ This checkout is the permanent `demo` branch, used to build the separately hoste
 
 ## Run a private local workspace
 
-A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports an explicitly approved local Git checkout, private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication; retrieval requires no paid AI requests.
+A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports one explicitly approved local Git checkout or a local documentation folder (folder mode on Linux), private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication; retrieval requires no paid AI requests.
 
-From a Project Brain `main` checkout, run this interactive setup command in a private terminal:
+From a Project Brain `main` checkout, choose one interactive setup command in a private terminal. For a clean Git checkout:
 
 ```sh
 npm run setup:local
 ```
 
-It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches on `main` use the saved private config with `npm start -- /absolute/private/project-brain-runtime/config.json`. The explicit `npm run start:local -- <config>` alias remains available for local regression testing in this checkout. See the [local workspace setup and recovery guide](standalone/README.md).
+For an approved local documentation folder on Linux:
+
+```sh
+npm run setup:folder
+```
+
+Run only the command for your one source in each new private workspace. It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches on `main` use the saved private config with `npm start -- /absolute/private/project-brain-runtime/config.json`. The explicit `npm run start:local -- <config>` alias remains available for isolated local regression testing in this checkout. See the [local workspace setup and recovery guide](standalone/README.md).
 
 Use the default `main` branch for a private workspace. The separately hosted online demo is built from the permanent `demo` branch and is not the default local startup path. Shared modules still have historical `demo/` filenames while their implementation is being separated; do not launch them directly for a private installation. See [release staging](tools/release/README.md) for explicit branch selection.
 
-This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Optional semantic BGE retrieval is available with separately provisioned local services; actual external model/service installation still needs validation. Researcher, multi-source administration and Windows ACL support are still being restored.
+This is a tested Node.js 24/POSIX retrieval-first installer with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Manual Researcher jobs, progress, cancellation and private generated notes have been verified with synthetic provider responses; automatic scheduling and live provider acceptance remain separate work. Optional semantic BGE retrieval is available with separately provisioned local services; actual external model/service installation still needs validation. Local indexing (atomic-index baseline PR #57) atomically publishes a verified source revision and retains prior completed snapshots on failed updates, and reuses unchanged full-text rows across revisions. The local folder onboarding suite verifies the actual setup and loopback HTTP search/citations/history, including refused unapproved changes. Multi-source administration, backup/restore and Windows ACL support are still being restored. These local tests do not establish a new hosted release.
 
 ## What is Project Brain?
 
@@ -118,12 +124,12 @@ Project Brain has a working hosted demonstration with three-way retrieval, AI an
 
 The current demo deliberately uses a fixed, approved source revision. The broader self-hosted installation and additional capabilities are being developed. Planned work includes:
 
-- Connecting and managing Git repositories and local documentation folders, with branch selection.
-- Incremental indexing of changed files, versioned snapshots and rollback.
-- Automated Researcher scheduling, queues, progress, and structured knowledge-page generation.
+- Multi-source administration, branch selection and source lifecycle management (the single-source Git and local-folder installers are already tested).
+- Explicit candidate repinning, further changed-file indexing optimization and operator rollback (atomic publication and file manifests are tested locally).
+- Automated Researcher scheduling and structured knowledge-page promotion (manual jobs, queue/progress and private notes are already tested).
 - Richer cross-language CodeGraph analysis, including additional call and implementation relationships.
-- Additional provider adapters, configurable integrations and MCP access.
-- A reproducible standalone installation, backup and restore workflow.
+- Additional provider adapters and remote MCP transport (local SDK/CLI/MCP and Chrome integration setup are restored with their documented test limits).
+- A verified backup and restore workflow and additional platform support (the reproducible Node.js 24/POSIX installer is already tested).
 
 The available demo is an opportunity to explore the current product, not a guarantee that every planned capability is already available.
 
