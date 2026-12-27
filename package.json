@@ -17,6 +17,8 @@
     "repin:folder": "node standalone/index.js repin-folder",
     "recover:folder": "node standalone/index.js recover-folder",
     "recover:local": "node standalone/index.js recover",
+    "backup:local": "node standalone/workspace-backup.js backup",
+    "restore:local": "node standalone/workspace-backup.js restore",
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",
