@@ -10,8 +10,7 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "index": "node demo/index.js index",
-    "start": "node demo/index.js serve",
+    "start": "node standalone/index.js serve",
     "start:local": "node standalone/index.js serve",
     "setup:local": "node standalone/index.js setup",
     "recover:local": "node standalone/index.js recover",

@@ -35,6 +35,7 @@ function configFor(file, profile, target) {
       JSON.stringify(Object.keys(cfg).sort()) !== JSON.stringify(EXACT_KEYS)) fail("Unexpected config fields");
   if (cfg.profile !== profile || cfg.branch !== PROFILE_BRANCH[profile] ||
       !SAFE_ID.test(cfg.targetId) || cfg.targetId !== target) fail("Target/profile/branch mismatch");
+  if (profile === "production" && target === "hosted-demo") fail("Reserved hosted-demo target requires demo profile");
   if (typeof cfg.repository !== "string") fail("Explicit repository required");
   if (cfg.repository.startsWith("https://")) {
     let url;
