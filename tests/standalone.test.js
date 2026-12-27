@@ -1,7 +1,7 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{execFileSync}=require("node:child_process"),{randomUUID}=require("node:crypto");
 const {startLocalWorkspace,initializeRuntime}=require("../standalone");
-const {createHandler}=require("../demo");
+const {createHandler}=require("../runtime/http-handler");
 async function port(){
  const server=net.createServer();await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok);});
  const value=server.address().port;await new Promise(ok=>server.close(ok));return value;
@@ -53,6 +53,12 @@ test("standalone clean local workspace starts real FTS/graph, private owner logi
  assert.notEqual((await client.post("/search",{...query,requestId:randomUUID(),mode:"ai"})).status,200);
  assert.equal((await client.post("/search",{...query,requestId:randomUUID()},{"X-AI-Brain-CSRF":"!wrong"})).status,401);
  assert.equal((await client.post("/auth/chats/get",{id:chat.id},{Origin:"http://example.invalid"})).status,403);
+ const extraChat=(await (await client.post("/auth/chats/create")).json()).chat;
+ for(let i=0;i<21;i++){
+  const response=await client.post("/search",{...query,chatId:extraChat.id,requestId:randomUUID()});
+  assert.equal(response.status,200,"Private owner retrieval should not inherit hosted request limits");
+  await response.json();
+ }
  await workspace.close();workspace=await startLocalWorkspace(config);
  assert.equal((await client.get("/auth/session")).status,401);
  await client.login(password,true);
@@ -67,7 +73,7 @@ test("standalone refuses unapproved source, dirty source, wrong ref, non-local o
  await assert.rejects(()=>startLocalWorkspace({...config,source:{...config.source,ref:"f".repeat(40)}}),/mismatch/);
  fs.appendFileSync(path.join(config.source.checkoutDir,"README.md"),"dirty");
  await assert.rejects(()=>startLocalWorkspace(config),/clean/);
- assert.throws(()=>createHandler({auth:{method:"email-otp"},knowledge:{},history:{},localWorkspace:{sourceSlug:"other",loginHtml:"",renderChat:s=>s}}),/local-only/);
+ assert.throws(()=>createHandler({profile:"local",sourceSlug:"other",retrievalAdmission:null,auth:{method:"email-otp"},knowledge:{},history:{},localWorkspace:{sourceSlug:"other",loginHtml:"",renderChat:s=>s}}),/local-only/);
 });
 test("explicit Chroma mode uses isolated namespaced protocol fixture, not live semantic retrieval",async t=>{
  const {config,accessKey}=await fixture(t,{mode:"lexical-chroma",url:"http://127.0.0.1:8000/"});

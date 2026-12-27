@@ -88,7 +88,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv,workloads,chat});
-  const handle=createHandler({auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
   server=http.createServer(async(req,res)=>{

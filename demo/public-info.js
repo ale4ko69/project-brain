@@ -36,7 +36,7 @@ function releaseIdentity(root) {
   const validStage = version && stage?.format === 1 && stage.activation === false &&
     ((stage.profile === "production" && stage.branch === "main") || (stage.profile === "demo" && stage.branch === "demo")) &&
     typeof stage.commit === "string" && /^[a-f0-9]{40}$/.test(stage.commit) && Array.isArray(stage.files) &&
-    IDENTITY_FILES.every(relative => {
+    (stage.profile === "demo" ? [...IDENTITY_FILES, "demo/retrieval-admission.js"] : IDENTITY_FILES).every(relative => {
       const matches = stage.files.filter(entry => entry?.path === relative);
       const data = readFixed(root, relative);
       return matches.length === 1 && data !== null && matches[0].bytes === data.length &&
