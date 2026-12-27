@@ -276,3 +276,6 @@
 
 !/standalone/scheduled-researcher-runtime.js
 !/tests/scheduled-researcher-runtime.test.js
+
+!/standalone/folder-repin.js
+!/tests/standalone-folder-repin.test.js

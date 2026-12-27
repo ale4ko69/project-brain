@@ -83,7 +83,7 @@ function recoverLocalOwner(runtimeDir){
  const auth=createLocalOwnerAuth({directory:runtimeDir,origin:"http://127.0.0.1:8080"});
  const lock=path.join(runtimeDir,".workspace.lock");let fd;
  try{fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch{throw new SetupError("Stop the workspace first. A lock remains; do not delete it automatically.");}
- try{return auth.status().passwordSetupRequired?rotateLocalOwnerKey({directory:runtimeDir}):resetLocalOwnerPassword({directory:runtimeDir});}finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+ try{require("./folder-repin").assertNoRepinJournal(runtimeDir);return auth.status().passwordSetupRequired?rotateLocalOwnerKey({directory:runtimeDir}):resetLocalOwnerPassword({directory:runtimeDir});}finally{fs.closeSync(fd);fs.unlinkSync(lock);}
 }
 // Explicit stopped-workspace mailbox change. Clear previous SMTP candidate
 // and activation before binding the new address; never replace the password.
@@ -97,6 +97,7 @@ function bindLocalOwnerMailbox(runtimeDir,email){
  const lock=path.join(runtimeDir,".workspace.lock");let fd;
  try{fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch{throw new SetupError("Stop the workspace first. A lock remains; do not delete it automatically.");}
  try{
+  require("./folder-repin").assertNoRepinJournal(runtimeDir);
   const filename=path.join(runtimeDir,"workspace.sqlite");
   if(fs.existsSync(filename)){
    for(const file of [filename,...["-journal","-wal","-shm"].map(s=>filename+s).filter(f=>fs.existsSync(f))]){
