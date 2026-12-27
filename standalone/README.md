@@ -70,7 +70,7 @@ Choose one credential source per workload:
 - **Local environment**: Chat uses `CHAT_AI_API_KEY`; Researcher uses `RESEARCHER_AI_API_KEY`. Supply it privately to the server process before starting. Restart after changing the process environment.
 - **Private file**: create a `credentials` directory under the private runtime with owner-only permissions (0700). Put the corresponding credential in the fixed regular file `chat.credential` or `researcher.credential` with owner-only permissions (0600). No symlinks or shared/hard-linked files. Supply secrets privately; do not include them in commands, logs, the project config or Git.
 
-The UI never accepts, renders, or returns provider secrets. A missing or invalid selected credential prevents an enabled configuration from replacing the previous saved settings. Disabling one workload does not affect the other. Email OTP/SMTP remains unconfigured in this local entrypoint; no mail is sent.
+The UI never accepts, renders, or returns provider secrets. A missing or invalid selected credential prevents an enabled configuration from replacing the previous saved settings. Disabling one workload does not affect the other. Email OTP/SMTP is optional and disabled by default; procedure below requires explicit verification before activation.
 
 To change the local owner password, enter the current password, choose and confirm the new password from Project Settings. A successful change revokes existing sessions and requires a new sign-in. Use the explicit operator recovery command below if the current password is lost.
 
@@ -88,3 +88,44 @@ Run `node --test tests/standalone.test.js` after verifying the pinned browser as
 ## Optional read-only integrations
 
 A durable owner may explicitly enable a scoped local machine credential for the CLI, SDK or installed Chrome extension. This is independent of browser login and uses the same exact loopback listener only. Install the locked optional API schema dependency and follow the [verified standalone API activation and grant-management guide](../api/README.md#verified-standalone-loopback-activation). No API grants are created automatically; hosted demo and remote network access remain disabled. Ordinary local UI setup does not require this optional dependency.
+
+### Optional native Email OTP (local owner)
+
+The local password remains the primary recovery method. Email OTP is optional;
+it is not enabled during installation and never contacts the hosted demo's
+identity service. Set the durable local password before enabling email.
+
+1. Stop the local workspace. Bind the operator-approved owner mailbox in a
+   private terminal:
+   `node standalone/index.js bind-mailbox <private-runtime-dir>`.
+   Enter the mailbox (or REMOVE) and confirm BIND. The command refuses a
+   running workspace, preserves the password and clears older SMTP
+   candidates/activations. No email is sent.
+2. Install the optional pinned SMTP component:
+   `npm ci --prefix shared/smtp-runtime --ignore-scripts`.
+   Provide SMTP_AUTH_PASSWORD in the private local server environment or
+   place the password in `<private-runtime-dir>/credentials/smtp.credential`
+   (0700 directory and 0600 regular single-link file on POSIX). Never put a
+   password in settings metadata, command arguments, source, or browser text.
+3. Restart the workspace with its existing private config and sign in using
+   the owner password. Open Project Settings → Authentication & email.
+   Enter SMTP host, port, required STARTTLS or implicit TLS, sender,
+   username, dedicated credential reference and bounded timeout. Save
+   candidate. Saving does not send mail or change the previous active
+   configuration.
+4. Only when ready, click Send verification code. Enter the six-digit code
+   received at the bound mailbox and click Verify & activate. The old active
+   settings remain in effect if the code or delivery fails. A successful
+   activation revokes stale Email OTP sessions/challenges, not password
+   sessions. Restart the workspace to load the verified active transport.
+   The local login page then offers both Password and Email OTP.
+5. Use the password to change these settings, disable Email OTP, or change
+   the password. OTP sessions cannot save administrator settings or change
+   the password. Password recovery remains the existing explicit stopped-
+   workspace recovery command. Missing SMTP credentials or runtime dependency
+   do not prevent password sign-in.
+
+SMTP integration is verified with synthetic injected transport and actual
+local HTTP/authentication; an operator-provided SMTP account must still be
+verified by the explicit test step. For credentials, TLS, retry limits and
+restart snapshot limitations, see [Authentication and permissions](../docs/access.md).

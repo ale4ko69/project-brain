@@ -21,11 +21,11 @@ function safeSettings(all,chatCapability=null){
 function createProjectSettings({db,auth,knowledge,source,vectorMode,runtimeDir,env=process.env,workloads=null,chat=null}={}){
  const security=createAuthHttp({adapter:auth});
  workloads=workloads||createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
- function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.subject===auth.getAdminSubject();}
+ function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.email==null&&identity.subject===auth.getAdminSubject();}
  function view(identity){
   if(!durableOwner(identity))throw Error("Administrator required");
   const state=knowledge.checkpoint.get(source.slug);
-  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode},authentication:{method:"local-owner-password",smtpConfigured:false,otpEnabled:false}};
+  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
  }
  async function readJson(req){
   if(req.headers["content-type"]!=="application/json")throw Error("JSON required");
@@ -51,6 +51,11 @@ function createProjectSettings({db,auth,knowledge,source,vectorMode,runtimeDir,e
   try{
    const fresh=await security.authenticateRequest(req);
    if(fresh.subject!==identity.subject||!durableOwner(fresh))return send(403,{error:"Password-authenticated local owner required"});
+   try{
+    const cookies=(req.headers.cookie||"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(auth.cookieName+"="));
+    if(cookies.length!==1)throw Error("Password session required");
+    auth.verifyPasswordSession({sessionId:cookies[0].slice(auth.cookieName.length+1),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
+   }catch{return send(403,{error:"Password-authenticated local owner required"});}
    if(req.url==="/local/settings/get"){if(Object.keys(data).length)return send(400,{error:"Invalid read request"});return send(200,view(fresh));}
    if(Object.keys(data).sort().join(",")!=="role,settings,version"||!Object.hasOwn(roleLabels,data.role)||!Number.isSafeInteger(data.version)||data.version<0||!data.settings||containsCredential(JSON.stringify(data.settings)))return send(400,{error:"Invalid settings. Credentials must remain in the local environment or private file."});
    try{workloads.configure(fresh,data);}catch(error){

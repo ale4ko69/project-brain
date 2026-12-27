@@ -184,7 +184,7 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),m
  async function transitionPassword({sessionId,csrf,requestOrigin,currentPassword,password},setup){
   sameOrigin(requestOrigin);rate();
   const before=verifiedSession(sessionId,true,csrf);
-  if(setup?(before.kind!=="bootstrap"||before.state.version===3):before.state.version!==3)throw deny();
+  if(setup?(before.kind!=="bootstrap"||before.state.version===3):(before.kind!=="password"||before.state.version!==3))throw deny();
   if(!validateNewPassword(password))throw deny();
   if(!setup&&!await verifyPassword(currentPassword,before.state.password))throw deny();
   const nextPassword=await hashPassword(password);

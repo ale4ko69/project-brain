@@ -43,6 +43,10 @@ function createLocalOwnerSmtp({settings={enabled:false},ownerEmail,env={},creden
  if(!config.enabled)return null;
  const approved=mailbox(ownerEmail);
  if(!approved||typeof createTransport!=="function")throw fail();
+ if(createTransport===pinnedTransport){
+  try{require.resolve("./smtp-runtime/node_modules/nodemailer");if(require("./smtp-runtime/node_modules/nodemailer/package.json").version!=="11.4.1")throw fail();}
+  catch{throw fail();}
+ }
  const resolve=()=>{
   try{
    const value=smtpCredential(config.credential,{env,credentialDirectory});

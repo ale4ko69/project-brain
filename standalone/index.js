@@ -5,8 +5,9 @@ const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
 const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../demo");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
-const {installLocalWorkspace,recoverLocalOwner,SetupError}=require("./install");
+const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");
+const {createLocalSmtpSettings}=require("../shared/local-smtp-settings"),{createSmtpSettingsHttp}=require("./smtp-settings-http");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {createLocalChat}=require("./local-chat");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
@@ -56,9 +57,9 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.env,workloadRequest=fetch}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
- const auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
+ let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
  verifyVendor();
  const lock=path.join(runtimeDir,".workspace.lock"),fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
  let db,server,closed=false;
@@ -73,6 +74,13 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   const filename=fixedFile(runtimeDir,"workspace.sqlite",{create:true});
   for(const suffix of ["-journal","-wal","-shm"])if(fs.existsSync(filename+suffix))fixedFile(runtimeDir,"workspace.sqlite"+suffix);
   db=new DatabaseSync(filename);
+  let smtp=null;
+  try{
+   smtp=createLocalSmtpSettings(db,{ownerDirectory:runtimeDir,origin:config.origin,accessAuth:()=>auth,env:smtpEnv,credentialDirectory:path.join(runtimeDir,"credentials"),...(smtpCreateTransport?{createTransport:smtpCreateTransport}:{})});
+   const mailTransport=smtp.activeTransport();
+   if(mailTransport)auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin,mailTransport});
+  }catch{smtp=null;} // Optional email config must never prevent password startup.
+  const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
   const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter}:{vectorDisabled:true});
   const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
@@ -80,7 +88,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv,workloads,chat});
-  const handle=createHandler({auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const handle=createHandler({auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   server=http.createServer(async(req,res)=>{
    if(await apiRoutes.machine(req,res))return;
@@ -89,7 +97,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
     res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }
-   try{if(await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+   try{if(await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});
@@ -117,7 +125,7 @@ function showBootstrapKey(accessKey){
 async function main(){
  process.umask(0o077);
  const [command,arg,...rest]=process.argv.slice(2);
- if(rest.length||!["init","serve","setup","recover"].includes(command)||command==="setup"&&arg!==undefined||command!=="setup"&&!arg)throw Error("Usage: npm run setup:local OR node standalone/index.js init|serve|recover <path>");
+ if(rest.length||!["init","serve","setup","recover","bind-mailbox"].includes(command)||command==="setup"&&arg!==undefined||command!=="setup"&&!arg)throw Error("Usage: npm run setup:local OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
  let config;
  if(command==="setup"){
   const readline=privateTerminal();let result;
@@ -130,6 +138,15 @@ async function main(){
   try{
    if((await readline.question("Stop the workspace first. Reset owner credentials and revoke sessions? Type RESET: "))!=="RESET")throw Error("Recovery cancelled; credentials unchanged");
    showBootstrapKey(recoverLocalOwner(arg).accessKey);
+  }finally{readline.close();}
+  return;
+ }else if(command==="bind-mailbox"){
+  const readline=privateTerminal();
+  try{
+   const address=(await readline.question("Stopped workspace owner mailbox (or REMOVE): ")).trim();
+   if((await readline.question("Replace owner mailbox and disable existing SMTP settings; password remains valid. Type BIND: "))!=="BIND")throw Error("Mailbox binding cancelled");
+   bindLocalOwnerMailbox(arg,address==="REMOVE"?null:address);
+   process.stdout.write("Owner mailbox updated. Start workspace, sign in with password, and verify candidate SMTP in Settings.\n");
   }finally{readline.close();}
   return;
  }else if(command==="init"){

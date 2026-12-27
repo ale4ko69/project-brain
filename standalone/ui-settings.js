@@ -54,7 +54,6 @@
  function applySource(data){
   setText("sourceSlug",data.source.slug);setText("sourceRef",data.source.ref);setText("sourceStatus",data.source.indexStatus);setText("vectorMode",data.source.vectorMode);
   setText("authMethod",data.authentication.method==="local-owner-password"?"Local owner password":"Unavailable");
-  setText("smtpStatus",data.authentication.smtpConfigured?"Configured; see local operator documentation.":"Not configured; no mail will be sent.");
  }
  async function bootstrap(){
   try{

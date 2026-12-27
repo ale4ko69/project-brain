@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),net=require("node:net"),{execFileSync,spawnSync}=require("node:child_process");
 const {inside}=require("../shared/project-layout"),{loadApprovedGitSource}=require("../shared/approved-git-source");
-const {initializeLocalOwner,createLocalOwnerAuth,rotateLocalOwnerKey,resetLocalOwnerPassword}=require("../shared/local-owner-auth");
+const {initializeLocalOwner,createLocalOwnerAuth,rotateLocalOwnerKey,resetLocalOwnerPassword,readLocalOwnerBinding,configureLocalOwnerEmail}=require("../shared/local-owner-auth");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 class SetupError extends Error {}
 function checkPlatform(){
@@ -72,4 +72,27 @@ function recoverLocalOwner(runtimeDir){
  try{fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch{throw new SetupError("Stop the workspace first. A lock remains; do not delete it automatically.");}
  try{return auth.status().passwordSetupRequired?rotateLocalOwnerKey({directory:runtimeDir}):resetLocalOwnerPassword({directory:runtimeDir});}finally{fs.closeSync(fd);fs.unlinkSync(lock);}
 }
-module.exports={installLocalWorkspace,recoverLocalOwner,SetupError};
+// Explicit stopped-workspace mailbox change. Clear previous SMTP candidate
+// and activation before binding the new address; never replace the password.
+function bindLocalOwnerMailbox(runtimeDir,email){
+ checkPlatform();
+ if(typeof runtimeDir!=="string"||!path.isAbsolute(runtimeDir)||path.resolve(runtimeDir)!==runtimeDir||fs.realpathSync(runtimeDir)!==runtimeDir||inside(project,runtimeDir)||inside(runtimeDir,project))throw new SetupError("Canonical private runtime directory required");
+ const binding=readLocalOwnerBinding({directory:runtimeDir});
+ if(!binding.passwordConfigured)throw new SetupError("Set the durable owner password first");
+ const {normalizeOwnerEmail}=require("../shared/local-owner-otp");
+ if(email!==null&&(typeof email!=="string"||!normalizeOwnerEmail(email)||! /^[A-Za-z0-9][A-Za-z0-9._+%-]{0,63}@[A-Za-z0-9.-]+$/.test(email)))throw new SetupError("Enter a single supported owner mailbox");
+ const lock=path.join(runtimeDir,".workspace.lock");let fd;
+ try{fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);}catch{throw new SetupError("Stop the workspace first. A lock remains; do not delete it automatically.");}
+ try{
+  const filename=path.join(runtimeDir,"workspace.sqlite");
+  if(fs.existsSync(filename)){
+   for(const file of [filename,...["-journal","-wal","-shm"].map(s=>filename+s).filter(f=>fs.existsSync(f))]){
+    const st=fs.lstatSync(file);if(!st.isFile()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)!==0||fs.realpathSync(file)!==file)throw new SetupError("Private workspace database required");
+   }
+   const db=new (require("node:sqlite").DatabaseSync)(filename);
+   try{if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_smtp_settings'").get())db.exec("DELETE FROM local_smtp_settings");}finally{db.close();}
+  }
+  return configureLocalOwnerEmail({directory:runtimeDir,email});
+ }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+}
+module.exports={installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError};

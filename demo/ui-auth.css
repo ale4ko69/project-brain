@@ -168,8 +168,8 @@ html.sl-theme-dark #accessRequestDialog #requestAccessSubmit:hover::part(base){b
 html.sl-theme-dark #accessRequestDialog #requestAccessSubmit[disabled]::part(base){background:#2d3139;color:#748194;border-color:transparent}
 
 /* Authentication feedback: information is blue; errors use project danger. */
-#otpStatus[data-state=error],#accessRequestStatus[data-state=error]{color:var(--danger);border:1px solid var(--danger);background:rgba(255,90,101,.08);border-radius:5px;padding:8px 12px;line-height:1.5}
-#otpStatus[data-state=info],#accessRequestStatus[data-state=info]{color:var(--text-secondary);border:1px solid rgba(0,194,255,.4);background:rgba(0,194,255,.09);border-radius:5px;padding:8px 12px;line-height:1.5}
+#localStatus[data-state=error],#otpStatus[data-state=error],#accessRequestStatus[data-state=error]{color:var(--danger);border:1px solid var(--danger);background:rgba(255,90,101,.08);border-radius:5px;padding:8px 12px;line-height:1.5}
+#localStatus[data-state=info],#otpStatus[data-state=info],#accessRequestStatus[data-state=info]{color:var(--text-secondary);border:1px solid rgba(0,194,255,.4);background:rgba(0,194,255,.09);border-radius:5px;padding:8px 12px;line-height:1.5}
 
 /* Existing profile dialog provider controls retain the established action row. */
 #profileProviderSettings .settings-form-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
