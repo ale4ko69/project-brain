@@ -25,6 +25,7 @@
     "sources:activate": "node standalone/source-registry.js activate",
     "sources:deactivate": "node standalone/source-registry.js deactivate",
     "sources:disable": "node standalone/source-registry.js disable",
+    "sources:rename": "node standalone/source-registry.js rename",
     "embedding": "node runtime/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",

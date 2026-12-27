@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync}=require("node:child_process"),{randomUUID}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource}=require("../standalone/source-registry");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource,renameSource,listSources}=require("../standalone/source-registry");
 const PASSWORD="synthetic selected history password",PREFIX="/local/sources/chats/";
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
@@ -48,7 +48,19 @@ test("actual password-only per-source history: metadata, primary legacy consiste
  const oldList=(await data(await a.post("/auth/chats/list"))).chats;assert.deepEqual(oldList.map(x=>x.id),[legacy.id]);assert.notEqual((await a.post("/auth/chats/get",{id:ca.id})).status,200);
  assert.equal((await data(await a.post(PREFIX+"delete-turns",proof(cedar,{id:imported.id,requestIds:[turn]})))).deleted,1);
  assert.equal((await data(await a.post(PREFIX+"delete",proof(cedar,{id:imported.id})))).deleted,true);
- await workspace.close();await start();await a.login();assert.equal((await data(await a.post(PREFIX+"get",proof(cedar,{id:ca.id})))).chat.title,"Cedar chat");
+ await assert.rejects(renameSource({configFile,slug:cedar.slug,...terminal()}),/Stop the workspace/);
+ await workspace.close();
+ const beforeRename=await listSources({configFile}),capture=()=>{const db=new DatabaseSync(path.join(runtime,"workspace.sqlite"),{readOnly:true});try{return Object.fromEntries(["local_source_activation","local_source_index_modes","local_index_manifest","local_chat_source","local_chat_turn_ref","demo_chats","demo_chat_turns"].map(name=>[name,db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)?db.prepare("SELECT * FROM "+name).all():null]));}finally{db.close();}};
+ const prior=capture();
+ for(const bad of ["", "x".repeat(81),"a\u0000b","a\u202Eb","password: synthetic-secret"]){await assert.rejects(renameSource({configFile,slug:cedar.slug,...terminal([bad])}),/non-sensitive display label/);}
+ await assert.rejects(renameSource({configFile,slug:cedar.slug,...terminal(["Cancelled new label","no"])}),/Rename cancelled/);
+ assert.deepEqual(await listSources({configFile}),beforeRename);assert.deepEqual(capture(),prior);
+ const r1=await renameSource({configFile,slug:cedar.slug,...terminal(["Cedar renamed","RENAME cedar"])}),r2=await renameSource({configFile,slug:primary.slug,...terminal(["Primary renamed","RENAME primary"])});
+ assert.deepEqual(r1,{...beforeRename.find(x=>x.id===cedar.id),label:"Cedar renamed"});assert.deepEqual(r2,{...beforeRename.find(x=>x.id===primary.sourceId),label:"Primary renamed"});assert.deepEqual(capture(),prior);
+ let prompted=0;const noop=await renameSource({configFile,slug:cedar.slug,ask:async()=>{prompted++;return "Cedar renamed";},write:()=>{}});assert.equal(prompted,1);assert.deepEqual(noop,r1);
+ await start();await a.login();assert.equal((await data(await a.post(PREFIX+"get",proof(cedar,{id:ca.id})))).chat.title,"Cedar chat");
+ const renamedAvailable=(await data(await a.post(PREFIX+"available"))).sources;
+ assert.deepEqual(renamedAvailable.find(x=>x.sourceId===cedar.id),{...selectedCedar,label:"Cedar renamed"});assert.deepEqual(renamedAvailable.find(x=>x.sourceId===primary.sourceId),{...primary,label:"Primary renamed"});
  await workspace.close();await deactivateSource({configFile,slug:cedar.slug,...terminal()});await start();await a.login();
  assert.equal((await a.post(PREFIX+"get",proof(cedar,{id:ca.id}))).status,403);assert(!((await data(await a.post(PREFIX+"available"))).sources.some(x=>x.sourceId===cedar.id)));
  assert.equal((await data(await a.post(PREFIX+"get",proof(maple,{id:cb.id})))).chat.id,cb.id);assert.equal((await data(await a.post(PREFIX+"get",proof(primary,{id:legacy.id})))).turns[0].requestId,legacyRequest);
