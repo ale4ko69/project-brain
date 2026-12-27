@@ -76,3 +76,12 @@ test("HTTP transcript import and batch removal enforce authenticated own chat, d
  identity=owner;assert.notEqual((await post("/auth/chats/delete-turns",{id,requestIds:ids})).status,200);identity=guest;assert.equal((await post("/auth/chats/delete-turns",{id,requestIds:ids})).body.deleted,2);assert.equal(history.read(guest,id).turns.length,0);
  }finally{db.close();}
 });
+test("legacy history is bound to its original Fabric scope, never repurposed for arbitrary sources",()=>{
+ const db=new DatabaseSync(":memory:");try{
+  db.exec("CREATE TABLE demo_chats(id TEXT PRIMARY KEY, subject TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(id,subject))");
+  assert.throws(()=>createDemoHistory(db,{sourceSlug:"other-project"}),/scope mismatch/);
+  assert.throws(()=>createDemoHistory(db,{sourceSlug:"../invalid"}),/Invalid history source/);
+  const history=createDemoHistory(db);assert.equal(history.list(owner).length,0);
+  assert.throws(()=>createDemoHistory(db,{sourceSlug:"other-project"}),/scope mismatch/);
+ }finally{db.close();}
+});
