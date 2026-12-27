@@ -26,6 +26,8 @@
     "sources:deactivate": "node standalone/source-registry.js deactivate",
     "sources:disable": "node standalone/source-registry.js disable",
     "sources:rename": "node standalone/source-registry.js rename",
+    "sources:repin": "node standalone/source-registry.js repin",
+    "sources:recover": "node standalone/source-registry.js recover",
     "embedding": "node runtime/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",
