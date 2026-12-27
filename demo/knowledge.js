@@ -45,7 +45,22 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   if(atomicLocal){
    const manifest=sourceManifest(slug,files),wikiPages=snapshot.pages.map((page,i)=>({...page,content:files[i].content})),candidateMaterialize=materializer(slug,ref,manifest.entries);
    return checkpoint.publishLocal({slug,ref,
-    stage:async()=>{manifestStore.assertSameRef(slug,ref,manifest);if(!vectorDisabled)await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};},
+    stage:async({previous})=>{
+     manifestStore.assertSameRef(slug,ref,manifest);
+     if(!vectorDisabled){
+      let previousPages=null;
+      if(vectorAdapter.bodyOnlySemantic===true&&previous?.ref&&previous.ref!==ref){
+       const materialize=manifestStore.publishedMaterializer(slug,previous.ref),state=manifestStore.status(slug);
+       if(materialize&&state?.ref===previous.ref){
+        const rows=db.prepare("SELECT path,title,content,teams,category FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(slug+"/%");
+        const approved=rows.map(row=>materialize(row));if(approved.length===state.fileCount&&approved.every(Boolean))previousPages=approved.map(row=>({...row,content:body(row,previous.ref)}));
+       }
+      }
+      if(vectorAdapter.bodyOnlySemantic===true)await vectorAdapter.replace(slug,ref,wikiPages,{previousRef:previousPages?previous.ref:null,previousPages});
+      else await vectorAdapter.replace(slug,ref,snapshot.pages);
+     }
+     return {ref,complete:true};
+    },
     publish:({previous})=>{
      // Reuse a verified identical SQLite snapshot; vector stage has independently
      // verified or rebuilt the exact immutable collection for this source/ref.
