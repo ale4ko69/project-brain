@@ -1,12 +1,12 @@
 "use strict";
-const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync}=require("node:child_process"),{randomUUID}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,disableSource}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync,spawn}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
 const PASSWORD="synthetic source registry password",options={skip:process.platform!=="linux"&&"Linux registry required"};
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function client(origin){let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}async function login(value,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return{post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login(PASSWORD);}};}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
 const git=(dir,...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
-const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|DISABLE|REPIN) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
+const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
 async function makeFixture(t,sourceKind="local-folder"){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-registry-")),source=folder(base,"primary","Orchid original primary evidence.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
@@ -18,6 +18,7 @@ async function makeFixture(t,sourceKind="local-folder"){
  await ws.close();return {base,source,runtime,config:installed.config,configFile:installed.configFile,chatId:chat.id,token,start:async(config=JSON.parse(fs.readFileSync(installed.configFile)))=>{ws=await startLocalWorkspace(config,{requireInstallerConfig:true,schedulerEnabled:false});return ws;},close:async()=>ws.close()};
 }
 const addFolder=(f,dir,slug,label=slug,hook)=>addSource({configFile:f.configFile,...terminal(["local-folder",dir,slug,label],hook)});
+const index=(f,slug,hook)=>indexSource({configFile:f.configFile,slug,...terminal([],hook)});
 const disable=(f,slug)=>disableSource({configFile:f.configFile,slug,...terminal()});
 function records(runtime){const db=new DatabaseSync(path.join(runtime,"workspace.sqlite"),{readOnly:true});try{return {sources:db.prepare("SELECT slug,state FROM local_source_registry ORDER BY slug").all(),checkpoints:db.prepare("SELECT slug,ref,state FROM local_knowledge_checkpoint ORDER BY slug").all()};}finally{db.close();}}
 test("legacy migration is durable, staged same-basename sources never serve, disable retains tombstones without reading deleted source",options,async t=>{
@@ -42,15 +43,20 @@ test("approval cancellation, changed candidate, invalid origin and explicit Git 
  await assert.rejects(()=>addSource({configFile:f.configFile,...terminal(["git",repo,"git-source","Git","https://example.invalid/different.git"])}));
  const result=await addSource({configFile:f.configFile,...terminal(["git",repo,"git-source","Git","https://example.invalid/owner/repo.git"])});assert.equal(result.branch,"develop");assert.equal(result.branchState,"branch");assert.equal(result.ref,ref);assert.equal(git(repo,"rev-parse","HEAD"),ref);assert.equal(git(repo,"status","--porcelain"),"");
  const alternate=path.join(f.base,"another-worktree");git(repo,"worktree","add","-qb","feature",alternate);const other=await addSource({configFile:f.configFile,...terminal(["git",alternate,"feature-source","Git","https://example.invalid/owner/repo.git"])});assert.equal(other.branch,"feature");assert.equal(other.ref,ref);assert.notEqual(other.id,result.id);assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["primary"]);
+ git(repo,"checkout","-qb","other-same-ref");assert.equal(git(repo,"rev-parse","HEAD"),ref);await assert.rejects(()=>index(f,"git-source"),/branch or commit changed/);git(repo,"checkout","-q","develop");assert.equal((await index(f,"git-source")).indexStatus,"ready");assert.equal((await index(f,"feature-source")).indexStatus,"ready");assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["feature-source","git-source","primary"]);
  assert.notEqual(spawnSync(process.execPath,[path.join(__dirname,"../standalone/source-registry.js"),"list",f.configFile],{stdio:"pipe"}).status,0);
 });
 test("same-bound primary repin retains registry UUID; private backup/restore preserves inactive registry without candidate paths",options,async t=>{
- const f=await makeFixture(t),primary=(await listSources({configFile:f.configFile}))[0],dir=folder(f.base,"pending","Candidate evidence.\n");const candidate=await addFolder(f,dir,"pending","Pending source");fs.rmSync(dir,{recursive:true});
- fs.writeFileSync(path.join(f.source,"README.md"),"Orchid revised primary evidence.\n");const repin=await repinLocalFolder({configFile:f.configFile,...terminal()});assert.equal(repin.status,"published");
+ const f=await makeFixture(t),primary=(await listSources({configFile:f.configFile}))[0],dir=folder(f.base,"pending","Candidate evidence.\n");await addFolder(f,dir,"pending","Pending source");const candidate=await index(f,"pending");assert.equal(candidate.indexStatus,"ready");fs.rmSync(dir,{recursive:true});
+ fs.writeFileSync(path.join(f.source,"README.md"),"Orchid revised primary evidence.\n");
+ let failureDb=database(f);try{failureDb.exec("CREATE TRIGGER synthetic_primary_fail BEFORE INSERT ON wiki_page_hashes WHEN NEW.path LIKE 'primary/%' BEGIN SELECT RAISE(ABORT,'fixture repin failure'); END;");}finally{failureDb.close();}
+ await assert.rejects(()=>repinLocalFolder({configFile:f.configFile,...terminal()}));const retained=await listSources({configFile:f.configFile});assert.equal(retained.find(x=>x.slug==="primary").ref,primary.ref);assert.equal(retained.find(x=>x.slug==="primary").indexStatus,"ready");assert.deepEqual(retained.find(x=>x.slug==="pending"),candidate);
+ failureDb=database(f);try{failureDb.exec("DROP TRIGGER synthetic_primary_fail");}finally{failureDb.close();}
+ const repin=await repinLocalFolder({configFile:f.configFile,...terminal()});assert.equal(repin.status,"published");
  const synced=await listSources({configFile:f.configFile});assert.equal(synced.find(x=>x.slug==="primary").id,primary.id);assert.equal(synced.find(x=>x.slug==="primary").ref,repin.ref);assert.deepEqual(synced.find(x=>x.slug==="pending"),candidate);
  const backup=path.join(f.base,"backup"),restored=path.join(f.base,"restore");await backupWorkspace({configFile:f.configFile,destination:backup,...terminal()});const output=await restoreWorkspace({backup,destination:restored,port:await port(),...terminal()});assert.equal(output.status,"restored");
  assert.deepEqual(await listSources({configFile:output.configFile}),synced);const disabled=await disableSource({configFile:output.configFile,slug:"pending",...terminal()});assert.equal(disabled.state,"disabled");assert.equal(disabled.id,candidate.id);assert.equal((await listSources({configFile:f.configFile})).find(x=>x.slug==="pending").state,"registered");
- assert.deepEqual(records(restored).checkpoints.map(x=>x.slug),["primary"]);const config=JSON.parse(fs.readFileSync(output.configFile));await f.start(config);const o=client(config.origin);await o.login(PASSWORD);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:repin.ref})).status,200);assert.notEqual((await o.post("/source/read",{path:"primary/README.md",ref:primary.ref})).status,200);await f.close();
+ assert.deepEqual(records(restored).checkpoints.map(x=>x.slug),["pending","primary"]);const config=JSON.parse(fs.readFileSync(output.configFile));await f.start(config);const o=client(config.origin);await o.login(PASSWORD);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:repin.ref})).status,200);assert.notEqual((await o.post("/source/read",{path:"primary/README.md",ref:primary.ref})).status,200);await f.close();
 });
 
 test("legacy Git migration never invents a branch, mismatched registry owner or unsafe directory is refused",options,async t=>{
@@ -60,4 +66,54 @@ test("legacy Git migration never invents a branch, mismatched registry owner or 
  const dbPath=path.join(f.runtime,"workspace.sqlite"),db=new DatabaseSync(dbPath);let old;try{old=db.prepare("SELECT owner_subject FROM local_source_registry_meta").get().owner_subject;db.prepare("UPDATE local_source_registry_meta SET owner_subject=?").run(randomUUID());}finally{db.close();}
  await assert.rejects(()=>listSources({configFile:f.configFile}),/different workspace or owner/);const restored=new DatabaseSync(dbPath);try{restored.prepare("UPDATE local_source_registry_meta SET owner_subject=?").run(old);}finally{restored.close();}
  assert.deepEqual(await listSources({configFile:f.configFile}),initial);
+});
+
+function database(f){return new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));}
+const SHA=b=>createHash("sha256").update(b).digest("hex");
+test("actual isolated candidate FTS and CodeGraph publish exact same-name namespaces; failed build retries, disabled index never serves",options,async t=>{
+ const f=await makeFixture(t),a=folder(f.base,"project-a/docs","Cedar candidate unique material.\n"),b=folder(f.base,"project-b/docs","Maple candidate unique material.\n");
+ fs.writeFileSync(path.join(a,"worker.js"),"function cedarWorker(){return 'cedar';}\n");fs.writeFileSync(path.join(b,"worker.js"),"function mapleWorker(){return 'maple';}\n");
+ await addFolder(f,a,"cedar","docs");await addFolder(f,b,"maple","docs");
+ assert.equal((await listSources({configFile:f.configFile})).find(x=>x.slug==="maple").indexStatus,"not-indexed");
+ const first=await index(f,"cedar");assert.equal(first.state,"registered");assert.equal(first.indexStatus,"ready");assert.equal(first.serving,false);
+ assert.deepEqual(await index(f,"cedar"),first);
+ const changed=()=>fs.writeFileSync(path.join(b,"README.md"),"Changed candidate revision");
+ await assert.rejects(()=>index(f,"maple",q=>{if(q.includes("INDEX"))changed();}),/exact registered revision|differs/);
+ assert.equal((await listSources({configFile:f.configFile})).find(x=>x.slug==="maple").indexStatus,"not-indexed");fs.writeFileSync(path.join(b,"README.md"),"Maple candidate unique material.\n");
+ let db=database(f);try{db.exec("CREATE TRIGGER synthetic_fail_candidate BEFORE INSERT ON wiki_page_hashes WHEN NEW.path LIKE 'maple/%' BEGIN SELECT RAISE(ABORT,'fixture index failure'); END;");}finally{db.close();}
+ await assert.rejects(()=>index(f,"maple"));assert.equal((await listSources({configFile:f.configFile})).find(x=>x.slug==="maple").indexStatus,"failed");assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["cedar","primary"]);
+ db=database(f);try{assert.equal(db.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE 'maple/%'").get().n,0);db.exec("DROP TRIGGER synthetic_fail_candidate");}finally{db.close();}
+ const second=await index(f,"maple");assert.equal(second.indexStatus,"ready");assert.notEqual(first.ref,second.ref);
+ db=database(f);try{const knowledge=require("../demo/knowledge").createKnowledge(db,{atomicLocal:true,vectorDisabled:true});for(const [candidate,query,expected] of [[first,"cedarWorker","cedar"],[second,"mapleWorker","maple"]]){const hit=await knowledge.search(candidate.slug,query,{authorized:()=>true});assert.equal(hit.status,"retrieval-only");assert(hit.citations.some(c=>c.path===candidate.slug+"/worker.js"&&c.ref===candidate.ref&&c.channels.includes("graph")));assert(hit.citations.every(c=>c.path.startsWith(candidate.slug+"/")&&c.ref===candidate.ref));assert.match(knowledge.readIndexedFile(candidate.slug,candidate.slug+"/README.md",candidate.ref).text,new RegExp(expected,"i"));assert.throws(()=>knowledge.readIndexedFile(candidate.slug,"primary/README.md",candidate.ref));}}finally{db.close();}
+ fs.rmSync(a,{recursive:true});assert.equal((await disable(f,"cedar")).indexStatus,"disabled");await assert.rejects(()=>index(f,"cedar"),/registered non-serving/);
+ assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["cedar","maple","primary"]);
+ await f.start();const o=client(f.config.origin);await o.login(PASSWORD);const history=await(await o.post("/auth/chats/get",{id:f.chatId})).json();assert.equal(history.turns.length,1);
+ for(const candidate of [first,second])assert.notEqual((await o.post("/source/read",{path:candidate.slug+"/README.md",ref:candidate.ref})).status,200);
+ const chat=(await(await o.post("/auth/chats/create")).json()).chat,result=await o.post("/search",{question:"Maple Cedar",mode:"retrieval",chatId:chat.id,requestId:randomUUID()});assert.equal(result.status,200);assert((await result.json()).citations.every(c=>c.path.startsWith("primary/")&&c.ref===f.config.source.ref));
+ if(f.token){const r=await fetch(f.config.origin+"/api/knowledge/v1/search",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+f.token},body:JSON.stringify({source:"maple",query:"Maple"})});assert.equal(r.status,403);}await f.close();
+ // Backup/restore verifies all ready namespaces, including disabled retained
+ // indexes, without scanning candidate paths. It refuses a candidate source
+ // destination and detects tampering despite a refreshed SQLite file checksum.
+ fs.chmodSync(b,0o700);await assert.rejects(()=>backupWorkspace({configFile:f.configFile,destination:path.join(b,"private-copy"),...terminal()}),/outside every registered source/);
+ const backup=path.join(f.base,"indexed-backup");await backupWorkspace({configFile:f.configFile,destination:backup,...terminal()});fs.rmSync(b,{recursive:true});const configFile=(await restoreWorkspace({backup,destination:path.join(f.base,"indexed-restore"),port:await port(),...terminal()})).configFile;
+ assert.equal((await listSources({configFile})).find(x=>x.slug==="maple").indexStatus,"ready");assert.equal((await listSources({configFile})).find(x=>x.slug==="cedar").indexStatus,"disabled");
+ const dbName=path.join(backup,"workspace.sqlite"),manifestName=path.join(backup,"backup-manifest.json"),originalDb=fs.readFileSync(dbName),manifest=fs.readFileSync(manifestName);db=new DatabaseSync(dbName);try{db.exec("UPDATE wiki_search SET content='corrupt candidate' WHERE path='maple/README.md'");}finally{db.close();}
+ const m=JSON.parse(manifest),newDb=fs.readFileSync(dbName),entry=m.files.find(e=>e.name==="workspace.sqlite");entry.size=newDb.length;entry.sha256=SHA(newDb);fs.writeFileSync(manifestName,JSON.stringify(m));
+ const refused=path.join(f.base,"tampered-restore");await assert.rejects(async()=>restoreWorkspace({backup,destination:refused,port:await port(),...terminal()}),/candidate index failed verification/);assert(!fs.existsSync(refused));fs.writeFileSync(dbName,originalDb);fs.writeFileSync(manifestName,manifest);
+});
+test("actual post-publication child crash retains lock but ready proof is derived after verified stopped recovery; pending lease is never cleared",options,async t=>{
+ const f=await makeFixture(t),a=folder(f.base,"crash-candidate","Crash candidate evidence.\n"),b=folder(f.base,"pending-candidate","Pending candidate evidence.\n");const first=await addFolder(f,a,"crash-source","Crash"),second=await addFolder(f,b,"pending-source","Pending");
+ const entry=path.resolve(__dirname,"../standalone/source-registry.js"),program=`const {indexSource}=require(process.argv[1]);indexSource({configFile:process.argv[2],slug:'crash-source',ask:async q=>/Type ((?:SCAN|INDEX) [^:]+):/.exec(q)[1],write:()=>{},onPhase:name=>{if(name==='index-published')process.exit(73);}}).then(()=>process.exit(0),()=>process.exit(1));`;
+ const child=spawn(process.execPath,["-e",program,entry,f.configFile],{stdio:["ignore","pipe","pipe"]});const [code]=await once(child,"exit");assert.equal(code,73);
+ const lock=path.join(f.runtime,".workspace.lock");assert(fs.existsSync(lock));assert.equal(records(f.runtime).checkpoints.find(x=>x.slug==="crash-source").ref,first.ref);
+ await assert.rejects(()=>listSources({configFile:f.configFile}),/Stop the workspace first/);await assert.rejects(()=>f.start(),e=>e.code==="EEXIST");
+ // Synthetic child exit was observed above. Remove only this fixture's
+ // known stopped lock; production never auto-clears it.
+ fs.unlinkSync(lock);const ready=(await listSources({configFile:f.configFile})).find(x=>x.slug==="crash-source");assert.equal(ready.indexStatus,"ready");assert.equal(ready.serving,false);
+ const moved=b+"-moved";fs.renameSync(b,moved);fs.cpSync(moved,b,{recursive:true});await assert.rejects(()=>index(f,second.slug),/physical binding changed|exact registered revision|folder identity changed/);fs.rmSync(b,{recursive:true});fs.renameSync(moved,b);
+ const db=database(f);try{db.prepare("INSERT INTO local_knowledge_builds VALUES(?,?,?,?)").run(second.slug,second.ref,"pending",randomUUID());}finally{db.close();}
+ assert.equal((await listSources({configFile:f.configFile})).find(x=>x.slug===second.slug).indexStatus,"pending");await assert.rejects(()=>index(f,second.slug),/pending or unverified/);
+ await assert.rejects(()=>backupWorkspace({configFile:f.configFile,destination:path.join(f.base,"pending-backup"),...terminal()}),/candidate index failed verification/);
+ assert(!fs.existsSync(lock));assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["crash-source","primary"]);
+ await f.start();const o=client(f.config.origin);await o.login(PASSWORD);assert.notEqual((await o.post("/source/read",{path:"crash-source/README.md",ref:first.ref})).status,200);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:f.config.source.ref})).status,200);await f.close();
 });
