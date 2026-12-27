@@ -16,12 +16,13 @@ const {createDemoHistory}=require("../runtime/history");
 const {createNotificationOutbox}=require("./notifications");
 const {createHandler:createRuntimeHandler}=require("../runtime/http-handler");
 const {createHostedRetrievalAdmission}=require("./retrieval-admission");
+const {resolveHostedAsset}=require("./browser-assets");
 const slug="ai-agent-fabric";
 // Hosted entrypoint owns the approved source and its admission policy. Neither
 // can be overridden through generic handler options.
 function createHandler(options){
  if(options?.localWorkspace!=null)throw Error("Hosted handler cannot use a local-only workspace");
- return createRuntimeHandler({...options,profile:"hosted",sourceSlug:slug,retrievalAdmission:createHostedRetrievalAdmission()});
+ return createRuntimeHandler({...options,profile:"hosted",sourceSlug:slug,retrievalAdmission:createHostedRetrievalAdmission(),hostedAssetResolver:resolveHostedAsset});
 }
 function config(env){
  env=normalizeConfigEnv(env);
