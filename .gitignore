@@ -183,3 +183,7 @@
 !/cli/README.md
 !/cli/test/
 !/cli/test/cli.test.js
+
+!/shared/provider-endpoint.js
+!/shared/local-workload-settings.js
+!/tests/local-workload-settings.test.js
