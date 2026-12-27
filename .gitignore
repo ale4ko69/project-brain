@@ -144,3 +144,13 @@
 !/tools/release/README.md
 !/tests/release-stage.test.js
 !/docs/development-restoration.md
+!/mcp/
+!/mcp/package.json
+!/mcp/package-lock.json
+!/mcp/README.md
+!/mcp/knowledge-tools.js
+!/mcp/server.js
+!/mcp/test/
+!/mcp/test/fixture-server.js
+!/mcp/test/knowledge-tools.test.js
+!/mcp/test/stdio.test.js
