@@ -71,13 +71,13 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
   if(req.method==="GET"){
    const previewFiles=new Map([
     ["/preview",["ui-preview.html","text/html"]],
-    ["/preview-assets/shell.css",["ui-shell.css","text/css"]],
+    ["/preview-assets/shell.css",["../ui/assets/ui-shell.css","text/css"]],
     ["/preview-assets/preview.css",["ui-preview.css","text/css"]],
     ["/preview-assets/preview.js",["ui-preview.js","application/javascript"]],
     ["/preview-assets/style.css",["../ui/assets/style.css","text/css"]],
     ["/preview-assets/app-header.css",["../ui/assets/app-header.css","text/css"]],["/preview-assets/researcher-settings.css",["../ui/assets/researcher-settings.css","text/css"]],["/preview-assets/gridjs.css",["../ui/assets/vendor/gridjs/mermaid.min.css","text/css"]],["/preview-assets/gridjs.js",["../ui/assets/vendor/gridjs/gridjs.umd.js","application/javascript"]],["/preview-assets/marked.js",["../ui/assets/vendor/marked.min.js","application/javascript"]],["/preview-assets/dompurify.js",["../ui/assets/vendor/dompurify.min.js","application/javascript"]],["/preview-assets/mermaid.js",["../ui/assets/vendor/mermaid.min.js","application/javascript"]],
-    ["/preview-assets/auth.css",["ui-auth.css","text/css"]],
-    ["/preview-assets/components.js",["ui-components.js","application/javascript"]],
+    ["/preview-assets/auth.css",["../ui/assets/ui-auth.css","text/css"]],
+    ["/preview-assets/components.js",["../ui/assets/ui-components.js","application/javascript"]],
     ["/preview-assets/login.js",["ui-login.js","application/javascript"]],
     ["/preview-assets/chat.js",["ui-chat.js","application/javascript"]],
     ["/preview-assets/admin.js",["ui-admin.js","application/javascript"]],

@@ -108,3 +108,14 @@ from the historical demo directory. Its shared browser templates still use
 fixed historical asset paths; relocation does not yet remove those assets or
 split hosted-only routes from the common transport. Replace the two former
 demo paths in both explicit release allowlists without retaining duplicates.
+
+## Shared shell assets
+
+The pinned browser routes for `/preview-assets/shell.css`,
+`/preview-assets/auth.css` and `/preview-assets/components.js` now resolve
+their byte-identical shared files under `ui/assets/`. Both profiles retain
+the original URLs, media types, CSP and route restrictions. The Chrome
+extension build consumes the same shell stylesheet; its packaged file
+name and bytes are unchanged. Include the new three paths in explicit
+release allowlists instead of the old demo paths. The shared Chat
+template/controller and hosted-only browser pages have not moved yet.

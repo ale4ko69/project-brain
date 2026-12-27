@@ -42,10 +42,10 @@
 !/demo/ui-admin-observability.js
 !/demo/ui-admin.html
 !/demo/ui-admin.js
-!/demo/ui-auth.css
+!/ui/assets/ui-auth.css
 !/demo/ui-chat.html
 !/demo/ui-chat.js
-!/demo/ui-components.js
+!/ui/assets/ui-components.js
 !/demo/ui-dashboard.html
 !/demo/ui-demo-dashboard.html
 !/demo/ui-demo-observability.js
@@ -59,7 +59,7 @@
 !/demo/ui-preview.js
 !/demo/ui-researcher-stats.html
 !/demo/ui-researcher.html
-!/demo/ui-shell.css
+!/ui/assets/ui-shell.css
 !/demo/user-credential-store.js
 !/docs/README.md
 !/docs/access.md
