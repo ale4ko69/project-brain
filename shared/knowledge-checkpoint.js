@@ -50,7 +50,7 @@ function createKnowledgeCheckpoint(db){
   }catch(e){db.exec("ROLLBACK");throw e;}
   const mark=state=>db.prepare("UPDATE local_knowledge_builds SET state=? WHERE slug=? AND ref=? AND lease=? AND state='pending'").run(state,slug,ref,lease);
   try{
-   const staged=await stage({slug,ref});
+   const staged=await stage({slug,ref,previous:previous?.state==="ready"?{slug,ref:previous.ref,state:"ready"}:null});
    if(staged?.ref!==ref||staged.complete!==true)throw Error("Incomplete local vector stage");
    db.exec("BEGIN IMMEDIATE");try{
     const pending=readBuild();

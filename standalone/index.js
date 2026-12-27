@@ -1,7 +1,7 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),{randomBytes,createHash}=require("node:crypto"),{spawnSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),{randomBytes}=require("node:crypto"),{spawnSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {inside}=require("../shared/project-layout");
-const {validateLocalSource,loadPinnedLocalSource,workspaceSourceIdentity,sourceKind}=require("./local-source");
+const {validateLocalSource,loadPinnedLocalSource,workspaceBindingIdentity,sourceKind}=require("./local-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
 const {createKnowledge}=require("../demo/knowledge"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../runtime/http-handler");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
@@ -10,10 +10,10 @@ const {createProjectSettings}=require("./project-settings");
 const {createLocalSmtpSettings}=require("../shared/local-smtp-settings"),{createSmtpSettingsHttp}=require("./smtp-settings-http");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {createLocalChat}=require("./local-chat");
-const {createLocalResearcher}=require("./local-researcher"),{createResearcherHttp}=require("./researcher-http");
+const {createScheduledResearcherRuntime}=require("./scheduled-researcher-runtime"),{createResearcherHttp}=require("./researcher-http");
+const {createResearcherWorker}=require("./researcher-worker");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
-const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function canonicalDirectory(dir){
  if(typeof dir!=="string"||!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir||!fs.lstatSync(dir).isDirectory())throw Error("Canonical absolute directory required");
  return dir;
@@ -46,7 +46,7 @@ function verifyVendor(){
  if(outcome.status!==0)throw Error("Pinned browser assets missing or invalid; run npm run vendor:install and npm run vendor:verify");
 }
 function bindWorkspace(config,ownerSubject){
- const {runtimeDir,source,vector}=config,identity=hash([...workspaceSourceIdentity(source),ownerSubject,vector.mode,vector.url??null,...(vector.mode==="semantic-bge"?[vector.embeddingUrl]:[])]);
+ const {runtimeDir}=config,identity=workspaceBindingIdentity(config,ownerSubject);
  const filename=path.join(runtimeDir,"workspace.json");
  if(!fs.existsSync(filename))writeNew(runtimeDir,"workspace.json",{version:1,identity,namespace:"pb-local-"+randomBytes(8).toString("hex")});
  const file=fixedFile(runtimeDir,"workspace.json");if(fs.statSync(file).size>1024)throw Error("Invalid workspace binding");
@@ -54,17 +54,19 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport,requireInstallerConfig=false,schedulerEnabled=process.env.PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED==="true",schedulerClock=()=>new Date(),schedulerTimers={}}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
+ const {assertNoRepinJournal,assertCurrentFolderConfig}=require("./folder-repin");assertNoRepinJournal(runtimeDir);
  let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
  verifyVendor();
  const lock=path.join(runtimeDir,".workspace.lock"),fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
- let db,server,closed=false;
+ let db,server,worker,closed=false;
  async function close(){
   if(closed)return;closed=true;
-  try{if(server?.listening)await new Promise(resolve=>server.close(resolve));}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
+  try{await Promise.all([worker?.stop(),server?.listening?new Promise(resolve=>server.close(resolve)):null]);}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
  }
  try{
+  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});
   const snapshot=await loadPinnedLocalSource(source);
   const binding=bindWorkspace(config,auth.getAdminSubject());
   const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});
@@ -84,9 +86,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
-  const researcher=createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref});
-  const researcherHttp=createResearcherHttp({auth,researcher,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
-  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher});
+  const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
+  worker=createResearcherWorker({enabled:schedulerEnabled,schedules,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
+  const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
+  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher,researcherWorker:worker});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
@@ -101,6 +104,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});
+  worker.start();
   return {close,origin:config.origin,sourceSlug:source.slug,sourceRef:source.ref,vectorMode:vector.mode};
  }catch(e){await close();throw e;}
 }
@@ -125,7 +129,7 @@ function showBootstrapKey(accessKey){
 async function main(){
  process.umask(0o077);
  const [command,arg,...rest]=process.argv.slice(2);
- if(rest.length||!["init","serve","setup","setup-folder","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
+ if(rest.length||!["init","serve","setup","setup-folder","repin-folder","recover-folder","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR npm run repin:folder|recover:folder -- <private-config> OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
  let config;
  if(["setup","setup-folder"].includes(command)){
   const readline=privateTerminal();let result;
@@ -133,6 +137,9 @@ async function main(){
   showBootstrapKey(result.accessKey);
   process.stdout.write("Restart config: "+result.configFile+"\n");
   config=result.config;
+ }else if(["repin-folder","recover-folder"].includes(command)){
+  const readline=privateTerminal(),{repinLocalFolder,recoverFolderRepin}=require("./folder-repin");
+  try{await (command==="repin-folder"?repinLocalFolder:recoverFolderRepin)({configFile:arg,ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}return;
  }else if(command==="recover"){
   const readline=privateTerminal();
   try{
@@ -153,9 +160,9 @@ async function main(){
   const readline=privateTerminal();readline.close();
   showBootstrapKey(initializeRuntime(arg).accessKey);return;
  }else config=readConfig(arg);
- const workspace=await startLocalWorkspace(config);
+ const workspace=await startLocalWorkspace(config,{requireInstallerConfig:true});
  console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
  for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
 }
-if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);if(error?.code==="LOCAL_FOLDER_REVISION_CHANGED")console.error("Approved documentation-folder content changed. No index was changed; explicit repinning is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete local vector collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible local vector collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
+if(require.main===module)main().catch(error=>{if(error instanceof SetupError||error?.code?.startsWith("LOCAL_FOLDER_REPIN"))console.error(error.message);if(error?.code==="LOCAL_FOLDER_REPIN_PENDING")console.error("Stop the workspace and run npm run recover:folder -- <private-config.json> in a private terminal.");if(error?.code==="LOCAL_FOLDER_REVISION_CHANGED")console.error("Approved documentation-folder content changed. No index was changed; explicit repinning is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete local vector collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible local vector collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
 module.exports={startLocalWorkspace,initializeRuntime};

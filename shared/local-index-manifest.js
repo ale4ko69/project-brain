@@ -95,4 +95,4 @@ function createLocalIndexManifest(db){
  }
  return {status,assertSameRef,canReuse,publish,publishedMaterializer};
 }
-module.exports={sourceManifest,createLocalIndexManifest,materializer};
+module.exports={sourceManifest,createLocalIndexManifest,materializer,changes,storageDigest};

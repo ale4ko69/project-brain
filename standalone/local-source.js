@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),{createHash}=require("node:crypto");
 const {inside}=require("../shared/project-layout");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {loadApprovedFolderSource}=require("../shared/approved-folder-source");
@@ -35,4 +35,5 @@ function workspaceSourceIdentity(source){
  if(sourceKind(source)==="git")return [source.slug,source.sourceRoot,source.checkoutDir,source.expectedOrigin];
  return ["local-folder-v1",source.slug,source.sourceRoot,source.folderDir,...BINDING_KEYS.map(key=>source.expectedBinding[key])];
 }
-module.exports={validateLocalSource,loadPinnedLocalSource,workspaceSourceIdentity,sourceKind};
+function workspaceBindingIdentity(config,ownerSubject){const {source,vector}=config;return createHash("sha256").update(JSON.stringify([...workspaceSourceIdentity(source),ownerSubject,vector.mode,vector.url??null,...(vector.mode==="semantic-bge"?[vector.embeddingUrl]:[])])).digest("hex");}
+module.exports={validateLocalSource,loadPinnedLocalSource,workspaceSourceIdentity,workspaceBindingIdentity,sourceKind};
