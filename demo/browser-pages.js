@@ -1,9 +1,24 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 
+// The hosted page is a fixed read-only pane, never a source-discovery client.
+// The current published checkpoint is the same trusted revision used by retrieval.
+function renderHostedSource(html,identity,knowledge,sourcePolicy){
+ let ref=null;
+ try{
+  if(sourcePolicy?.proof(identity,"ai-agent-fabric")!=null){
+   const checkpoint=knowledge?.checkpoint?.get("ai-agent-fabric");
+   if(checkpoint?.state==="ready"&&typeof checkpoint.ref==="string"&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(checkpoint.ref))ref=checkpoint.ref;
+  }
+ }catch{/* No proof or checkpoint means no displayed revision. */}
+ const note=ref?"Pinned revision: "+ref:"Pinned revision unavailable";
+ const markup='<div id="hostedSourcePickerWrap" class="chat-mode-picker sidebar-mode-picker local-source-picker"><sl-tooltip content="The hosted demo has one fixed approved source. Source selection is unavailable." hoist><span class="chat-mode-label">Project / source</span></sl-tooltip><sl-select id="hostedSourcePicker" size="small" hoist aria-label="Fixed demo source" value="fabric" disabled><sl-option value="fabric">AI Agent Fabric</sl-option></sl-select><span class="chat-mode-note" id="hostedSourceRef">'+note+' · Read-only demo source</span></div>';
+ return html.replace('<div class="chat-mode-picker sidebar-mode-picker">',markup+'<div class="chat-mode-picker sidebar-mode-picker">');
+}
+
 // Fixed hosted page selection. The neutral transport performs shared origin,
 // headers and authentication handling before invoking this renderer.
-function createHostedPageRenderer({auth,adminApi,guestObservability,originalLoginPreview=false}={}){
+function createHostedPageRenderer({auth,adminApi,guestObservability,knowledge,sourcePolicy,originalLoginPreview=false}={}){
  return async({req,res,send:writeResponse,publicInfo,authHttp})=>{
   const send=(...args)=>{writeResponse(...args);return true;};
   if(req.method==="GET"&&req.url==="/original-login"){
@@ -23,7 +38,7 @@ function createHostedPageRenderer({auth,adminApi,guestObservability,originalLogi
    if(adminPage&&req.url!=="/admin"&&!adminApi)return send(503,{error:"Administration unavailable"});
    const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"../ui/ui-chat.html":"ui-login.html");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{const html=fs.readFileSync(path.join(__dirname,file),"utf8");return send(200,publicInfo.renderShell(html),"text/html");}
+   try{let html=fs.readFileSync(path.join(__dirname,file),"utf8");if(file==="../ui/ui-chat.html")html=renderHostedSource(html,identity,knowledge,sourcePolicy);return send(200,publicInfo.renderShell(html),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url==="/"){if(auth){res.writeHead(302,{Location:"/preview","Cache-Control":"no-store"});res.end();return true;}return send(200,publicInfo.renderShell(HTML),"text/html");}
