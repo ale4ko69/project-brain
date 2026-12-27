@@ -5,7 +5,7 @@ const path=require("node:path");
 const {updateWikiIndex}=require("../researcher/src/pipeline/incremental-wiki-index");
 const {retrieveAuthorizedWiki}=require("./fts");const {createGraphSearch,body,excerpt}=require("./graph-search");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
-const {sourceManifest,createLocalIndexManifest}=require("../shared/local-index-manifest");
+const {sourceManifest,createLocalIndexManifest,materializer}=require("../shared/local-index-manifest");
 const {createSourceAccessPolicy}=require("../shared/source-access-policy");
 // Dedicated demo database, never the original production schema or baseline DB.
 // Module graph: relative JS/TS import/require relationships only; not a call graph.
@@ -55,20 +55,20 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   const snapshot=prepareSnapshot(slug,files,ref);
   if(!vectorAdapter&&!vectorDisabled)throw Error("Private Chroma adapter required");
   if(atomicLocal){
-   const manifest=sourceManifest(slug,files);
+   const manifest=sourceManifest(slug,files),wikiPages=snapshot.pages.map((page,i)=>({...page,content:files[i].content})),candidateMaterialize=materializer(slug,ref,manifest.entries);
    return checkpoint.publishLocal({slug,ref,
     stage:async()=>{manifestStore.assertSameRef(slug,ref,manifest);if(!vectorDisabled)await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};},
     publish:({previous})=>{
      // Reuse a verified identical SQLite snapshot; vector stage has independently
      // verified or rebuilt the exact immutable collection for this source/ref.
      if(previous?.ref===ref&&manifestStore.canReuse(slug,ref,manifest))return {ref,complete:true};
-     updateWikiIndex(db,slug,snapshot.pages,{complete:true,transactionManaged:true,verifyExisting:true});
+     const ftsDelta=updateWikiIndex(db,slug,wikiPages,{complete:true,transactionManaged:true,verifyExisting:true});
      replaceGraph(slug,snapshot,{transactionManaged:true});
      // Candidate scope comes from the explicit approved source, not from the
      // still-current old checkpoint. It is used only inside the publication tx.
      const candidateScope=createSourceAccessPolicy({principalId:"local-owner",teamKeys:["demo"],sources:[{slug,enabled:true,teamKeys:["demo"]}]});
-     graphSearch.reconcile(slug,ref,candidateScope,{transactionManaged:true});
-     manifestStore.publish(slug,ref,manifest,previous?.ref);
+     graphSearch.reconcile(slug,ref,candidateScope,{transactionManaged:true,materialize:candidateMaterialize});
+     manifestStore.publish(slug,ref,manifest,previous?.ref,ftsDelta);
      return {ref,complete:true};
     }
    });
@@ -83,16 +83,18 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   const revision=checkpoint.get(slug)?.ref;
   const unavailable=()=>({status:"unavailable",citations:[],graph:[],answer:null});
   const before=scope(slug);if(signal?.aborted||!before.permittedSourceSlugs.length||!await authorized()||signal?.aborted)return unavailable();
-  const rows=retrieveAuthorizedWiki(db,question,before,{limit:8,maxBytes:65536}).filter(r=>body(r,revision)!==null);
+  const materialize=atomicLocal?manifestStore.publishedMaterializer(slug,revision):null;
+  if(atomicLocal&&!materialize)return unavailable();
+  const rows=retrieveAuthorizedWiki(db,question,before,{limit:8,maxBytes:65536,materialize}).filter(r=>body(r,revision)!==null);
   let hits=[],vectorStatus=vectorDisabled?"unavailable":"ready";if(!vectorDisabled)try{hits=await vectorAdapter.search(slug,question,revision,{signal});}catch{vectorStatus="unavailable";}
   const final=scope(slug);if(signal?.aborted||!final.permittedSourceSlugs.length||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
-  const cache=new Map();const read=p=>{if(typeof p!=="string"||!final.canReadPath(p)||!p.startsWith(slug+"/"))return null;if(cache.has(p))return cache.get(p);const row=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(p);const usable=row&&final.canReadWikiRow(row)&&body(row,revision)!==null?row:null;cache.set(p,usable);return usable;};
+  const cache=new Map();const read=p=>{if(typeof p!=="string"||!final.canReadPath(p)||!p.startsWith(slug+"/"))return null;if(cache.has(p))return cache.get(p);const raw=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(p);const row=raw&&final.canReadWikiRow(raw)?materialize?materialize(raw):raw:null;const usable=row&&body(row,revision)!==null?row:null;cache.set(p,usable);return usable;};
   const candidates=new Map(),lists={fts:[],vector:[],graph:[]};
   function add(p,channel,match=null){const row=read(p);if(!row)return;let c=candidates.get(p);if(!c){c={row,ranks:{},match:null};candidates.set(p,c);}if(c.ranks[channel]==null){lists[channel].push(p);c.ranks[channel]=lists[channel].length;}if(match&&!c.match)c.match=match;}
   for(const r of rows)add(r.path,"fts");
   for(const p of Array.isArray(hits)?hits.slice(0,30):[])add(p,"vector");
   let gs={status:"unavailable",matches:[],edges:[]};
-  try{gs=graphSearch.search(slug,revision,question,final,p=>Boolean(read(p)));for(const m of gs.matches)add(m.path,"graph",m);}catch{/* Honest degraded retrieval, never fabricated graph evidence. */}
+  try{gs=graphSearch.search(slug,revision,question,final,p=>Boolean(read(p)),{materialize});for(const m of gs.matches)add(m.path,"graph",m);}catch{/* Honest degraded retrieval, never fabricated graph evidence. */}
   if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision)return unavailable();
   const picked=[],seen=new Set();
   function take(p){if(p&&picked.length<8&&!seen.has(p)&&candidates.has(p)){seen.add(p);picked.push(p);}}
@@ -113,8 +115,10 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   if(state?.state!=="ready"||typeof ref!=="string"||state.ref!==ref||typeof requestedPath!=="string"||requestedPath.length>512)throw Error("Indexed source unavailable");
   const permitted=scope(slug);
   if(!permitted.canReadPath(requestedPath))throw Error("Indexed source unavailable");
-  const row=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(requestedPath);
-  if(!row||!permitted.canReadWikiRow(row)||typeof row.content!=="string"||body(row,ref)===null)throw Error("Indexed source unavailable");
+  const raw=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(requestedPath);
+  if(!raw||!permitted.canReadWikiRow(raw))throw Error("Indexed source unavailable");
+  const materialize=atomicLocal?manifestStore.publishedMaterializer(slug,ref):null,row=atomicLocal?materialize?.(raw):raw;
+  if(!row||typeof row.content!=="string"||body(row,ref)===null)throw Error("Indexed source unavailable");
   // Read only the stored approved snapshot; no filesystem, Git or external read.
   const cap=64*1024;let text=row.content;
   if(Buffer.byteLength(text,"utf8")>cap){let end=Math.min(text.length,cap);while(Buffer.byteLength(text.slice(0,end),"utf8")>cap)end=Math.floor(end*.9);text=text.slice(0,end);}

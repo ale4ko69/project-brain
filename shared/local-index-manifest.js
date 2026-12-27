@@ -39,30 +39,60 @@ function storageDigest(db,slug){
  for(const [key,query,value] of queries){digest.update(key+"\0");for(const row of db.prepare(query).iterate(value))digest.update(JSON.stringify(row)+"\n");}
  return digest.digest("hex");
 }
+// Local FTS format 2 stores only approved file bytes as decoded text. The
+// published manifest binds each path and body digest to the exact current ref;
+// synthetic source metadata is materialized only for evidence/display.
+function materializer(slug,ref,entries,format=2){
+ if(typeof ref!=="string"||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref)||![1,2].includes(format)||!Array.isArray(entries)||entries.length<1||entries.length>1000)throw Error("Invalid local wiki materializer");
+ const byPath=new Map();
+ for(const entry of entries){
+  if(canonicalSourcePath(entry.path)!==slug||byPath.has(entry.path)||! /^[a-f0-9]{64}$/.test(entry.blobHash)||! /^[a-f0-9]{64}$/.test(entry.contentHash))throw Error("Invalid local wiki manifest entry");
+  byPath.set(entry.path,entry);
+ }
+ return row=>{
+  const entry=byPath.get(row?.path);
+  if(!entry||typeof row.content!=="string"||row.title!==row.path.slice(slug.length+1)||row.teams!==",demo,"||row.category!==undefined&&row.category!==slug)return null;
+  const header="Source ref: "+ref+"\nSHA256: "+entry.blobHash+"\n\n";
+  let raw=row.content;
+  if(format===1){if(!raw.startsWith(header))return null;raw=raw.slice(header.length);}
+  if(hash(raw)!==entry.contentHash)return null;
+  return {...row,content:header+raw};
+ };
+}
 function createLocalIndexManifest(db){
- db.exec("CREATE TABLE IF NOT EXISTS local_index_files(slug TEXT NOT NULL,path TEXT NOT NULL,blob_hash TEXT NOT NULL,content_hash TEXT NOT NULL,PRIMARY KEY(slug,path)); CREATE TABLE IF NOT EXISTS local_index_manifest(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,source_digest TEXT NOT NULL,storage_digest TEXT NOT NULL,file_count INTEGER NOT NULL,changes_json TEXT NOT NULL)");
+ db.exec("CREATE TABLE IF NOT EXISTS local_index_files(slug TEXT NOT NULL,path TEXT NOT NULL,blob_hash TEXT NOT NULL,content_hash TEXT NOT NULL,PRIMARY KEY(slug,path)); CREATE TABLE IF NOT EXISTS local_index_manifest(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,source_digest TEXT NOT NULL,storage_digest TEXT NOT NULL,file_count INTEGER NOT NULL,changes_json TEXT NOT NULL,wiki_format INTEGER NOT NULL DEFAULT 1,fts_delta_json TEXT NOT NULL DEFAULT '{}')");
+ const columns=db.prepare("PRAGMA table_info(local_index_manifest)").all().map(c=>c.name);
+ if(!columns.includes("wiki_format"))db.exec("ALTER TABLE local_index_manifest ADD COLUMN wiki_format INTEGER NOT NULL DEFAULT 1");
+ if(!columns.includes("fts_delta_json"))db.exec("ALTER TABLE local_index_manifest ADD COLUMN fts_delta_json TEXT NOT NULL DEFAULT '{}'");
  function current(slug){return db.prepare("SELECT * FROM local_index_manifest WHERE slug=?").get(slug)||null;}
  function files(slug){return db.prepare("SELECT path,blob_hash AS blobHash,content_hash AS contentHash FROM local_index_files WHERE slug=? ORDER BY path").all(slug).sort((a,b)=>order(a.path,b.path));}
  function status(slug){
   const row=current(slug);if(!row)return null;
-  const change=JSON.parse(row.changes_json);return {ref:row.ref,fileCount:row.file_count,baselineAvailable:change.baselineAvailable,counts:Object.fromEntries(["added","modified","removed","renamed","unchanged"].map(k=>[k,change[k].length])),changes:change};
+  const change=JSON.parse(row.changes_json),delta=JSON.parse(row.fts_delta_json);return {ref:row.ref,fileCount:row.file_count,wikiFormat:row.wiki_format,ftsDelta:row.wiki_format===2?delta:null,baselineAvailable:change.baselineAvailable,counts:Object.fromEntries(["added","modified","removed","renamed","unchanged"].map(k=>[k,change[k].length])),changes:change};
  }
  function assertSameRef(slug,ref,manifest){const old=current(slug);if(old?.ref===ref&&old.source_digest!==manifest.digest)throw Error("Approved local source manifest changed under the same ref");}
  function canReuse(slug,ref,manifest){
-  const old=current(slug);return Boolean(old&&old.ref===ref&&old.file_count===manifest.entries.length&&old.source_digest===manifest.digest&&
+  const old=current(slug);return Boolean(old&&old.wiki_format===2&&old.ref===ref&&old.file_count===manifest.entries.length&&old.source_digest===manifest.digest&&
    hash(JSON.stringify(files(slug)))===manifest.digest&&old.storage_digest===storageDigest(db,slug));
  }
- function publish(slug,ref,manifest,previousRef){
-  if(!db.isTransaction)throw Error("Local manifest requires publication transaction");
+ function publishedMaterializer(slug,ref){
+  const old=current(slug);
+  if(!old||old.ref!==ref||![1,2].includes(old.wiki_format)||!Number.isSafeInteger(old.file_count)||old.file_count<1||old.file_count>1000)return null;
+  const entries=files(slug);
+  if(entries.length!==old.file_count||hash(JSON.stringify(entries))!==old.source_digest)return null;
+  try{return materializer(slug,ref,entries,old.wiki_format);}catch{return null;}
+ }
+ function publish(slug,ref,manifest,previousRef,ftsDelta){
+  if(!db.isTransaction||!ftsDelta||["inserted","updated","unchanged","removed"].some(k=>!Number.isSafeInteger(ftsDelta[k])||ftsDelta[k]<0))throw Error("Local manifest requires publication transaction and actual FTS delta");
   const old=current(slug),oldFiles=files(slug);
   const baseline=Boolean(old&&old.ref===previousRef&&old.file_count===oldFiles.length&&old.source_digest===hash(JSON.stringify(oldFiles)));
   const change=changes(baseline?oldFiles:[],manifest.entries,baseline);
   db.prepare("DELETE FROM local_index_files WHERE slug=?").run(slug);
   const insert=db.prepare("INSERT INTO local_index_files VALUES(?,?,?,?)");
   for(const entry of manifest.entries)insert.run(slug,entry.path,entry.blobHash,entry.contentHash);
-  db.prepare("INSERT INTO local_index_manifest VALUES(?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,source_digest=excluded.source_digest,storage_digest=excluded.storage_digest,file_count=excluded.file_count,changes_json=excluded.changes_json").run(slug,ref,manifest.digest,storageDigest(db,slug),manifest.entries.length,JSON.stringify(change));
+  db.prepare("INSERT INTO local_index_manifest(slug,ref,source_digest,storage_digest,file_count,changes_json,wiki_format,fts_delta_json) VALUES(?,?,?,?,?,?,2,?) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,source_digest=excluded.source_digest,storage_digest=excluded.storage_digest,file_count=excluded.file_count,changes_json=excluded.changes_json,wiki_format=excluded.wiki_format,fts_delta_json=excluded.fts_delta_json").run(slug,ref,manifest.digest,storageDigest(db,slug),manifest.entries.length,JSON.stringify(change),JSON.stringify(ftsDelta));
   return status(slug);
  }
- return {status,assertSameRef,canReuse,publish};
+ return {status,assertSameRef,canReuse,publish,publishedMaterializer};
 }
-module.exports={sourceManifest,createLocalIndexManifest};
+module.exports={sourceManifest,createLocalIndexManifest,materializer};
