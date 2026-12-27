@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve, relative, sep, isAbsolute, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const files=Object.freeze({
+export const PACKAGED_FILES=Object.freeze({
   'manifest.json':'chrome-extension/manifest.json',
   'connection.mjs':'chrome-extension/connection.mjs',
   'popup.html':'chrome-extension/popup.html',
@@ -15,13 +15,17 @@ const files=Object.freeze({
   'icon.png':'ui/assets/project-brain-favicon.png',
   'LICENSE':'LICENSE'
 });
-export async function build(output) {
+export async function externalOutputDirectory(output) {
   if(typeof output!=='string'||!output)throw Error('Explicit output directory required.');
   const desired=resolve(output);const target=join(await realpath(dirname(desired)),basename(desired));const rel=relative(await realpath(root),target);
   if(!rel||(!rel.startsWith(`..${sep}`)&&rel!=='..'&&!isAbsolute(rel)))throw Error('Use a new directory outside the checkout.');
+  return target;
+}
+export async function build(output) {
+  const target=await externalOutputDirectory(output);
   const payload=[];
-  for(const name of Object.keys(files).sort()){
-    const input=join(root,files[name]);const info=await lstat(input);
+  for(const name of Object.keys(PACKAGED_FILES).sort()){
+    const input=join(root,PACKAGED_FILES[name]);const info=await lstat(input);
     if(!info.isFile()||info.isSymbolicLink()||info.size>1024*1024)throw Error('Unexpected source file.');
     const bytes=await readFile(input);payload.push([name,bytes,createHash('sha256').update(bytes).digest('hex')]);
   }

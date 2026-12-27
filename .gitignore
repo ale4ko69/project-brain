@@ -208,3 +208,7 @@
 !/shared/smtp-runtime/package.json
 !/shared/smtp-runtime/package-lock.json
 !/tests/local-owner-smtp.test.js
+
+!/chrome-extension/build-zip.mjs
+!/chrome-extension/zip-package.py
+!/chrome-extension/test/zip.test.js
