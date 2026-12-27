@@ -2,8 +2,8 @@
 const {normalizeConfigEnv}=require("./config-env");
 const {DatabaseSync}=require("node:sqlite");
 const {createHash,timingSafeEqual}=require("node:crypto");
-const fs=require("node:fs"),path=require("node:path"),{execFileSync}=require("node:child_process"),http=require("node:http");
-const {collectApprovedFiles}=require("../researcher/src/pipeline/wiki-generator");
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
+const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {createKnowledge}=require("./knowledge");
 const {createPrivateChroma}=require("./vector");
 const {createBgeEmbedding}=require("./semantic");
@@ -29,25 +29,17 @@ function config(env){
  const vector=createPrivateChroma(env.CHROMA_INTERNAL_HTTP_URL||"",{embedding:mode==="bge"?createBgeEmbedding(env.EMBEDDING_INTERNAL_HTTP_URL||""):null});
  return {actual,vector,port:8080};
 }
-function git(dir,args){
- return execFileSync("git",["--no-optional-locks",...args],{cwd:dir,encoding:"utf8",timeout:15000,stdio:["ignore","pipe","ignore"]}).trim();
-}
+// Hosted demonstration is intentionally pinned to a single explicitly approved origin.
+const demoSourceOrigin="https://github.com/ale4ko69/ai-agent-fabric.git";
 async function runIndex(env,c,knowledge,allowed=()=>true){
  env=normalizeConfigEnv(env);
  if(!allowed())throw Error("Source disabled");const lock=path.join(c.actual,".pinned-scan.lock");const fd=fs.openSync(lock,"wx",0o600);try{
  const source=env.SOURCE_CHECKOUT_DIR,ref=env.SOURCE_PINNED_REF;
- if(!source||!path.isAbsolute(source)||!(/^[a-f0-9]{40,64}$/).test(ref||""))throw Error("Explicit source directory and full approved ref required");
+ if(!source||!path.isAbsolute(source))throw Error("Explicit approved source directory required");
  const dir=fs.realpathSync(source);
- if(git(dir,["rev-parse","--show-toplevel"]).replace(/\\/g,"/")!==dir.replace(/\\/g,"/")||
-    git(dir,["remote","get-url","origin"])!=="https://github.com/ale4ko69/ai-agent-fabric.git"||
-    git(dir,["rev-parse","HEAD"])!==ref||git(dir,["status","--porcelain","--untracked-files=all"]))throw Error("Only exact approved clean public checkout/ref accepted");
- const scan=await collectApprovedFiles(dir,{approvedSource:true,sourceRoot:path.dirname(dir),maxFiles:1000,maxBytes:128*1024});
- const tracked=new Set(git(dir,["ls-files","-z"]).split("\0"));
- scan.files=scan.files.filter(f=>tracked.has(f.relativePath));
- if(!scan.files.length)throw Error("No indexable files");
- if(git(dir,["rev-parse","HEAD"])!==ref||git(dir,["status","--porcelain","--untracked-files=all"]))throw Error("Source changed during scan");
- if(!allowed())throw Error("Source disabled");const result=await knowledge.index(slug,scan.files,ref);
- return {status:result.state,source:slug,ref,indexedFiles:scan.files.length,skipped:scan.skipped};
+ const scan=await loadApprovedGitSource({approvedSource:true,slug,sourceRoot:path.dirname(dir),checkoutDir:dir,ref,expectedOrigin:demoSourceOrigin},{maxFiles:1000,maxBytes:128*1024,allowed});
+ if(!allowed())throw Error("Source disabled");const result=await knowledge.index(scan.slug,scan.files,scan.ref);
+ return {status:result.state,source:scan.slug,ref:scan.ref,indexedFiles:scan.files.length,skipped:scan.skipped};
  }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
 }
 function digest(value){return createHash("sha256").update(String(value)).digest();}
@@ -193,4 +185,4 @@ async function main(){
  server.listen(c.port,"127.0.0.1",()=>console.log("Project Brain retrieval demo listening on VM loopback port 8080"));
 }
 if(require.main===module)main().catch(()=>{console.error("Demo startup/index failed; verify configuration and approved source. No legacy runtime started.");process.exitCode=1;});
-module.exports={createHandler,config};
+module.exports={createHandler,config,runIndex};

@@ -5,11 +5,7 @@
 const fs=require("node:fs/promises"),path=require("node:path"),crypto=require("node:crypto");
 const {execFileSync}=require("node:child_process");
 const {resolveInside,inside}=require("../../../shared/project-layout");
-const INCLUDED_EXTENSIONS=new Set([".md",".txt",".js",".mjs",".cjs",".ts",".tsx",".jsx",".py",".json",".yml",".yaml",".java",".go",".rs",".cs",".c",".cpp",".h",".sql",".html",".css"]);
-const EXCLUDED_EXTENSIONS=new Set([".pem",".key",".pfx",".db",".sqlite",".zip",".gz",".tar",".log",".png",".jpg",".pdf"]);
-const EXCLUDED_FILE_NAMES=new Set([".env",".env.dev",".env.local","package-lock.json","yarn.lock","pnpm-lock.yaml"]);
-const EXCLUDED_DIRS=new Set([".git","node_modules","vendor","dist","build","coverage","__pycache__","runtime","cache"]);
-const SENSITIVE_TEXT=/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}/;
+const {INCLUDED_EXTENSIONS,EXCLUDED_EXTENSIONS,EXCLUDED_FILE_NAMES,EXCLUDED_DIRS,SENSITIVE_TEXT,decodeApprovedSourceText}=require("../../../shared/source-file-policy");
 const safeSlug=v=>typeof v==="string"&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(v);
 const safeRef=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(v)&&!v.includes("..")&&!v.endsWith("/")&&!v.includes("//");
 function getVersionsToScan(raw=process.env.WIKI_GEN_VERSIONS||""){return [...new Set(String(raw).split(",").map(s=>s.trim()).filter(safeRef))];}
@@ -42,8 +38,7 @@ async function collectApprovedFiles(sourceDir,{approvedSource,sourceRoot,maxFile
    const inspected=resolveInside(approved,file,"source file"),stat=await fs.lstat(inspected);
    if(!stat.isFile()||stat.size>maxBytes){skipped++;continue;}
    const raw=await fs.readFile(inspected);
-   let content;try{content=new TextDecoder("utf-8",{fatal:true}).decode(raw);}catch{skipped++;continue;}
-   if(!content||content.includes("\0")||SENSITIVE_TEXT.test(content)){skipped++;continue;}
+   const content=decodeApprovedSourceText(raw);if(content===null){skipped++;continue;}
    if(result.length>=maxFiles)throw new Error("Source scan file limit exceeded; partial snapshot cannot be published");
    result.push({relativePath:path.relative(directory,inspected).split(path.sep).join("/"),content,hash:crypto.createHash("sha256").update(raw).digest("hex")});
   }
