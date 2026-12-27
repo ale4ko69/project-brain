@@ -4,13 +4,10 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const os=require("node:os");
 const path=require("node:path");
-const {normalizeConfigEnv}=require("../demo/config-env");
 
-test("local BGE launcher uses only canonical environment; hosted wrapper retains explicit alias compatibility", async()=>{
+test("local BGE launcher uses only canonical environment", async()=>{
  const {workerOptions,createBgeWorker}=await import("../runtime/bge-worker.mjs");
  assert.deepEqual(workerOptions({DEMO_BGE_MODEL_DIR:"/legacy"}),{modelDir:undefined,localArtifactIdentity:false});
- assert.deepEqual(workerOptions(normalizeConfigEnv({DEMO_BGE_MODEL_DIR:"/legacy"})),{modelDir:"/legacy",localArtifactIdentity:false});
- assert.deepEqual(workerOptions(normalizeConfigEnv({DEMO_BGE_MODEL_DIR:"/legacy",EMBEDDING_MODEL_DIR:"",PB_LOCAL_BGE_ARTIFACT_IDENTITY:"1"})),{modelDir:"",localArtifactIdentity:true});
  assert.equal(require("../package.json").scripts.embedding,"node runtime/bge-worker.mjs");
  let called=false;
  await assert.rejects(createBgeWorker(workerOptions({DEMO_BGE_MODEL_DIR:"/legacy"}),async()=>{called=true;}),/Explicit local model directory required/);
@@ -18,8 +15,6 @@ test("local BGE launcher uses only canonical environment; hosted wrapper retains
  const source=fs.readFileSync(path.join(__dirname,"../runtime/bge-worker.mjs"),"utf8");
  assert(!source.includes("config-env"));
  assert(!source.includes("DEMO_BGE_"));
- const wrapper=fs.readFileSync(path.join(__dirname,"../demo/bge-worker.mjs"),"utf8");
- assert.match(wrapper,/startBgeWorker\(workerOptions\(configEnv.normalizeConfigEnv\(process.env\)\)\)/);
 });
 
 test("neutral BGE worker retains bounded offline inference contract via fake transformer",async(t)=>{

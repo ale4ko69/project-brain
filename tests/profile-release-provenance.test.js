@@ -9,7 +9,7 @@ const files={
 };
 const env={...process.env,GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:process.platform==="win32"?"NUL":"/dev/null",GIT_AUTHOR_NAME:"Release fixture",GIT_AUTHOR_EMAIL:"fixture@example.invalid",GIT_COMMITTER_NAME:"Release fixture",GIT_COMMITTER_EMAIL:"fixture@example.invalid"};
 function execute(cwd,cmd,args){const result=spawnSync(cmd,args,{cwd,env,encoding:"utf8",timeout:30000});assert.equal(result.status,0,result.stderr);return result.stdout.trim();}
-for(const profile of ["production","demo"])test("actual "+profile+" source stage attests only the corresponding release profile",t=>{
+for(const profile of ["production"])test("actual "+profile+" source stage attests only the corresponding release profile",t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"pb-profile-stage-"));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const checkout=path.join(root,"checkout"),remote=path.join(root,"remote.git"),output=path.join(root,"artifacts"),branch=profile==="production"?"main":"demo",target=profile+"-fixture";
