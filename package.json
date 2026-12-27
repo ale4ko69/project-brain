@@ -23,7 +23,7 @@
     "sources:add": "node standalone/source-registry.js add",
     "sources:index": "node standalone/source-registry.js index",
     "sources:disable": "node standalone/source-registry.js disable",
-    "embedding": "node demo/bge-worker.mjs",
+    "embedding": "node runtime/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",
     "vendor:test": "node --test tools/vendor/vendor-install.test.mjs",

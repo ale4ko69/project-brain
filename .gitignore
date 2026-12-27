@@ -98,6 +98,7 @@
 !/tests/chat-r11.test.js
 !/tests/config-env.test.js
 !/tests/demo.test.js
+!/tests/bge-worker-profile.test.js
 !/tests/graph-fusion.test.js
 !/tests/guest-observability.test.js
 !/tests/history.test.js
@@ -231,6 +232,7 @@
 !/runtime/http-handler.js
 !/runtime/knowledge.js
 !/runtime/semantic.js
+!/runtime/bge-worker.mjs
 !/runtime/vector.js
 !/runtime/ai-provider.js
 !/runtime/instructions-policy.js
