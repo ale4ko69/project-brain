@@ -6,7 +6,7 @@ const slug="atomic-project",oldRef="a".repeat(40),newRef="b".repeat(40),thirdRef
 const file=(relativePath,content)=>({relativePath,content,hash:createHash("sha256").update(content).digest("hex")});
 const old=[file("keep.js",'const module=require("./changed"); function orchid(){return module();}'),file("changed.js","module.exports=function oldProcessor(){return 1}"),file("old-name.md","# Unique renamed document"),file("deleted.md","# Removed"),file("unchanged.md","# Unchanged")];
 const next=[old[0],file("changed.js","module.exports=function newProcessor(){return 2}"),file("new-name.md",old[2].content),file("added.md","# Added"),old[4]];
-const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats"];
+const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats","local_graph_ts_relation_stats"];
 function snapshot(db){return Object.fromEntries(tables.map(table=>[table,db.prepare("SELECT * FROM "+table).all()]));}
 test("atomic local SQLite publication preserves every prior store on real transaction failure; successful update records manifest and eagerly rebuilds graph",async()=>{
  const db=new DatabaseSync(":memory:");try{
@@ -267,4 +267,29 @@ test("new empty relation tables do not invalidate verified legacy digest on fail
   db.exec("DROP TRIGGER relation_migration_abort");await next.index(slug,files,oldRef);
   assert.notEqual(storageDigest(db,slug),legacy);assert.equal((await next.search(slug,"caller target")).symbolRelations.length,1);
  }finally{db.close();}
+});
+
+test("TypeScript declared implements is a bounded same-file syntax relation; unsupported syntax is never guessed",async()=>{
+ const db=new DatabaseSync(":memory:"),cleanDb=new DatabaseSync(":memory:");try{
+  const k=createKnowledge(db,{atomicLocal:true,vectorDisabled:true}),clean=createKnowledge(cleanDb,{atomicLocal:true,vectorDisabled:true});
+  const core=file("src/contracts.ts", "interface Contract {}\ninterface Other {}\n// class Lie implements Contract {}\nexport class Service implements Contract, Other, Missing { text = 'class Lie implements Contract {}'; }");
+  const files=[core,file("src/duplicate.ts","interface Duplicate {}\ninterface Duplicate {}\nclass Fake implements Duplicate {}"),file("src/namespace.ts","namespace Outer { interface Inner {} class Fake implements Inner {} }"),file("src/qualified.ts","class Fake implements Other.Contract {}"),file("src/generic.ts","interface Contract<T> {}\nclass Fake implements Contract<string> {}"),file("src/template.ts","interface Contract {}\nclass Fake implements Contract { x = `fake`; }"),file("src/regex.ts","interface Contract {}\nclass Fake implements Contract { x = /fake/; }"),file("src/view.tsx","interface Contract {}\nclass Fake implements Contract {}"),file("src/js.js","interface Contract {}\nclass Fake implements Contract {}")];
+  await k.index(slug,files,oldRef);const r=await k.search(slug,"Service Contract Other");
+  const facts=r.symbolRelations.filter(e=>e.kind==="typescript-declared-implements");
+  assert.deepEqual(facts.map(e=>[e.sourceSymbol,e.targetSymbol,e.line,e.targetLine]),[["Service","Contract",4,1],["Service","Other",4,2]]);
+  assert(facts.every(e=>e.source===e.target&&e.source===slug+"/src/contracts.ts"&&e.ref===oldRef&&r.citations.some(c=>c.path===e.source&&c.ref===oldRef)));
+  assert.deepEqual({...r.tsRelationCoverage},{eligible:1,skipped:7,observed:3,unresolved:1,resolved:2});
+  assert.equal((await k.search(slug,"Service",{authorized:()=>false})).status,"unavailable");
+  const moved=[file("src/moved.ts",core.content),...files.slice(1)];
+  const before=snapshot(db);db.exec(`CREATE TRIGGER ts_abort BEFORE UPDATE ON local_knowledge_checkpoint WHEN NEW.ref='${newRef}' BEGIN SELECT RAISE(ABORT,'synthetic TS failure'); END`);
+  await assert.rejects(()=>k.index(slug,moved,newRef),/synthetic TS failure/);assert.deepEqual(snapshot(db),before);assert.deepEqual(await k.search(slug,"Service Contract Other"),r);
+  db.exec("DROP TRIGGER ts_abort");await k.index(slug,moved,newRef);assert.equal(k.indexManifest(slug).graphParse.parsed,0);
+  await clean.index(slug,moved,newRef);const updated=await k.search(slug,"Service Contract Other");assert.deepEqual(updated,await clean.search(slug,"Service Contract Other"));assert(updated.symbolRelations.every(e=>e.source===slug+"/src/moved.ts"));
+  // Old snapshots still readable before an explicit atomic same-ref rebuild.
+  db.exec("DELETE FROM local_graph_symbol_relations WHERE kind='typescript-declared-implements'; DELETE FROM local_graph_ts_relation_stats;");
+  const {storageDigest}=require("../shared/local-index-manifest");db.prepare("UPDATE local_index_manifest SET storage_digest=? WHERE slug=?").run(storageDigest(db,slug),slug);
+  const old=await k.search(slug,"Service Contract Other");assert.equal(old.retrievalStatus.graph,"ready");assert.equal(old.tsRelationCoverage,null);assert.equal(old.symbolRelations.length,0);
+  await k.index(slug,moved,newRef);assert.deepEqual(await k.search(slug,"Service Contract Other"),updated);
+  const hostedDb=new DatabaseSync(":memory:");try{const hosted=createKnowledge(hostedDb,{vectorDisabled:true});await hosted.index(slug,[core],oldRef);const h=await hosted.search(slug,"Service Contract");assert.equal(h.tsRelationCoverage,undefined);assert.equal(h.symbolRelations,undefined);}finally{hostedDb.close();}
+ }finally{db.close();cleanDb.close();}
 });

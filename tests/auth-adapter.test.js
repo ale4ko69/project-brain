@@ -29,3 +29,12 @@ test("static Python Sources panel renders distinct typed labels, coverage and on
  const noFacts=renderSymbolRelations({...result,symbolRelations:[]},citations,makeNode,()=>{});assert(nodes(noFacts).some(n=>/No resolved static Python relationship/.test(n.text||"")));
  assert.equal(renderSymbolRelations({graph:[{source:a,target:b,kind:"python-import"}]},citations,makeNode,()=>{}),null);
 });
+
+test("TypeScript implements UI labels declaration not type-check proof, rejects foreign or stale relation",()=>{
+ const {renderSymbolRelations}=require("../ui/assets/ui-chat"),ref="a".repeat(40),source="fixture/src/contract.ts",other="fixture/src/other.ts",fact={source,target:source,sourceSymbol:"Service",sourceLine:2,line:2,column:25,targetSymbol:"Contract",targetLine:1,kind:"typescript-declared-implements",ref};
+ const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items);},addEventListener(type,fn){this.click=fn;}}),opened=[];
+ const panel=renderSymbolRelations({symbolRelations:[fact,{...fact,target:other},{...fact,ref:"b".repeat(40)}],tsRelationCoverage:{eligible:1,skipped:2,observed:1,unresolved:0,resolved:1}},[{path:source,ref},{path:other,ref}],makeNode,c=>opened.push(c));
+ const nodes=n=>[n,...n.children.flatMap(nodes)],all=nodes(panel),text=all.map(n=>n.text||"").join("\n");
+ assert.match(text,/Declared implements: Service → Contract/);assert.match(text,/Not a compiler type check/);
+ const buttons=all.filter(n=>n.tag==="button");assert.equal(buttons.length,2);buttons[0].click();buttons[1].click();assert.deepEqual(opened,[{path:source,ref,codeLine:2},{path:source,ref,codeLine:1}]);
+});

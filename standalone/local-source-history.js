@@ -23,7 +23,7 @@ function registryOwner(db,{ownerSubject,workspaceIdentity,primarySlug}){
 }
 function parseStored(raw,slug,ref=null){
  if(typeof raw!=="string"||Buffer.byteLength(raw)>128*1024)throw fail();
- const r=JSON.parse(raw),allowed=new Set(["status","answer","citations","graph","vectorMode","retrievalSources","retrievalStatus","symbolRelations","symbolRelationCoverage","fallbackReason","provider","model","relatedQuestions","artifacts"]);
+ const r=JSON.parse(raw),allowed=new Set(["status","answer","citations","graph","vectorMode","retrievalSources","retrievalStatus","symbolRelations","symbolRelationCoverage","tsRelationCoverage","fallbackReason","provider","model","relatedQuestions","artifacts"]);
  if(!r||typeof r!=="object"||Array.isArray(r)||Object.keys(r).some(k=>!allowed.has(k))||!["grounded-ai","retrieval-only","no-evidence","imported-transcript"].includes(r.status)||!Array.isArray(r.citations)||r.citations.length>8||!Array.isArray(r.graph)||r.graph.length>30)throw fail();
  if(r.citations.some(c=>!c||!permitted(c.path,slug)||!REF.test(c.ref||"")||ref!==null&&c.ref!==ref)||r.graph.some(e=>!e||!permitted(e.source,slug)||!permitted(e.target,slug)))throw fail();
  if(r.retrievalSources!==undefined&&(!r.retrievalSources||Object.keys(r.retrievalSources).some(k=>!["fts","vector","graph"].includes(k))||Object.values(r.retrievalSources).some(v=>!Array.isArray(v)||v.length>20||v.some(p=>!permitted(p,slug)))))throw fail();
