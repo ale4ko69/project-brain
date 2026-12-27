@@ -15,6 +15,8 @@
     "start:local": "node standalone/index.js serve",
     "setup:local": "node standalone/index.js setup",
     "setup:folder": "node standalone/index.js setup-folder",
+    "repin:folder": "node standalone/index.js repin-folder",
+    "recover:folder": "node standalone/index.js recover-folder",
     "recover:local": "node standalone/index.js recover",
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",

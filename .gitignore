@@ -30,9 +30,6 @@
 !/demo/chat-import.js
 !/demo/chat.js
 !/demo/config-env.js
-!/demo/fts.js
-!/demo/graph-search.js
-!/demo/graph-symbols.py
 !/demo/guest-observability.js
 !/demo/history.js
 !/demo/index.js
@@ -156,8 +153,8 @@
 !/mcp/test/fixture-server.js
 !/mcp/test/knowledge-tools.test.js
 !/mcp/test/stdio.test.js
-!/demo/public-info.js
 !/tests/public-info.test.js
+!/tests/profile-release-provenance.test.js
 !/api/
 !/api/handler.js
 !/api/README.md
@@ -241,6 +238,10 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/fts.js
+!/runtime/graph-search.js
+!/runtime/graph-symbols.py
+!/runtime/public-info.js
 !/runtime/README.md
 !/tests/neutral-http-handler.test.js
 
@@ -272,3 +273,12 @@
 
 !/standalone/local-research-schedule.js
 !/tests/local-research-schedule.test.js
+
+!/standalone/scheduled-researcher-runtime.js
+!/tests/scheduled-researcher-runtime.test.js
+
+!/standalone/folder-repin.js
+!/tests/standalone-folder-repin.test.js
+
+!/standalone/researcher-worker.js
+!/tests/standalone-schedule.test.js

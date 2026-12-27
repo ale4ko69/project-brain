@@ -15,8 +15,8 @@ const safeReason=new Set(["SOURCE_CHANGED","OWNER_CHANGED","WORKLOAD_CHANGED","B
 // Optional durable scheduling primitive. No timers, no network, no provider
 // calls in this module. A future exclusively locked runtime must explicitly
 // inject the approved typed Researcher dispatcher and enable the worker.
-function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,workloads,sourceAllowed,exclusiveRuntime=false,workerEnabled=false,execute=null,clock=()=>new Date()}={}){
- if(exclusiveRuntime!==true||typeof workerEnabled!=="boolean"||workerEnabled&&typeof execute!=="function"||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||""))||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function")throw error("SCHEDULER_UNAVAILABLE");
+function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,workloads,sourceAllowed,exclusiveRuntime=false,workerEnabled=false,execute=null,atomicCommitRequired=false,clock=()=>new Date()}={}){
+ if(exclusiveRuntime!==true||typeof workerEnabled!=="boolean"||typeof atomicCommitRequired!=="boolean"||workerEnabled&&typeof execute!=="function"||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||""))||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function")throw error("SCHEDULER_UNAVAILABLE");
  const approvedSource=Object.freeze({...source}),slug=source.slug,ref=source.ref;let active=null;
  db.exec("CREATE TABLE IF NOT EXISTS local_research_schedules (id TEXT PRIMARY KEY,owner TEXT NOT NULL,owner_proof TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,workload_version INTEGER NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,limits_proof TEXT NOT NULL,interval_ms INTEGER NOT NULL,next_due INTEGER NOT NULL,remaining INTEGER NOT NULL,version INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('active','paused','blocked','exhausted')),reason TEXT,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS local_research_schedules_due ON local_research_schedules(state,next_due); CREATE TABLE IF NOT EXISTS local_research_schedule_runs (id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,due_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','complete','failed','cancelled','interrupted','skipped')),reason TEXT,lease TEXT,job_id TEXT,occurrences INTEGER NOT NULL,created_at INTEGER NOT NULL,finished_at INTEGER,UNIQUE(schedule_id,due_at))");
  function now(){const value=clock().getTime();if(!Number.isSafeInteger(value)||value<0)throw error("CLOCK_UNAVAILABLE");return value;}
@@ -71,8 +71,9 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
   const remaining=r.remaining-count;
   db.prepare("UPDATE local_research_schedules SET next_due=?,remaining=?,state=?,reason=? WHERE id=? AND version=?").run(r.next_due+count*r.interval_ms,remaining,remaining===0?"exhausted":"active",reason,r.id,r.version);
  }
- async function tick(){
+ async function tick({signal}={}){
   if(!workerEnabled)return {status:"disabled"};
+  if(signal?.aborted)return {status:"stopped"};
   if(active)return {status:"busy"};
   // A durable in-flight claim may have reached the provider before a crash.
   // Never replay it or start another until explicit stopped-worker recovery.
@@ -97,23 +98,50 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
    db.prepare("UPDATE local_research_schedules SET next_due=?,remaining=remaining-1,reason=NULL WHERE id=?").run(due.next_due+due.interval_ms,due.id);
   });
   active={scheduleId:due.id,controller};
+  const dispatchSignal=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
   const authorize=()=>{
    try{
     const fresh=row(due.id),run=db.prepare("SELECT state,lease FROM local_research_schedule_runs WHERE id=?").get(runId);
-    return !controller.signal.aborted&&fresh.version===due.version&&fresh.state==="active"&&run?.state==="running"&&run.lease===lease&&!validate(fresh).reason&&valid.prepared.isCurrent();
+    return !dispatchSignal.aborted&&fresh.version===due.version&&fresh.state==="active"&&run?.state==="running"&&run.lease===lease&&!validate(fresh).reason&&valid.prepared.isCurrent();
    }catch{return false;}
   };
+  function linkedJob(id){
+   if(!ID.test(id||"")||!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_research_schedule_jobs'").get())return null;
+   return db.prepare("SELECT j.id,j.state,j.owner,j.slug,j.ref,j.path,j.evidence_hash,j.provider,j.model FROM local_research_schedule_jobs l JOIN local_research_jobs j ON j.id=l.job_id WHERE l.occurrence_id=? AND l.schedule_id=? AND j.id=?").get(runId,due.id,id);
+  }
+  // Called only from the real Researcher artifact transaction on the same
+  // DB connection, after its note and job are written. This binds completion
+  // to the occurrence atomically; a process crash cannot replay paid work.
+  function commitCompleted(id){
+   if(!authorize())return false;
+   const job=linkedJob(id);
+   if(!job||job.state!=="complete"||job.owner!==due.owner||job.slug!==slug||job.ref!==ref||job.path!==due.path||job.evidence_hash!==due.evidence_hash||job.provider!==due.provider||job.model!==due.model||
+     !db.prepare("SELECT 1 FROM local_research_artifacts WHERE job_id=? AND owner=? AND slug=? AND ref=? AND path=? AND evidence_hash=? AND provider=? AND model=?").get(id,due.owner,slug,ref,due.path,due.evidence_hash,due.provider,due.model))return false;
+   const changed=db.prepare("UPDATE local_research_schedule_runs SET state='complete',reason=NULL,lease=NULL,job_id=?,finished_at=? WHERE id=? AND lease=? AND state='running'").run(id,now(),runId,lease);
+   if(changed.changes!==1)return false;
+   db.prepare("UPDATE local_research_schedules SET state='exhausted' WHERE id=? AND version=? AND state='active' AND remaining=0").run(due.id,due.version);
+   return true;
+  }
+  const committed=()=>db.prepare("SELECT state,job_id FROM local_research_schedule_runs WHERE id=?").get(runId);
   let state="failed",reason="PROVIDER_FAILED",jobId=null;
   try{
    if(!authorize())throw error("WORKLOAD_CHANGED");
    // The dispatcher is trusted runtime code, not user input. It must use
    // the same Researcher ledger reservation and authorize at dispatch and
    // atomic artifact commit. No arbitrary task or credentials are passed.
-   const result=await execute(Object.freeze({scheduleId:due.id,occurrenceId:runId,owner:due.owner,source:slug,ref,path:due.path,evidenceHash:due.evidence_hash,provider:due.provider,model:due.model,workloadVersion:due.workload_version}),{authorize,signal:controller.signal,prepared:valid.prepared});
-   if(!authorize()){state="cancelled";reason="CANCELLED";}
-   else if(result?.state==="complete"&&ID.test(result.jobId||"")){state="complete";reason=null;jobId=result.jobId;}
+   const result=await execute(Object.freeze({scheduleId:due.id,occurrenceId:runId,owner:due.owner,source:slug,ref,path:due.path,evidenceHash:due.evidence_hash,provider:due.provider,model:due.model,workloadVersion:due.workload_version}),{authorize,signal:dispatchSignal,prepared:valid.prepared,commitCompleted});
+   const saved=committed();
+   if(saved?.state==="complete"&&ID.test(saved.job_id||"")){state="complete";reason=null;jobId=saved.job_id;}
+   else if(!authorize()){state="cancelled";reason="CANCELLED";}
+   else if(!atomicCommitRequired&&result?.state==="complete"&&ID.test(result.jobId||"")){state="complete";reason=null;jobId=result.jobId;}
    else if(result?.state==="cancelled"){state="cancelled";reason="CANCELLED";}
-  }catch(e){if(controller.signal.aborted||!authorize()){state="cancelled";reason="CANCELLED";}else if(safeReason.has(e?.code))reason=e.code;}
+   if(!jobId&&linkedJob(result?.jobId))jobId=result.jobId;
+  }catch(e){
+   const saved=committed();
+   if(saved?.state==="complete"&&ID.test(saved.job_id||"")){state="complete";reason=null;jobId=saved.job_id;}
+   else if(dispatchSignal.aborted||!authorize()){state="cancelled";reason="CANCELLED";}
+   else if(safeReason.has(e?.code))reason=e.code;
+  }
   finally{
    try{transaction(()=>{
     db.prepare("UPDATE local_research_schedule_runs SET state=?,reason=?,lease=NULL,job_id=?,finished_at=? WHERE id=? AND lease=? AND state='running'").run(state,reason,jobId,now(),runId,lease);
@@ -131,7 +159,15 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
   const owner=managementOwner(input);if(previousWorkerStopped!==true||active)throw error("EXPLICIT_RECOVERY_REQUIRED");
   return transaction(()=>{
    const ids=db.prepare("SELECT r.id,r.schedule_id FROM local_research_schedule_runs r JOIN local_research_schedules s ON s.id=r.schedule_id WHERE r.state='running' AND s.owner=? AND s.slug=?").all(owner.subject,slug);
-   for(const r of ids){db.prepare("UPDATE local_research_schedule_runs SET state='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,finished_at=? WHERE id=?").run(now(),r.id);db.prepare("UPDATE local_research_schedules SET state='paused',reason='WORKER_INTERRUPTED',version=version+1 WHERE id=?").run(r.schedule_id);}
+   for(const r of ids){
+    let jobId=null;
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_research_schedule_jobs'").get()){
+     const job=db.prepare("SELECT j.id,j.state FROM local_research_schedule_jobs l JOIN local_research_jobs j ON j.id=l.job_id WHERE l.occurrence_id=? AND l.schedule_id=? AND j.owner=? AND j.slug=?").get(r.id,r.schedule_id,owner.subject,slug);
+     if(job){jobId=job.id;db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE id=? AND state IN ('queued','running')").run(now(),jobId);}
+    }
+    db.prepare("UPDATE local_research_schedule_runs SET state='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,job_id=?,finished_at=? WHERE id=?").run(jobId,now(),r.id);
+    db.prepare("UPDATE local_research_schedules SET state='paused',reason='WORKER_INTERRUPTED',version=version+1 WHERE id=?").run(r.schedule_id);
+   }
    return ids.length;
   });
  }
