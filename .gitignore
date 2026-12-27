@@ -223,3 +223,5 @@
 
 !/standalone/api-grants.js
 !/tests/local-api-grants.test.js
+
+!/standalone/local-chat.js

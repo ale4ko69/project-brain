@@ -7,6 +7,8 @@ const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=requi
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
 const {installLocalWorkspace,recoverLocalOwner,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");
+const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
+const {createLocalChat}=require("./local-chat");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 function canonicalDirectory(dir){
@@ -54,7 +56,7 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.env}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.env,workloadRequest=fetch}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
  const auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
  verifyVendor();
@@ -75,8 +77,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
-  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv});
-  const handle=createHandler({auth,knowledge,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
+  const chat=createLocalChat({db,auth,knowledge,source,workloads});
+  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv,workloads,chat});
+  const handle=createHandler({auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   server=http.createServer(async(req,res)=>{
    if(await apiRoutes.machine(req,res))return;
