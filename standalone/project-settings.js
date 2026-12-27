@@ -28,7 +28,7 @@ function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth
   const health=vectorHealth?await vectorHealth():{status:vectorMode==="disabled"?"disabled":"unavailable",mode:vectorMode};
   if(!durableOwner(identity))throw Error("Administrator required");
   const state=knowledge.checkpoint.get(source.slug),manifest=knowledge.indexManifest?.(source.slug);
-  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity),researcher?.capability(authInput)),source:{kind:source.kind==="local-folder"?"local-folder":"git",slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health,indexChanges:manifest?.ref===source.ref?{baselineAvailable:manifest.baselineAvailable,counts:manifest.counts,fileCount:manifest.fileCount}:null},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
+  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity),researcher?.capability(authInput)),source:{kind:source.kind==="local-folder"?"local-folder":"git",slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health,indexChanges:manifest?.ref===source.ref?{baselineAvailable:manifest.baselineAvailable,counts:manifest.counts,fileCount:manifest.fileCount,ftsDelta:manifest.ftsDelta}:null},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
  }
  async function readJson(req){
   if(req.headers["content-type"]!=="application/json")throw Error("JSON required");

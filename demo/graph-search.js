@@ -28,14 +28,14 @@ function relativeModule(row,module,level,allPaths){
 }
 function createGraphSearch(db){
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS demo_graph_search USING fts5(slug UNINDEXED,ref UNINDEXED,file_path UNINDEXED,name,kind UNINDEXED,signature,terms,line UNINDEXED,end_line UNINDEXED); CREATE TABLE IF NOT EXISTS demo_graph_search_state(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,entries INTEGER NOT NULL,python_parsed INTEGER NOT NULL,python_skipped INTEGER NOT NULL,files INTEGER NOT NULL,version INTEGER NOT NULL CHECK(version=1)); CREATE TABLE IF NOT EXISTS demo_graph_search_edges(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,target,kind));");
- function ensure(slug,ref,scope,{transactionManaged=false}={}){
-  if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true)throw Error("Explicit caller transaction required");
+ function ensure(slug,ref,scope,{transactionManaged=false,materialize=null}={}){
+  if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true||materialize!==null&&typeof materialize!=="function")throw Error("Explicit caller transaction required");
   const prior=db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
   if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n)return prior;
   const rows=db.prepare("SELECT w.path,w.title,w.content,w.teams FROM demo_graph_nodes n JOIN wiki_search w ON w.path=n.file_path WHERE n.slug=? ORDER BY w.path LIMIT ?").all(slug,MAX_FILES+1);
   if(!rows.length||rows.length>MAX_FILES)throw Error("Graph snapshot file count outside bound");
   let bytes=0;const ready=[];
-  for(const r of rows){if(!scope.canReadWikiRow(r)||canonicalSourcePath(r.path)!==slug)continue;const content=body(r,ref);if(content===null)throw Error("Stale graph source content");bytes+=Buffer.byteLength(content);if(bytes>MAX_BYTES)throw Error("Graph snapshot byte bound");ready.push({...r,body:content});}
+  for(const r of rows){if(!scope.canReadWikiRow(r)||canonicalSourcePath(r.path)!==slug)continue;const row=materialize?materialize(r):r;const content=body(row,ref);if(content===null)throw Error("Stale graph source content");bytes+=Buffer.byteLength(content);if(bytes>MAX_BYTES)throw Error("Graph snapshot byte bound");ready.push({...r,body:content});}
   const paths=new Set(ready.map(r=>r.path));if(!paths.size)throw Error("Graph snapshot unavailable");
   const py=parsePython(ready.filter(r=>r.path.endsWith(".py")));
   const records=[],edges=[];let pythonParsed=0,pythonSkipped=0;
@@ -59,8 +59,8 @@ function createGraphSearch(db){
   }catch(e){if(!transactionManaged)db.exec("ROLLBACK");throw e;}
   return db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
  }
- function search(slug,ref,question,scope,canRead){
-  const state=ensure(slug,ref,scope),query=terms(question);
+ function search(slug,ref,question,scope,canRead,{materialize=null}={}){
+  const state=ensure(slug,ref,scope,{materialize}),query=terms(question);
   if(!query.length)return {status:"ready",matches:[],edges:[],coverage:state};
   const expr=query.map(q=>'"'+q+'"').join(" OR ");
   const raw=db.prepare("SELECT file_path path,name,kind,signature,line,end_line FROM demo_graph_search WHERE demo_graph_search MATCH ? AND slug=? AND ref=? ORDER BY rank LIMIT 100").all(expr,slug,ref);

@@ -72,3 +72,69 @@ test("ambiguous identical-content file moves remain added/removed rather than gu
   const changed=knowledge.indexManifest(slug);assert.equal(changed.counts.renamed,0);assert.equal(changed.counts.added,2);assert.equal(changed.counts.removed,2);
  }finally{db.close();}
 });
+
+test("new-ref local FTS writes only changed/add/remove paths and preserves clean-rebuild ranking and source headers",async()=>{
+ const db=new DatabaseSync(":memory:"),cleanDb=new DatabaseSync(":memory:");try{
+  const knowledge=createKnowledge(db,{atomicLocal:true,vectorDisabled:true}),clean=createKnowledge(cleanDb,{atomicLocal:true,vectorDisabled:true});
+  await knowledge.index(slug,old,oldRef);
+  const keeps=[slug+"/keep.js",slug+"/unchanged.md"],rows=()=>db.prepare("SELECT rowid,path,content FROM wiki_search WHERE path IN (?,?) ORDER BY path").all(...keeps);
+  const before=rows();assert(before.every(r=>!r.content.startsWith("Source ref: ")));
+  // The supported FTS update path removes/inserts a changed row and updates
+  // its companion hash. Abort any write on the unchanged paths.
+  db.exec(`CREATE TRIGGER fixture_no_unchanged_update BEFORE UPDATE ON wiki_page_hashes WHEN OLD.path IN ('${keeps[0]}','${keeps[1]}') BEGIN SELECT RAISE(ABORT,'unchanged hash rewrite'); END;
+   CREATE TRIGGER fixture_no_unchanged_delete BEFORE DELETE ON wiki_page_hashes WHEN OLD.path IN ('${keeps[0]}','${keeps[1]}') BEGIN SELECT RAISE(ABORT,'unchanged hash delete'); END;`);
+  await knowledge.index(slug,next,newRef);
+  assert.deepEqual(rows(),before,"unchanged FTS rowids and bodies are not rewritten");
+  const manifest=knowledge.indexManifest(slug);assert.equal(manifest.wikiFormat,2);
+  assert.deepEqual(manifest.ftsDelta,{inserted:2,updated:1,unchanged:2,removed:2});
+  const unchanged=knowledge.readIndexedFile(slug,slug+"/unchanged.md",newRef);assert.equal(unchanged.text,"Source ref: "+newRef+"\nSHA256: "+old[4].hash+"\n\n"+old[4].content);
+  assert.throws(()=>knowledge.readIndexedFile(slug,slug+"/unchanged.md",oldRef),/unavailable/);
+  assert.throws(()=>knowledge.readIndexedFile(slug,slug+"/old-name.md",newRef),/unavailable/);
+  assert.deepEqual((await knowledge.search(slug,newRef)).retrievalSources.fts,[],"synthetic commit header no longer pollutes local FTS");
+  await clean.index(slug,next,newRef);
+  for(const question of ["newProcessor","orchid module","Unchanged","Unique renamed document","Added","deleted","missing unknown"]){
+   const actual=await knowledge.search(slug,question),baseline=await clean.search(slug,question);
+   assert.deepEqual(actual,baseline,"incremental ranking and evidence must equal clean body-only rebuild: "+question);
+   assert(actual.citations.every(c=>c.ref===newRef&&c.excerpt.startsWith("Source ref: "+newRef+"\n")));
+  }
+ }finally{db.close();cleanDb.close();}
+});
+
+test("legacy headered wiki format migration is atomic, preserves source display and exact vector payload",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  // Recreate the prior atomic schema and headered FTS contents using the
+  // unchanged hosted writer, then populate its private published manifest.
+  const vectorPages=[];const vector={versionedSnapshot:true,mode:"fixture-immutable",replace:async(_slug,_ref,pages)=>vectorPages.push(JSON.stringify(pages)),search:async()=>[]};
+  const legacy=createKnowledge(db,{vectorAdapter:vector});
+  await legacy.index(slug,old,oldRef);await legacy.search(slug,"oldProcessor");assert((await legacy.search(slug,oldRef)).retrievalSources.fts.length>0,"hosted legacy metadata indexing remains unchanged");
+  const {sourceManifest}=require("../shared/local-index-manifest"),manifest=sourceManifest(slug,old);
+  db.exec("CREATE TABLE local_index_files(slug TEXT NOT NULL,path TEXT NOT NULL,blob_hash TEXT NOT NULL,content_hash TEXT NOT NULL,PRIMARY KEY(slug,path)); CREATE TABLE local_index_manifest(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,source_digest TEXT NOT NULL,storage_digest TEXT NOT NULL,file_count INTEGER NOT NULL,changes_json TEXT NOT NULL)");
+  for(const entry of manifest.entries)db.prepare("INSERT INTO local_index_files VALUES(?,?,?,?)").run(slug,entry.path,entry.blobHash,entry.contentHash);
+  db.prepare("INSERT INTO local_index_manifest VALUES(?,?,?,?,?,?)").run(slug,oldRef,manifest.digest,"legacy-storage-digest",manifest.entries.length,JSON.stringify({baselineAvailable:false,added:manifest.entries.map(e=>e.path),modified:[],removed:[],renamed:[],unchanged:[]}));
+  const legacyText=legacy.readIndexedFile(slug,slug+"/changed.js",oldRef).text;
+  const knowledge=createKnowledge(db,{atomicLocal:true,vectorAdapter:vector});
+  assert.equal(knowledge.indexManifest(slug).wikiFormat,1);assert.equal(knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef).text,legacyText);
+  const before=snapshot(db);
+  db.exec("CREATE TRIGGER migration_abort BEFORE UPDATE ON local_knowledge_checkpoint BEGIN SELECT RAISE(ABORT,'synthetic migration failure'); END");
+  await assert.rejects(()=>knowledge.index(slug,old,oldRef),/synthetic migration failure/);
+  assert.deepEqual(snapshot(db),before);assert.equal(knowledge.indexManifest(slug).wikiFormat,1);assert.equal(knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef).text,legacyText);
+  db.exec("DROP TRIGGER migration_abort");await knowledge.index(slug,old,oldRef);
+  const published=knowledge.indexManifest(slug);assert.equal(published.wikiFormat,2);assert.deepEqual(published.ftsDelta,{inserted:0,updated:old.length,unchanged:0,removed:0});
+  assert.equal(knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef).text,legacyText);
+  assert.equal(db.prepare("SELECT content FROM wiki_search WHERE path=?").get(slug+"/changed.js").content,old[1].content);
+  assert(vectorPages.length===3&&vectorPages.every(p=>p===vectorPages[0]),"migration leaves exact headered vector input unchanged");
+  const answer=await knowledge.search(slug,"oldProcessor");assert(answer.citations.some(c=>c.path===slug+"/changed.js"&&c.excerpt.startsWith("Source ref: "+oldRef+"\n")));
+ }finally{db.close();}
+});
+
+test("published manifest and raw FTS body must match before evidence or source display can be released",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  const knowledge=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});await knowledge.index(slug,old,oldRef);
+  db.prepare("UPDATE wiki_search SET content=? WHERE path=?").run("forged private content",slug+"/changed.js");
+  assert.throws(()=>knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef),/unavailable/);
+  const bad=await knowledge.search(slug,"forged private content");assert(!bad.citations.some(c=>c.path===slug+"/changed.js"));assert(!JSON.stringify(bad).includes("forged private content"));
+  db.prepare("UPDATE local_index_files SET blob_hash=? WHERE path=?").run("f".repeat(64),slug+"/keep.js");
+  assert.equal((await knowledge.search(slug,"orchid")).status,"unavailable");assert.throws(()=>knowledge.readIndexedFile(slug,slug+"/keep.js",oldRef),/unavailable/);
+  await knowledge.index(slug,old,oldRef);assert(knowledge.readIndexedFile(slug,slug+"/changed.js",oldRef).text.includes("oldProcessor"));assert(knowledge.readIndexedFile(slug,slug+"/keep.js",oldRef).text.includes(old[0].hash));
+ }finally{db.close();}
+});

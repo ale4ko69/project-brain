@@ -124,7 +124,7 @@ test("failed new semantic revision preserves previous complete collection; parti
   assert.equal(priorDb.prepare("SELECT state FROM local_knowledge_checkpoint WHERE slug=?").get(f.config.source.slug).state,"ready");
   assert.equal(priorDb.prepare("SELECT ref FROM demo_graph_search_state WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);
   assert.equal(priorDb.prepare("SELECT ref FROM local_index_manifest WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);
-  assert(priorDb.prepare("SELECT content FROM wiki_search WHERE path=?").get(f.config.source.slug+"/processor.js").content.startsWith("Source ref: "+f.config.source.ref));
+  const persisted=priorDb.prepare("SELECT content FROM wiki_search WHERE path=?").get(f.config.source.slug+"/processor.js").content;assert(!persisted.startsWith("Source ref: "));assert(persisted.includes("orchidProcessor"));
  }finally{priorDb.close();}
  assert.equal(f.collections.size,2);assert.equal(original.id,originalId);assert.equal(JSON.stringify(original.metadata),originalMetadata);assert.equal(JSON.stringify(original.rows),originalRows);assert.equal(original.metadata.state,"complete");
  const candidate=[...f.collections.values()].find(c=>c.metadata.ref===ref);assert(candidate);assert.equal(candidate.metadata.state,"building");assert(candidate.rows.length>0&&candidate.rows.length<candidate.metadata.expectedCount);
