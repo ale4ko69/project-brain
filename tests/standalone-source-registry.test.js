@@ -117,3 +117,24 @@ test("actual post-publication child crash retains lock but ready proof is derive
  assert(!fs.existsSync(lock));assert.deepEqual(records(f.runtime).checkpoints.map(x=>x.slug),["crash-source","primary"]);
  await f.start();const o=client(f.config.origin);await o.login(PASSWORD);assert.notEqual((await o.post("/source/read",{path:"crash-source/README.md",ref:first.ref})).status,200);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:f.config.source.ref})).status,200);await f.close();
 });
+
+test("backup/restore preserves migrated source-scoped history UUIDs, revisions and separate chats; invalid history refused",options,async t=>{
+ const f=await makeFixture(t),primary=(await listSources({configFile:f.configFile}))[0],dir=folder(f.base,"history-candidate","Candidate scoped evidence.\n");await addFolder(f,dir,"history-candidate","Same label");const candidate=await index(f,"history-candidate");
+ const {createLocalSourceHistory,verifyLocalHistoryBindings}=require("../standalone/local-source-history"),{readLocalOwnerBinding}=require("../shared/local-owner-auth");
+ const ownerSubject=readLocalOwnerBinding({directory:f.runtime}).subject,workspaceIdentity=JSON.parse(fs.readFileSync(path.join(f.runtime,"workspace.json"))).identity,authority={ownerSubject,workspaceIdentity,primarySlug:primary.slug};
+ const owner={subject:ownerSubject,verified:true,role:"admin",clientId:"ai-brain",identityProvider:"local-owner",email:null};
+ const source=p=>({sourceId:p.id,slug:p.slug,ref:p.ref}),grant=(_identity,{sourceId,ref})=>[primary,candidate].map(source).find(p=>p.sourceId===sourceId&&p.ref===ref)||null;
+ // Synthetic authorized store fixture only: no runtime route activates a
+ // candidate here. Production authorization is a separate integration.
+ const open=db=>createLocalSourceHistory(db,{...authority,authorize:grant});
+ let db=database(f),candidateChatId,requestId=randomUUID();try{
+  const scoped=open(db),a=scoped.forSource(source(primary)),b=scoped.forSource(source(candidate));assert.equal(a.list(owner)[0].id,f.chatId);assert.equal(a.read(owner,f.chatId).turns[0].sourceRef,primary.ref);assert.deepEqual(b.list(owner),[]);
+  const chat=b.create(owner);candidateChatId=chat.id;b.append(owner,chat.id,requestId,"Candidate question","retrieval",{status:"retrieval-only",answer:null,citations:[{path:candidate.slug+"/README.md",ref:candidate.ref,title:"Fixture",excerpt:"Candidate evidence.",channels:["fts"]}],graph:[]});
+  assert(verifyLocalHistoryBindings(db,authority));db.prepare("UPDATE local_chat_source SET source_id=? WHERE chat_id=?").run(primary.id,candidateChatId);
+ }finally{db.close();}
+ await assert.rejects(()=>backupWorkspace({configFile:f.configFile,destination:path.join(f.base,"invalid-history"),...terminal()}),/source-scoped history failed verification/);
+ db=database(f);try{db.prepare("UPDATE local_chat_source SET source_id=? WHERE chat_id=?").run(candidate.id,candidateChatId);}finally{db.close();}
+ const backup=path.join(f.base,"history-backup"),restored=path.join(f.base,"history-restore");await backupWorkspace({configFile:f.configFile,destination:backup,...terminal()});
+ const output=await restoreWorkspace({backup,destination:restored,port:await port(),...terminal()});assert.equal(output.status,"restored");
+ db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{assert(verifyLocalHistoryBindings(db,authority));const scoped=open(db),a=scoped.forSource(source(primary)),b=scoped.forSource(source(candidate));assert.equal(a.list(owner)[0].id,f.chatId);assert.equal(b.list(owner)[0].id,candidateChatId);assert.equal(b.completed(owner,candidateChatId,requestId).result.citations[0].ref,candidate.ref);assert.throws(()=>a.read(owner,candidateChatId));}finally{db.close();}
+});

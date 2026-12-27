@@ -74,6 +74,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
   // Do not access candidate directories merely to validate a backup.
   const {owner,workspace}=stateConfig(dir,config);let roots;
   try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
+  try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Private source-scoped history failed verification; backup/restore refused");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -92,6 +93,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
    }catch(e){db.exec("ROLLBACK");throw e;}integrity();
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored candidate indexes changed during recovery");}
+   try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}
   }
   return {sourceDigest:row.source_digest,storageDigest:row.storage_digest,fileCount:row.file_count};
  }finally{db.close();}

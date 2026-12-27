@@ -297,3 +297,6 @@
 
 !/standalone/selected-source-http.js
 !/tests/standalone-selected-source.test.js
+
+!/standalone/local-source-history.js
+!/tests/local-source-history.test.js
