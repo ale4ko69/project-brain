@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
 const {createKnowledge}=require("../runtime/knowledge");
 const {createAdminObservability,approvedSourceRegistry}=require("../demo/admin-observability");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("../runtime/auth-http");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"owner"},guest={...owner,role:"demo"};
 test("real SQLite counts and vector metadata, scanner status, source registration without index mutation",async()=>{
  const db=new DatabaseSync(":memory:");try{
