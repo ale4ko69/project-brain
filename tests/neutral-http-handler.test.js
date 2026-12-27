@@ -47,3 +47,24 @@ test("hosted admission keeps separate subject/project caps and reset/retry behav
  now+=59001;assert.equal(admission.retryAfterSeconds(),1);assert(!admission.admit("three"));
  now+=999;assert(admission.admit("three"));now-=1;assert(admission.admit("one"));
 });
+
+test("both profiles serve unchanged shared shell, auth and component assets only at fixed routes",async()=>{
+ const fs=require("node:fs"),{createHandler}=require("../runtime/http-handler");
+ const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+ const auth={method:LOCAL_OWNER_METHOD,cookieName:LOCAL_OWNER_COOKIE+"-8090",status:()=>({passwordSetupRequired:false}),checkRequest(){}};
+ const hosted=require("../demo").createHandler({auth:{method:"email-otp"},knowledge:{}});
+ const local=createHandler({profile:"local",sourceSlug:"fixture",retrievalAdmission:null,auth,knowledge:{},history:{},localWorkspace:{sourceSlug:"fixture",loginHtml:"fixture",setupHtml:"fixture",renderChat:html=>html}});
+ const assets=[["shell.css","ui-shell.css","text/css"],["auth.css","ui-auth.css","text/css"],["components.js","ui-components.js","application/javascript"]];
+ for(const handler of [hosted,local]){
+  const get=async url=>{let status,headers,body;await handler({method:"GET",url,headers:{}},{setHeader(){},writeHead(code,values){status=code;headers=values;},end(value){body=value;}});return {status,headers,body};};
+  for(const [route,file,type] of assets){
+   const response=await get("/preview-assets/"+route);
+   assert.equal(response.status,200);
+   assert.equal(response.headers["Content-Type"],type+"; charset=utf-8");
+   assert.equal(response.body,fs.readFileSync(path.join(root,"ui/assets",file),"utf8"));
+   assert(!fs.existsSync(path.join(root,"demo",file)));
+  }
+  assert.notEqual((await get("/preview-assets/../ui/assets/ui-shell.css")).status,200);
+  assert.notEqual((await get("/preview-assets/ui-shell.css")).status,200);
+ }
+});
