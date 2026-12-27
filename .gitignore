@@ -254,3 +254,8 @@
 
 !/standalone/local-researcher.js
 !/tests/local-researcher.test.js
+
+!/standalone/researcher-http.js
+!/standalone/ui-researcher.html
+!/standalone/ui-researcher.js
+!/tests/standalone-researcher.test.js

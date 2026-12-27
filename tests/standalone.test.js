@@ -193,7 +193,7 @@ test("local Project Settings requires durable owner, saves independent workloads
   assert.equal((await client.post("/local/settings/get",{},{"X-AI-Brain-CSRF":"wrong"})).status,401);
   assert.equal((await client.post("/local/settings/get",{},{Origin:"https://other.invalid"})).status,403);
   assert.equal((await client.get("/settings",{"X-Forwarded-For":"127.0.0.1"})).status,403);
-  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Researcher execution is not enabled"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
+  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Researcher becomes available for explicit manual file jobs"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
   const chatPage=await (await client.get("/")).text();assert(chatPage.includes('id="localSettingsNav" href="/settings"'));
   const base=await (await client.post("/local/settings/get")).json();
   assert.equal(base.source.slug,config.source.slug);assert.equal(base.source.ref,config.source.ref);assert.equal(base.source.indexStatus,"ready");
@@ -247,7 +247,7 @@ test("local Chat executes one explicitly configured complete grounded request wi
   const save=(role,version,settings)=>client.post("/local/settings/save",{role,version,settings});
   assert.equal((await save("researcher",0,{...model,model:"research-only",endpoint:"https://research.example.invalid/v1/chat/completions"})).status,200);
   assert.equal((await save("chat",0,model)).status,200);assert.equal(calls.length,0);
-  const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,false);
+  const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,true);
   assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,true);
   const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/json/);
   const result=await response.json();assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);

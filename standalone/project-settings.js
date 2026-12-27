@@ -10,24 +10,25 @@ const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");
 const PATHS=new Set(["/settings","/local/settings/get","/local/settings/save","/local-assets/settings.js","/local-assets/settings.css"]);
 const publicInfo=createPublicInfo();
 const roleLabels={chat:"Chat",researcher:"Researcher"};
-function safeSettings(all,chatCapability=null){
+function safeSettings(all,chatCapability=null,researcherCapability=null){
  const out={};
  for(const role of Object.keys(roleLabels)){
   const {available,...details}=all[role];
-  out[role]={...details,configurationComplete:available===true,runtimeEnabled:role==="chat"&&chatCapability?.available===true,externallyVerified:false,...(role==="chat"&&chatCapability?.available===true?{remainingRequests:chatCapability.remainingRequests,tokenBudgetAvailable:chatCapability.tokenBudgetAvailable}:{})};
+  const capability=role==="chat"?chatCapability:researcherCapability;
+  out[role]={...details,configurationComplete:available===true,runtimeEnabled:capability?.available===true,externallyVerified:false,...(capability?.available===true?{remainingRequests:capability.remainingRequests,tokenBudgetAvailable:capability.tokenBudgetAvailable}:{})};
  }
  return out;
 }
-function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth=null,runtimeDir,env=process.env,workloads=null,chat=null}={}){
+function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth=null,runtimeDir,env=process.env,workloads=null,chat=null,researcher=null}={}){
  const security=createAuthHttp({adapter:auth});
  workloads=workloads||createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
  function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.email==null&&identity.subject===auth.getAdminSubject();}
- async function view(identity){
+ async function view(identity,authInput){
   if(!durableOwner(identity))throw Error("Administrator required");
   const health=vectorHealth?await vectorHealth():{status:vectorMode==="disabled"?"disabled":"unavailable",mode:vectorMode};
   if(!durableOwner(identity))throw Error("Administrator required");
   const state=knowledge.checkpoint.get(source.slug);
-  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
+  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity),researcher?.capability(authInput)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode,vectorHealth:health},authentication:{method:"local-owner-password",otpEnabled:auth.status().methods?.includes("email-otp")===true,settingsPath:"/local/settings/smtp/get"}};
  }
  async function readJson(req){
   if(req.headers["content-type"]!=="application/json")throw Error("JSON required");
@@ -53,18 +54,18 @@ function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth
   try{
    const fresh=await security.authenticateRequest(req);
    if(fresh.subject!==identity.subject||!durableOwner(fresh))return send(403,{error:"Password-authenticated local owner required"});
-   try{
+   let authInput;try{
     const cookies=(req.headers.cookie||"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(auth.cookieName+"="));
     if(cookies.length!==1)throw Error("Password session required");
-    auth.verifyPasswordSession({sessionId:cookies[0].slice(auth.cookieName.length+1),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
+    authInput={sessionId:cookies[0].slice(auth.cookieName.length+1),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin};auth.verifyPasswordSession(authInput);
    }catch{return send(403,{error:"Password-authenticated local owner required"});}
-   if(req.url==="/local/settings/get"){if(Object.keys(data).length)return send(400,{error:"Invalid read request"});const result=await view(fresh),current=await security.authenticateRequest(req);if(current.subject!==fresh.subject||!durableOwner(current))return send(403,{error:"Password-authenticated local owner required"});return send(200,result);}
+   if(req.url==="/local/settings/get"){if(Object.keys(data).length)return send(400,{error:"Invalid read request"});const result=await view(fresh,authInput),current=await security.authenticateRequest(req);if(current.subject!==fresh.subject||!durableOwner(current))return send(403,{error:"Password-authenticated local owner required"});return send(200,result);}
    if(Object.keys(data).sort().join(",")!=="role,settings,version"||!Object.hasOwn(roleLabels,data.role)||!Number.isSafeInteger(data.version)||data.version<0||!data.settings||containsCredential(JSON.stringify(data.settings)))return send(400,{error:"Invalid settings. Credentials must remain in the local environment or private file."});
    try{workloads.configure(fresh,data);}catch(error){
     if(error.message==="Stale workload configuration")return send(409,{error:"Settings changed in another session. Reload before saving."});
     return send(422,{error:"Invalid settings or missing role credential. Check the endpoint, model, budgets and the selected local credential. Previous settings are unchanged."});
    }
-   const result=await view(fresh),current=await security.authenticateRequest(req);
+   const result=await view(fresh,authInput),current=await security.authenticateRequest(req);
    if(current.subject!==fresh.subject||!durableOwner(current))return send(403,{error:"Password-authenticated local owner required"});
    return send(200,result);
   }catch{return send(503,{error:"Settings unavailable. Reload and retry."});}
