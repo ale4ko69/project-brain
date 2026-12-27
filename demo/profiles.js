@@ -15,7 +15,7 @@ function createDemoProfiles(db){
  function get(identity){
   const key=own(identity);
   const values=db.prepare("SELECT first_name,last_name,job_team_key,response_detail_level FROM demo_profiles WHERE subject=?").get(key)||{first_name:"",last_name:"",job_team_key:"",response_detail_level:"standard"};
-  return {...values,email:identity.email,permission:identity.role,invitation:identity.role==="demo"?{expiresAt:identity.invitationExpiresAt??null,dailyLimit:identity.dailyLimit??null}:null,displayName:[values.first_name,values.last_name].filter(Boolean).join(" ")||identity.email};
+  return {...values,email:identity.email,permission:identity.role,invitation:identity.role==="demo"?{expiresAt:identity.invitationExpiresAt??null,dailyLimit:identity.dailyLimit??null}:null,displayName:[values.first_name,values.last_name].filter(Boolean).join(" ")||identity.displayName||identity.email};
  }
  function save(identity,input){
   const key=own(identity);
