@@ -39,6 +39,10 @@ See the [complete observed embedding dependency inventory](third-party-dependenc
 
 The separate [MCP component](../mcp/README.md) pins the official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 1.32.3 (MIT) and [Zod](https://github.com/colinhacks/zod) 4.6.7 (MIT). The package lock records independently installed transitive dependencies, exact versions, integrity hashes and declared licenses. The source artifact does not bundle the dependency tree; retain all original installed notices, and reconcile dependency attribution before redistributing a built MCP package. The local stdio fixture is testing only, not a deployed endpoint.
 
+## Optional SMTP runtime
+
+The separate [SMTP dependency lock](../shared/smtp-runtime/package-lock.json) pins [Nodemailer](https://github.com/nodemailer/nodemailer) 11.4.1 (MIT-0, as declared in its package manifest). The optional owner OTP adapter installs this independently; the source artifact does not include its installed package files. Retain the original upstream license if redistributing the dependency. See [access configuration](access.md).
+
 ## Retained local manifests and historical assets
 
 The local development manifests define better-sqlite3, dotenv, Express, express-session, session-file-store and ws. An older embedding experiment declares @xenova/transformers 2.17.2 and Express. These declarations are not the active backend or embedding worker dependency inventory. Retained Apache ECharts, Lucide, Popper and Tippy assets are not included in the proposed current runtime allowlist. Any future restoration or redistribution requires a fresh dependency and provenance review. Keep original notices wherever their corresponding artifacts are included.
