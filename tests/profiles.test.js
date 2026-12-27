@@ -33,7 +33,7 @@ test("protected profile HTTP routes enforce subject, expiry and immutable permis
  }finally{db.close();}
 });
 test("answer style is enforced from fixed prompt enum and cannot inject provider instructions",async()=>{
- const {createChatProvider}=require("../demo/ai-provider");let calls=0;
+ const {createChatProvider}=require("../runtime/ai-provider");let calls=0;
  const answer=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture-secret",request:async(url,opts)=>{calls++;assert.match(JSON.parse(opts.body).messages[0].content,/engineering details/i);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"fixture",citations:["alpha/a"]})}}]}));}});
  const params={question:"fixture",evidence:[{path:"alpha/a",content:"fixture"}],runner:{role:"chat",userId:"a",model:"fixture",secretRef:"secret://fixture"},reservation:{allowed:true,role:"chat",principal:"a"}};
  await assert.rejects(()=>answer({...params,responseDetailLevel:"arbitrary"}));assert.equal(calls,0);

@@ -1,7 +1,7 @@
 "use strict";
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
-const {estimateInputTokens}=require("../demo/ai-provider");
+const {estimateInputTokens}=require("../runtime/ai-provider");
 const {containsCredential}=require("../runtime/history");
 const error=code=>Object.assign(Error(code),{code});
 const inactiveResearchBudget={perPrincipal:1,perDeployment:1,maxInputBytes:1,maxConcurrent:1};

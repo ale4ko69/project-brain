@@ -57,6 +57,14 @@ grounded SSE parser are now under `runtime/history.js`, `runtime/chat-import.js`
 same implementations and preserve their existing SQLite tables, source-binding,
 authorization, typed graph history validation and streaming protocol. No new
 schema migration or hidden duplicate module is introduced. The history/profile
-imports still refer to the historical shared provider/instruction-policy modules
-until those are relocated separately. Update each artifact's explicit allowlist by
+imports now use the sibling neutral provider and instruction-policy modules. Update each artifact's explicit allowlist by
 replacing these four old demo paths with their neutral runtime paths.
+
+
+The shared AI provider adapter and instruction validator now live in
+`runtime/ai-provider.js` and `runtime/instructions-policy.js`. They retain the
+validated streaming protocol, typed graph evidence constraints, token accounting
+and instruction limits for both runtime profiles, with the same explicit
+provider endpoint validation. Hosted-specific provider settings, admission,
+workload policy and fixed-source orchestration remain separate. Replace the two
+historical demo paths in explicit release allowlists; there is no duplicate copy.

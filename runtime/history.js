@@ -1,5 +1,5 @@
 "use strict";
-const {randomUUID}=require("node:crypto");const {validSuggestions}=require("../demo/ai-provider");const {parseChatImport}=require("./chat-import");
+const {randomUUID}=require("node:crypto");const {validSuggestions}=require("./ai-provider");const {parseChatImport}=require("./chat-import");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Dedicated private SQLite database. No legacy history or auth token migration.
