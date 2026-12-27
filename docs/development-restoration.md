@@ -99,3 +99,58 @@ Prioritize the standalone core and MCP, then the other integration components in
 **Unified setup and role-specific model settings (owner clarification):** Initial installation and administrator Settings must make Authentication/Email OTP, Chat AI and Researcher AI configurable as three independent areas. Keep existing chat/researcher workload settings and provider identity choices where verified. For each LLM workload configure enabled/disabled, adapter/provider, model, endpoint (with safe validated supported schemes), credential source (environment/private secret store; neither stored secret nor internal credential returned to browser, logged or committed), timeout, concurrency and configurable request/token/cost budgets. Separate Chat and Researcher keys/role policies/usage accounting; no silent fallback to the other workload's credentials and no real external request by default. Support a retrieval-only fresh install without paid keys; optional explicitly authorized connection test and clearly diagnosed configuration errors. List only truly implemented providers; document OpenAI-compatible contract and any separately verified adapters/CLI/ACP, provider choices and rollback. Settings and initial quick start must explain how to configure a self-hoster's own SMTP/identity provider, chat model and independent researcher model; demo keeps existing external configuration and invite limits. Verify separate model configs, absent credentials, failed provider, role isolation and no credential leakage with mock clients; do not claim a provider is working until its actual supported behavior is tested.
 
 **First-run project administration (owner clarification):** Design a real administrator Settings/Setup flow, not just a collection of environment flags. A fresh install has an explicit first-owner bootstrap (secure random one-time setup credential on the local machine rather than a shipped `admin/admin` or reusable public default). First login/setup must allow choosing the durable administrator sign-in mode (new private password with modern salted password hashing, or configured Email OTP/compatible identity provider), configuring authentication, independent Chat/Researcher models, source registration, storage/index services and role/user management. Persist only authorized settings; secret fields are write-only/redacted and never echoed. Invalidate the temporary bootstrap credential after setup, support secure password/key reset/change (explicit local recovery, no hidden default), session revocation, and show configuration health or missing prerequisites clearly. Normal self-hosted use must not require contacting the hosted demonstration. Preserve generic access control and local ownership; no unauthenticated admin setup over a public interface. Verify clean-install setup, retry/recovery, upgrade/restart, unauthorized access denial, bootstrap replay refusal, and both documented login modes. An intermediate local-owner key adapter is only a foundation until the setup flow and durable sign-in are actually integrated and tested.
+
+## Acceptance checkpoint: standalone/demo split and remaining gates
+
+This is the current evidence summary for [restoration issue #1](https://github.com/ale4ko69/project-brain/issues/1), not a claim that the entire historical product or live release is restored. Reviewed source baselines: main `5f8a4f4393caf75ed16e42c107569da1f1685fd4` ([#112](https://github.com/ale4ko69/project-brain/pull/112)), demo `2d14b1a2da844fb28c5f1a19888d9feb63f5021e` ([#109](https://github.com/ale4ko69/project-brain/pull/109)). Main changes after the demo synchronization remain pending promotion. The running public demonstration has not been updated to these baselines.
+
+| Area | Verified evidence | Remaining acceptance |
+| --- | --- | --- |
+| Branch separation and release workflow | [#108](https://github.com/ale4ko69/project-brain/pull/108) removes hosted-only source/config/test dependencies from main; clean main integration 238/238. #109 preserves all hosted source and split test cases, demo integration 328/328 and 85 pinned browser assets. [#4](https://github.com/ale4ko69/project-brain/pull/4)/[#5](https://github.com/ale4ko69/project-brain/pull/5) branch/SHA/target-checked staging; #112 documents [reviewed promotion and cleanup](../tools/release/README.md). | Fresh final exact source promotion, inert artifact manifest, runtime candidate/rollback and authorized maintenance; source merge does not activate a service. |
+| Standalone installation, authentication and settings | [#32](https://github.com/ale4ko69/project-brain/pull/32) actual clean synthetic POSIX setup/HTTP and durable owner password; [#47](https://github.com/ale4ko69/project-brain/pull/47) optional local SMTP OTP with mocked delivery, password recovery; independent Chat/Researcher settings and budgets, no mandatory paid calls or hosted authentication. Vector-disabled private backup/restore [#69](https://github.com/ale4ko69/project-brain/pull/69). | Final published-revision clean external-user setup, real operator-approved SMTP/model acceptance as needed, portability outside verified POSIX platforms, all-store/vector backup, full upgrade/uninstall/rollback validation. |
+| Sources and indexes | Multiple approved Git/folder pins and collision-safe identities, explicit indexed mode/activation, owner-only inventory and terminal management, source-scoped citations/history. Transactional changed-file FTS/graph and compatible BGE chunk reuse. [#86](https://github.com/ale4ko69/project-brain/pull/86) actual isolated real BGE/Chroma acceptance: distinct normalized 384-dimensional vectors; semantic primary and independent candidate (FTS-only then semantic), exact source/ref isolation, corrupt/foreign proof denied, restored proof accepted, zero provider dispatches. [#105](https://github.com/ale4ko69/project-brain/pull/105) initial exact primary Git branch binding, [#111](https://github.com/ale4ko69/project-brain/pull/111) vector-disabled primary Git repin/recovery with atomic registry/index publication. | Actual latest candidate/primary vector repin and final clean three-store installation, coordinated all-store rollback/backup, broad multilingual accuracy, remote Git lifecycle and scheduled source sync. CodeGraph supports conservative static relations, not exhaustive cross-language calls, implements/references or runtime resolution. |
+| Chat, diagrams and presentation | Shared original components retained; scoped multi-turn history, selection, streaming/progress/cancel and recovery tested through synthetic HTTP/DOM. [#98](https://github.com/ale4ko69/project-brain/pull/98) standalone picker, [#102](https://github.com/ale4ko69/project-brain/pull/102) fixed approved hosted display, [#107](https://github.com/ale4ko69/project-brain/pull/107) redacted JSON round-trip, [#110](https://github.com/ale4ko69/project-brain/pull/110) Mermaid artifact manifest. Quick Hints request and source/citation controls retain existing design. | Actual browser rendering/interaction and final visual acceptance; broader persistent artifact lifecycle, connection/agent-health/watchdog, old context ranking/filtering and tier-aware depth remain partial or unverified. |
+| Researcher, administration and integrations | Separate workload configuration and actual synthetic manual job/opt-in scheduled queue; bounded cancellation, durable locks/recovery and private generated notes. Owner Sources/Dashboard/Settings; SDK, CLI, MCP stdio and read-only scoped API exercised with real local synthetic requests and revocation. [#36](https://github.com/ale4ko69/project-brain/pull/36) reproducible Chrome ZIP; [#48](https://github.com/ale4ko69/project-brain/pull/48) integration menu/download/help. | Complete Wiki/researcher reconciliation and weekly drill-down/quality/history/category process; per-source Researcher, generic team/multi-user ACL, deeper health/trends/alerts, external remote async/stream API/device identity and additional provider/ACP/CLI adapters; actual Chrome installation/browser acceptance. Do not enable remote access merely for testing. |
+
+Real BGE/Chroma acceptance above used an isolated synthetic workspace and
+fresh empty vector storage; the existing deployed services and data were
+not changed. It does not establish real-service repin or the latest release's
+end-to-end readiness. The verified backup/restore and source-repin recovery
+contracts are bounded to their documented modes; they are not a general
+all-store rollback. Synthetic hosted legacy-history migration/old-version
+rollback checks preserve retained turns and exact approved source binding,
+not a claim that live rollback was executed.
+
+### Final visual and release acceptance (pending)
+
+A working native browser reaching the isolated private loopback runtime
+was not available for prior smoke attempts. Do not substitute DOM/assertion
+tests for an actual visual pass or expose the private workspace publicly to
+obtain one. After the remaining reviewed source changes are synchronized:
+
+- [ ] Fresh standalone install from the exact reviewed published main
+  revision with new disposable storage; verify local key-to-password flow,
+  independent settings, approved sources, search/citations, source picker
+  and history/JSON round-trip, no demo restrictions or unrequested paid calls.
+- [ ] Browser inspect original layout/component spacing, responsive menu,
+  Markdown/stream/stop/recovery, Quick Hints, actual Mermaid rendering/zoom,
+  source panel with hidden raw diagram until opened and copy action,
+  About revision/licenses, Sources/Settings/Dashboard/Integrations and
+  verified downloads. Exercise actual Chrome extension only in a disposable,
+  least-privilege setup.
+- [ ] Separate hosted demo candidate from exact demo branch and external
+  allowlist, with source/runtime hash and previous release recorded.
+  Verify fixed source display, OTP/guest expiry/caps, no source mutation
+  or private access, guest/administrator page boundaries, chat/citations,
+  Mermaid and About; no live provider or real account test without explicit
+  operator authorization.
+- [ ] Obtain approved maintenance window, verify absence of in-flight
+  work, consistent protected backups and compatible rollback plan.
+  Activate only the verified hosted release through the existing service;
+  smoke health, authentication and role protections, and roll back if
+  acceptance fails. Record actual active SHA, artifact digest and outcome
+  separately from the source merge.
+
+Keep the umbrella restoration issue open until the accepted scope and
+verified release gates are recorded; explicitly defer any remaining
+historical features rather than claim they are complete.

@@ -278,3 +278,5 @@
 !/tests/chat-json-export.test.js
 
 !/tests/chat-artifacts.test.js
+
+!/tests/candidate-api-grants.test.js

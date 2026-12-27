@@ -479,18 +479,38 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
   }catch{/* This candidate stays unavailable; never block the legacy primary. */}
  }}catch{/* Invalid or missing private activation state disables selected access only. */}
  function ownerSession(input,current){try{const s=auth.verifyPasswordSession(input);return s.subject===current.owner.subject&&s.generation===current.owner.generation;}catch{return false;}}
- function authorize(input,sourceId,ref){
+ // The exact startup proof is shared; the independent authorization path
+ // must always be either a verified password session or a persisted machine grant.
+ function exact(sourceId,ref,ownerAllowed){
   try{
-   if(!ID.test(sourceId??"")||!REF.test(ref??""))return null;const current=state(),proof=proofs.get(sourceId);if(!current||!proof||!ownerSession(input,current))return null;
+   if(!ID.test(sourceId??"")||!REF.test(ref??""))return null;const current=state(),proof=proofs.get(sourceId);if(!current||!proof||!ownerAllowed(current))return null;
    const row=current.rows.find(r=>r.id===sourceId),acl=current.eligible.find(a=>a.source_id===sourceId);
-   if(!row||!acl||row.source.ref!==ref||acl.version!==proof.version||acl.source_proof!==proof.sourceProof||acl.owner_proof!==proof.ownerProof||!equal(current.modes.get(row.id),proof.mode)||indexEvidence(db,row)!=="ready"||!ownerSession(input,current))return null;
-   return Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind,indexMode:modeLabel(proof.mode.mode),vectorProof:proof.mode.vectorProof,version:acl.version});
+   if(!row||!acl||row.source.ref!==ref||acl.version!==proof.version||acl.source_proof!==proof.sourceProof||acl.owner_proof!==proof.ownerProof||!equal(current.modes.get(row.id),proof.mode)||indexEvidence(db,row)!=="ready"||!ownerAllowed(current))return null;
+   const access=Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind,indexMode:modeLabel(proof.mode.mode),vectorProof:proof.mode.vectorProof,version:acl.version});
+   return {access,sourceProof:acl.source_proof};
+  }catch{return null;}
+ }
+ function authorize(input,sourceId,ref){return exact(sourceId,ref,current=>ownerSession(input,current))?.access??null;}
+ function issueMachineBinding(input,sourceId,ref){
+  const verified=exact(sourceId,ref,current=>ownerSession(input,current));
+  if(!verified||verified.access.indexMode!=="fts-only")return null;
+  return Object.freeze({sourceId,slug:verified.access.slug,ref,version:verified.access.version,sourceProof:verified.sourceProof});
+ }
+ // Internal only: caller passes a persisted, hash-authenticated grant row.
+ // Never produces an owner password session or accepts caller HTTP identity.
+ function authorizeMachineBinding(row,scope){
+  try{
+   const ownerAllowed=current=>{const identity=auth.currentApiGrantOwner();return identity.subject===current.owner.subject&&identity.subject===row.owner_subject&&identity.generationProof===row.owner_generation;};
+   if(!scope||row.client_kind!=="sdk-cli"||row.extension_origin!==null||scope.grant_id!==row.id)return null;
+   const verified=exact(scope.source_id,row.source_ref,ownerAllowed),access=verified?.access;
+   if(!access||access.slug!==row.source_slug||access.indexMode!=="fts-only"||access.version!==scope.activation_version||verified.sourceProof!==scope.source_proof)return null;
+   return access;
   }catch{return null;}
  }
  function available(input){
   try{const current=state();if(!current){auth.verifyPasswordSession(input);return [];}if(!ownerSession(input,current))throw fail("Password owner required");const result=[];for(const id of proofs.keys()){const row=current.rows.find(r=>r.id===id);if(!row)continue;const access=authorize(input,id,row.source.ref);if(access)result.push({sourceId:access.sourceId,slug:access.slug,ref:access.ref,label:access.label,kind:access.kind,branch:access.branch,branchState:access.branchState,indexMode:access.indexMode});}if(!ownerSession(input,current))throw fail("Password owner required");return result;}catch{throw fail("Selected-source access denied");}
  }
- return Object.freeze({authorize,available});
+ return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding});
 }
 /** Read-only local owner inventory. No migration, source path read, vector
  * request or index mutation. Activation status describes configured ACL only,
