@@ -1,7 +1,7 @@
 "use strict";
 const {normalizeConfigEnv}=require("./config-env");
-const {createHash}=require("node:crypto"),path=require("node:path");const {containsCredential}=require("./history");
-const {createChatProvider,estimateInputTokens}=require("./ai-provider");const {providerBudget}=require("./provider-budget");
+const {createHash}=require("node:crypto"),path=require("node:path");const {containsCredential}=require("../runtime/history");
+const {createChatProvider,estimateInputTokens}=require("../runtime/ai-provider");const {providerBudget}=require("./provider-budget");
 const {createUserCredentialStore}=require("./user-credential-store");const {createProviderSettings}=require("./provider-settings");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
 const {validateRoleAssignments,requireRoleAssignment}=require("../shared/role-assignments");

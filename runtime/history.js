@@ -8,7 +8,7 @@ function safeText(value,max){if(typeof value!=="string")return "";return value.s
 function containsCredential(value){return typeof value==="string"&&safeText(value,value.length)!==value;}
 function own(identity){if(identity?.verified!==true||!["admin","demo"].includes(identity.role)||identity.clientId!=="ai-brain"||!uuid.test(identity.subject))throw Error("Verified account required");return identity.subject;}
 function validId(value){if(!uuid.test(value||""))throw Error("Invalid chat or request identifier");return value;}
-function validateResult(result,mode,permittedPath){
+function validateResult(result,mode,permittedPath,relationRef=null){
  if(!result||!["retrieval-only","grounded-ai","no-evidence"].includes(result.status)||mode==="retrieval"&&result.status==="grounded-ai")throw Error("Only completed authorized results may be stored");
  // An AI answer may incorporate foreign evidence into free text; reject rather than
  // merely removing foreign citations. Retrieval-only excerpts are filtered individually.
@@ -17,11 +17,23 @@ function validateResult(result,mode,permittedPath){
  const graph=(Array.isArray(result.graph)?result.graph:[]).slice(0,30).filter(e=>e&&permittedPath(e.source)&&permittedPath(e.target)).map(e=>({source:e.source,target:e.target,...(["python-import","relative-js-import"].includes(e.kind)?{kind:e.kind}:{})}));
  const pathList=v=>Array.isArray(v)?v.filter(permittedPath).slice(0,20):[];
  const stored={status:result.status,answer:result.status==="grounded-ai"?safeText(result.answer,16000):null,citations,graph,vectorMode:safeText(result.vectorMode,120),retrievalSources:{fts:pathList(result.retrievalSources?.fts),vector:pathList(result.retrievalSources?.vector),graph:pathList(result.retrievalSources?.graph)},retrievalStatus:{fts:result.retrievalStatus?.fts==="ready"?"ready":"unknown",vector:["ready","unavailable"].includes(result.retrievalStatus?.vector)?result.retrievalStatus.vector:"unknown",graph:["ready","unavailable"].includes(result.retrievalStatus?.graph)?result.retrievalStatus.graph:"unknown"}};
+ // Only the local runtime explicitly opts in, with its pinned revision.
+ // Preserve the same result for authenticated request-id retries. Imported
+ // transcripts and hosted results cannot add these typed graph facts.
+ if(relationRef!==null){
+  const approved=new Set(citations.filter(c=>c.ref===relationRef).map(c=>c.path));
+  const validName=v=>typeof v==="string"&&v.length>0&&v.length<=180&&/^[\p{L}\p{N}\p{M}_.]+$/u.test(v)&&safeText(v,180)===v;
+  const line=v=>Number.isSafeInteger(v)&&v>=1&&v<=8*1024*1024;
+  stored.symbolRelations=(Array.isArray(result.symbolRelations)?result.symbolRelations:[]).slice(0,30).filter(e=>e&&approved.has(e.source)&&approved.has(e.target)&&["python-static-call","python-static-inheritance"].includes(e.kind)&&validName(e.sourceSymbol)&&validName(e.targetSymbol)&&line(e.sourceLine)&&line(e.line)&&line(e.targetLine)&&Number.isSafeInteger(e.column)&&e.column>=0&&e.column<=8*1024*1024).map(e=>({source:e.source,sourceSymbol:e.sourceSymbol,sourceLine:e.sourceLine,line:e.line,column:e.column,target:e.target,targetSymbol:e.targetSymbol,targetLine:e.targetLine,kind:e.kind,ref:relationRef}));
+  const c=result.symbolRelationCoverage;
+  stored.symbolRelationCoverage=c&&["calls","inheritance","dynamic","unresolved","resolved"].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=8*1024*1024)&&c.calls+c.inheritance===c.dynamic+c.unresolved+c.resolved?{calls:c.calls,inheritance:c.inheritance,dynamic:c.dynamic,unresolved:c.unresolved,resolved:c.resolved}:null;
+ }
  if(["ai-unavailable","quota-exhausted","provider-unavailable","input-limit"].includes(result.fallbackReason))stored.fallbackReason=result.fallbackReason;if(result.status==="grounded-ai"){stored.provider=safeText(result.provider,120);stored.model=safeText(result.model,120);const questions=validSuggestions(result.relatedQuestions);if(questions.length)stored.relatedQuestions=questions;}
  const json=JSON.stringify(stored);if(Buffer.byteLength(json)>128*1024)throw Error("Conversation result exceeds storage bound");return json;
 }
 // sourceSlug is an immutable deployment-side source assignment, never a request field.
-function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug="ai-agent-fabric"}={}){
+function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug="ai-agent-fabric",relationRef=null}={}){
+ if(relationRef!==null&&(typeof relationRef!=="string"||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(relationRef)))throw Error("Invalid local relation revision");
  if(typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Invalid history source scope");
  const permittedPath=value=>typeof value==="string"&&value.length<=512&&canonicalSourcePath(value)===sourceSlug;
  // Bind a database to one source, preventing a configuration change from replaying
@@ -55,7 +67,7 @@ function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug="ai-agent-fabric"
  function ensureCapacity(identity,id){row(identity,id);if(db.prepare("SELECT count(*) n FROM demo_chat_turns WHERE chat_id=? AND subject=?").get(id,own(identity)).n>=500)throw Error("Chat message limit reached");}
  function append(identity,id,requestId,question,mode,result){
   const subject=own(identity);validId(requestId);if(typeof question!=="string"||!question.trim()||question.length>1000||!["retrieval","ai"].includes(mode))throw Error("Invalid conversation turn");
-  const redacted=safeText(question,1000),serialized=validateResult(result,mode,permittedPath);
+  const redacted=safeText(question,1000),serialized=validateResult(result,mode,permittedPath,relationRef);
   db.exec("BEGIN IMMEDIATE");
   try{
    const existing=completed(identity,id,requestId);

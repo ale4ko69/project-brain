@@ -2,7 +2,7 @@
 const {DatabaseSync}=require("node:sqlite");
 const {createHash}=require("node:crypto");
 const {updateWikiIndex}=require("../researcher/src/pipeline/incremental-wiki-index");
-const {retrieveAuthorizedWiki}=require("../runtime/fts");const {createGraphSearch,createLocalGraphParseCache,jsImports,resolveJsImports,body,excerpt}=require("../runtime/graph-search");
+const {retrieveAuthorizedWiki}=require("./fts");const {createGraphSearch,createLocalGraphParseCache,jsImports,resolveJsImports,body,excerpt}=require("./graph-search");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
 const {sourceManifest,createLocalIndexManifest,materializer}=require("../shared/local-index-manifest");
 const {createSourceAccessPolicy}=require("../shared/source-access-policy");
@@ -27,7 +27,7 @@ function prepareSnapshot(slug,files,ref,{skipEdges=false}={}){
 function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=false}={}){
  if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter||typeof atomicLocal!=="boolean"||atomicLocal&&!vectorDisabled&&vectorAdapter?.versionedSnapshot!==true)throw Error("Local atomic indexing requires an immutable versioned vector adapter or disabled vectors");
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
- const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db),manifestStore=atomicLocal?createLocalIndexManifest(db):null,parseCache=atomicLocal?createLocalGraphParseCache(db):null;
+ const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db,{localRelations:atomicLocal}),manifestStore=atomicLocal?createLocalIndexManifest(db):null,parseCache=atomicLocal?createLocalGraphParseCache(db):null;
  function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
  function replaceGraph(slug,snapshot,{transactionManaged=false}={}){
   if(transactionManaged&&!db.isTransaction)throw Error("Explicit caller transaction required");
@@ -64,7 +64,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
     publish:({previous})=>{
      // Reuse a verified identical SQLite snapshot; vector stage has independently
      // verified or rebuilt the exact immutable collection for this source/ref.
-     if(previous?.ref===ref&&manifestStore.canReuse(slug,ref,manifest))return {ref,complete:true};
+     if(previous?.ref===ref&&graphSearch.relationCoverage(slug,ref)&&manifestStore.canReuse(slug,ref,manifest))return {ref,complete:true};
      const ftsDelta=updateWikiIndex(db,slug,wikiPages,{complete:true,transactionManaged:true,verifyExisting:true});
      const parsed=parseCache.prepare(slug,ref,files);
      replaceGraph(slug,{...snapshot,edges:parsed.edges},{transactionManaged:true});
@@ -112,7 +112,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   let graph=[];if(gs.status==="ready")graph=graphSearch.edgesForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p)));
   const graphContext={symbols:citations.filter(c=>c.symbol).slice(0,6).map(c=>({path:c.path,...c.symbol})),relations:graph.slice(0,8)};
   if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
-  return {status:"retrieval-only",answer:null,citations,graph,graphContext,retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorDisabled?"disabled (FTS and graph only)":vectorAdapter.mode||"injected"};
+  return {status:"retrieval-only",answer:null,citations,graph,graphContext,...(atomicLocal?{symbolRelations:gs.status==="ready"?graphSearch.symbolRelationsForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p))).map(r=>({...r,ref:revision})):[],symbolRelationCoverage:gs.status==="ready"?graphSearch.relationCoverage(slug,revision):null}:{}),retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorDisabled?"disabled (FTS and graph only)":vectorAdapter.mode||"injected"};
  }
  function readIndexedFile(slug,requestedPath,ref){
   const state=checkpoint.get(slug);

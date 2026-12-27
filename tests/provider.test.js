@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {createChatProvider}=require("../demo/ai-provider");
+const {createChatProvider}=require("../runtime/ai-provider");
 test("single provider adapter validates role, reservation and citations before/after injected call",async()=>{
  let calls=0;
  const answer=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture-secret",request:async(url,opts)=>{calls++;assert(opts.redirect==="error");assert.equal(JSON.parse(opts.body).model,"fixture");return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"fixture",citations:["alpha/a"]})}}]}));}});
@@ -68,4 +68,13 @@ test("OTP user identity and invite cap bind provider reservations independently"
   assert.equal(calls,2);
   assert.deepEqual(db.prepare("SELECT principal FROM local_workload_ledger ORDER BY principal").all().map(x=>x.principal),["guest-id","other-id"]);
  }finally{db.close();}
+});
+test("provider and instruction policy are neutral runtime modules",()=>{
+ const fs=require("node:fs"),path=require("node:path"),root=path.resolve(__dirname,"..");
+ assert.equal(typeof require("../runtime/ai-provider").createChatProvider,"function");
+ assert.equal(typeof require("../runtime/instructions-policy").validateInstructions,"function");
+ for(const name of ["ai-provider.js","instructions-policy.js"]){
+  assert(fs.statSync(path.join(root,"runtime",name)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",name)));
+ }
 });

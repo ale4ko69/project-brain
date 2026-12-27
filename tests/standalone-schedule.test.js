@@ -57,6 +57,7 @@ test("local schedule HTTP approval stays dormant by default; explicit operator w
   assert.equal((await c.req(api+"note",{id:completed.jobId})).data.note.summary,"Scheduled synthetic note.");
   const savedStatus=(await c.req("/local/settings/get",{})).data;assert.equal(savedStatus.workloads.researcher.scheduleWorkerEnabled,true);
   assert.equal((await c.req(api+"schedule-pause",{id:approved.data.schedule.id,version:1})).data.schedule.state,"paused");
+  const dashboard=(await c.req("/local/dashboard/status",{})).data;assert.equal(dashboard.researcher.worker.enabled,true);assert.equal(dashboard.researcher.worker.lastTick,"complete");assert.equal(dashboard.researcher.worker.lastCheckedAt,time);assert.equal(dashboard.researcher.jobs.complete,1);assert.equal(dashboard.researcher.schedules.paused,1);assert.equal(dashboard.researcher.occurrences.complete,1);assert.equal(calls.length,1);assert.equal(timers.pending.size,1);
   time+=HOUR;await timers.fire();assert.equal(calls.length,1);
   await workspace.close();assert.equal(timers.pending.size,0);
   workspace=await startLocalWorkspace(config,{...opts,schedulerEnabled:false});c.clear();assert.equal(timers.pending.size,0);assert.equal(calls.length,1);

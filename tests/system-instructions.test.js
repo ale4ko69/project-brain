@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
-const {createDemoProfiles}=require("../demo/profiles"),{createDemoHistory}=require("../demo/history"),{createHandler}=require("../demo/index"),{createChatProvider,estimateInputTokens}=require("../demo/ai-provider");
+const {createDemoProfiles}=require("../runtime/profiles"),{createDemoHistory}=require("../runtime/history"),{createHandler}=require("../demo/index"),{createChatProvider,estimateInputTokens}=require("../runtime/ai-provider");
 const a={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",email:"admin@example.invalid"};
 const b={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"};
 test("arbitrary multiline private preference persists across profiles/chats and reload; blank clears, subject and size validated",()=>{

@@ -1846,6 +1846,8 @@ mark.search-mark.search-current {
 	flex-shrink: 0;
 }
 
+.btn-send[hidden] { display: none; }
+
 .btn-send:hover {
 	background: var(--accent-dark);
 }

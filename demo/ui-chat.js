@@ -12,7 +12,69 @@ function chatMarkdown(value){const output=["# "+value.chat.title];for(const turn
 // The authenticated server decides source access. The browser only validates
 // citation shape for display, never grants access or derives an external URL.
 function displayCitation(c){const value=c?.path;if(typeof value!=="string"||!value||value.length>512||value.includes("\\")||value.includes("\0")||value.startsWith("/")||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(c.ref||""))return false;const parts=value.split("/");return parts.length>=2&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(parts[0])&&parts.every(p=>p&&p!=="."&&p!==".."&&!p.includes(":"));}
-if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,displayCitation};
+// Static symbol relationships are distinct from file imports and are only
+// displayable when both endpoints match the exact citations in this result.
+function renderSymbolRelations(result,citations,makeNode,open){
+ const byRef=new Map((Array.isArray(citations)?citations:[]).filter(displayCitation).map(c=>[c.path+"\0"+c.ref,c]));
+ const validName=v=>typeof v==="string"&&v.length>0&&v.length<=180&&/^[\p{L}\p{N}\p{M}_.]+$/u.test(v);
+ const line=v=>Number.isSafeInteger(v)&&v>=1&&v<=8*1024*1024;
+ const facts=[];
+ for(const fact of (Array.isArray(result?.symbolRelations)?result.symbolRelations:[]).slice(0,30)){
+  if(!fact||!["python-static-call","python-static-inheritance"].includes(fact.kind)||!validName(fact.sourceSymbol)||!validName(fact.targetSymbol)||!line(fact.sourceLine)||!line(fact.line)||!line(fact.targetLine)||!Number.isSafeInteger(fact.column)||fact.column<0||fact.column>8*1024*1024)continue;
+  const source=byRef.get(fact.source+"\0"+fact.ref),target=byRef.get(fact.target+"\0"+fact.ref);
+  if(!source||!target||source.path.split("/")[0]!==target.path.split("/")[0])continue;
+  facts.push({fact,source,target});
+ }
+ const c=result?.symbolRelationCoverage,coverage=c&&["calls","inheritance","dynamic","unresolved","resolved"].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=8*1024*1024)&&c.calls+c.inheritance===c.dynamic+c.unresolved+c.resolved?c:null;
+ if(!facts.length&&!coverage)return null;
+ const group=makeNode("details","preview-citation");
+ group.append(makeNode("summary",null,"Static Python symbol relationships ("+facts.length+")"));
+ group.append(makeNode("div","preview-meta","Indexed syntax references, not verified runtime calls. JavaScript/TypeScript call graphs are not inferred."));
+ if(coverage)group.append(makeNode("div","preview-meta","Indexed Python coverage: "+coverage.calls+" call expressions, "+coverage.inheritance+" class-base expressions; "+coverage.resolved+" resolved, "+coverage.unresolved+" unresolved, "+coverage.dynamic+" dynamic (not inferred)."));
+ if(!facts.length)group.append(makeNode("div","preview-meta","No resolved static Python relationship between the selected citations."));
+ for(const {fact,source,target} of facts){
+  const row=makeNode("div","preview-meta"),isCall=fact.kind==="python-static-call";
+  row.append(makeNode("div",null,(isCall?"Static call: ":"Static inheritance: ")+fact.sourceSymbol+" → "+fact.targetSymbol));
+  for(const [label,citation,codeLine] of [[isCall?"Call location":"Class base location",source,fact.line],["Target declaration",target,fact.targetLine]]){
+   const button=makeNode("button","db-btn source-list-link",label+": "+citation.path+":"+codeLine);button.type="button";
+   button.addEventListener("click",()=>open({...citation,codeLine}));row.append(button);
+  }
+  group.append(row);
+ }
+ return group;
+}
+// The transport never sends another model request. Only complete frames are
+// consumed; previews are disposable until a terminal final frame is received.
+const chatStages=Object.freeze({retrieving:"Retrieving indexed evidence",generating:"Generating grounded answer",validating:"Validating answer",saving:"Saving completed answer"});
+function elapsedLabel(ms){const seconds=Math.max(0,Math.floor(ms/1000));return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");}
+function previewText(raw){
+ // Suppress Mermaid source even if Markdown rendering is unavailable or a
+ // grounded section ends before the closing fence. Final rendering is unchanged.
+ // Withhold the entire diagram-containing section (including quoted,
+ // indented or unterminated fences). Do not try to parse diagram source
+ // before the completed answer passes the server's final checks.
+ return /[`~]{3,}[^\S\r\n]*(?:mermaid|mmd)\b/i.test(String(raw))?"Diagram available after the answer is validated.":String(raw);
+}
+function savedTurn(value,request){if(value?.chat?.id!==request.chatId||!Array.isArray(value.turns))return null;return value.turns.find(t=>t.requestId===request.requestId&&t.question===request.question&&t.mode===request.mode&&["grounded-ai","retrieval-only","no-evidence"].includes(t.result?.status))||null;}
+async function readChatResponse(response,{signal,onStage=()=>{},onSection=()=>{}}={}){
+ if(!String(response.headers.get("content-type")||"").includes("application/x-ndjson")||!response.body)return {result:await response.json(),status:response.status};
+ const reader=response.body.getReader(),decoder=new TextDecoder();let pending="",sections=0;
+ const cancel=()=>{void reader.cancel().catch(()=>{});};signal?.addEventListener("abort",cancel,{once:true});
+ try{
+  while(!signal?.aborted){
+   const chunk=await reader.read();if(signal?.aborted)throw Error("Request cancelled");if(chunk.done)break;
+   pending+=decoder.decode(chunk.value,{stream:true});if(pending.length>200000)throw Error("Stream too large");
+   let end;while((end=pending.indexOf("\n"))>=0){const line=pending.slice(0,end);pending=pending.slice(end+1);if(!line)continue;
+    const event=JSON.parse(line);
+    if(event.type==="stage"&&Object.hasOwn(chatStages,event.stage))onStage(event.stage);
+    else if(event.type==="section"){if(typeof event.text!=="string"||event.text.length>6000||++sections>6)throw Error("Invalid answer section");onSection(event.text);}
+    else if(event.type==="final"||event.type==="error"){if(!Number.isInteger(event.status)||event.status<200||event.status>599||event.type==="final"&&(event.status>=400||!["grounded-ai","retrieval-only","no-evidence"].includes(event.result?.status))||event.type==="error"&&event.status<400)throw Error("Invalid terminal response");return {result:event.result,status:event.status};}
+   }
+  }
+  throw Error("Incomplete stream");
+ }finally{signal?.removeEventListener("abort",cancel);cancel();}
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages};
 if(typeof document!=="undefined")(()=>{
  const localWorkspace=document.body?.dataset?.workspace==="local";
  const el=id=>document.getElementById(id),messages=el("chatMessages"),input=el("chatInput"),button=el("btnSend");
@@ -63,7 +125,7 @@ if(typeof document!=="undefined")(()=>{
   mode(imported?"Imported transcript":ai?"AI answer":"Knowledge retrieval",result.vectorMode,localWorkspace?result.retrievalStatus?.vector:"");
   const citations=(Array.isArray(result.citations)?result.citations:[]).filter(displayCitation);
   const sources=[...new Set(citations.map(c=>c.path.split("/")[0]))];
-  if(citations.length){const sourceGroup=node("details","preview-citation source-disclosure"),sourceSummary=node("summary",null,"Sources ("+citations.length+")");sourceGroup.append(sourceSummary);sourceGroup.addEventListener("toggle",()=>{sourceGroup.querySelector(".source-disclosure-body")?.remove();if(!sourceGroup.open)return;const content=node("div","source-disclosure-body");if(sources.length)content.append(node("div","preview-meta","Source: "+sources.join(", ")));if(result.retrievalSources)content.append(node("div","preview-meta","FTS: "+(result.retrievalSources.fts||[]).length+(localWorkspace&&result.retrievalStatus?.vector==="unavailable"?" | Vector unavailable":" | Vector: "+(result.retrievalSources.vector||[]).length)+(result.retrievalStatus?.graph==="unavailable"?" | CodeGraph unavailable":" | CodeGraph: "+(result.retrievalSources.graph||[]).length)));for(const citation of citations){const open=node("button","db-btn source-list-link",citation.path+(Array.isArray(citation.channels)&&citation.channels.length?" ["+citation.channels.map(c=>({fts:"FTS",vector:"Vector",graph:"CodeGraph"}[c]||"")).filter(Boolean).join(" · ")+"]":""));open.type="button";open.disabled=typeof citation.ref!=="string";open.addEventListener("click",()=>openSource(citation));content.append(open);}if(Array.isArray(result.graph)&&result.graph.length){const group=node("details","preview-citation");group.append(node("summary",null,"Indexed import relationships ("+result.graph.length+")"));for(const item of result.graph)group.append(node("div","preview-meta",String(item.source)+" → "+String(item.target)));content.append(group);}sourceGroup.append(content);});bubble.append(sourceGroup);}
+  if(citations.length){const sourceGroup=node("details","preview-citation source-disclosure"),sourceSummary=node("summary",null,"Sources ("+citations.length+")");sourceGroup.append(sourceSummary);sourceGroup.addEventListener("toggle",()=>{sourceGroup.querySelector(".source-disclosure-body")?.remove();if(!sourceGroup.open)return;const content=node("div","source-disclosure-body");if(sources.length)content.append(node("div","preview-meta","Source: "+sources.join(", ")));if(result.retrievalSources)content.append(node("div","preview-meta","FTS: "+(result.retrievalSources.fts||[]).length+(localWorkspace&&result.retrievalStatus?.vector==="unavailable"?" | Vector unavailable":" | Vector: "+(result.retrievalSources.vector||[]).length)+(result.retrievalStatus?.graph==="unavailable"?" | CodeGraph unavailable":" | CodeGraph: "+(result.retrievalSources.graph||[]).length)));for(const citation of citations){const open=node("button","db-btn source-list-link",citation.path+(Array.isArray(citation.channels)&&citation.channels.length?" ["+citation.channels.map(c=>({fts:"FTS",vector:"Vector",graph:"CodeGraph"}[c]||"")).filter(Boolean).join(" · ")+"]":""));open.type="button";open.disabled=typeof citation.ref!=="string";open.addEventListener("click",()=>openSource(citation));content.append(open);}if(Array.isArray(result.graph)&&result.graph.length){const group=node("details","preview-citation");group.append(node("summary",null,"Indexed import relationships ("+result.graph.length+")"));for(const item of result.graph)group.append(node("div","preview-meta",String(item.source)+" → "+String(item.target)));content.append(group);}if(localWorkspace){const symbols=renderSymbolRelations(result,citations,node,openSource);if(symbols)content.append(symbols);}sourceGroup.append(content);});bubble.append(sourceGroup);}
   turnActions(bubble,raw,chatId,requestId);showSuggestions(result);messages.scrollTop=messages.scrollHeight;
  } 
  el("btnNewChat").addEventListener("click",()=>{if(!messages){location.assign("/");return;}createNewChat().catch(()=>append("error","Unable to create chat."));});
@@ -214,7 +276,7 @@ if(typeof document!=="undefined")(()=>{
   const current=++viewerGeneration;const meta=el("sourceViewerMeta"),text=el("sourceViewerText");viewer.label=citation.path;meta.textContent="Loading indexed snapshot…";text.textContent="";if(!viewer.open)viewer.show();
   try{const response=await fetch("/source/read",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({path:citation.path,ref:citation.ref})});const result=await response.json();
    if(current!==viewerGeneration)return;if(!response.ok||result.path!==citation.path||result.ref!==citation.ref)throw Error("Unavailable");
-   meta.textContent="Indexed snapshot | Revision "+result.ref+" | Snapshot lines "+result.snapshotLineStart+"–"+result.snapshotLineEnd+(result.truncated?" | Truncated to viewer limit":" | Stored snapshot");text.textContent=String(result.text||"");
+   meta.textContent="Indexed snapshot | Revision "+result.ref+" | Snapshot lines "+result.snapshotLineStart+"–"+result.snapshotLineEnd+(result.truncated?" | Truncated to viewer limit":" | Stored snapshot")+(Number.isSafeInteger(citation.codeLine)&&citation.codeLine>=1&&citation.codeLine<=8*1024*1024?" | Graph code line "+citation.codeLine+" (source body)":"");text.textContent=String(result.text||"");
   }catch{if(current===viewerGeneration)meta.textContent="Indexed source unavailable or revision changed.";}
  }
  if(viewer){const close=()=>{viewerGeneration++;if(viewer.open)viewer.hide();};viewer.addEventListener("sl-after-hide",()=>{viewerGeneration++;});el("closeSourceViewerFooter").addEventListener("click",close);}
@@ -243,9 +305,65 @@ if(typeof document!=="undefined")(()=>{
  el("importChatInput").addEventListener("change",async event=>{const file=event.target.files?.[0];event.target.value="";if(!file||!csrf||busy||selectionBusy)return;const ext=file.name.toLowerCase().split(".").pop(),format=ext==="json"?"json":["md","markdown"].includes(ext)?"markdown":null;if(!format||file.size>65536){append("error","Choose a Markdown or JSON transcript no larger than 64 KiB.");return;}if(!await confirmDialog("Import private transcript","Import this file into a new chat? It is unverified transcript text only: no source access, identity, provider settings, URLs or AI calls are imported."))return;try{const text=await file.text();const result=await historyPost("import",{format,text});await refreshChats();await selectChat(result.chat.id);}catch{append("error","Import unavailable. Use complete question/answer pairs and supported bounded transcript format.");}});
  el("collapsedModeButton").addEventListener("click",()=>{if(el("chatLayout").classList.contains("is-collapsed"))el("sidebarToggle").click();el("chatAnswerMode").focus();});
  el("chatAnswerMode").addEventListener("sl-change",()=>{const selected=el("chatAnswerMode").value;if(!["ai","retrieval"].includes(selected)||selected==="ai"&&!aiAvailable){syncModePicker();return;}answerMode=selected;try{sessionStorage.setItem("ai-brain.answer-mode",answerMode);}catch{}updateProfileMode();mode(answerMode==="ai"?"AI answer selected":"Knowledge retrieval");});
- el("chatComposerForm").addEventListener("submit",async e=>{e.preventDefault();if(busy||!csrf||!historyReady||selectionBusy)return;const question=input.value.trim();if(!question)return;clearSelection();busy=true;button.disabled=true;try{if(!activeChatId){const fresh=await historyPost("create",{});activeChatId=fresh.chat.id;await refreshChats();}}catch{busy=false;button.disabled=false;append("error","Unable to create chat.");return;}const chatId=activeChatId,requestId=crypto.randomUUID();input.value="";const current=generation;controller=new AbortController();messages.querySelector(".suggestions-container")?.remove();append("user",question);mode("Searching");
-  try{const response=await fetch("/search",{method:"POST",headers:{"Accept":"application/x-ndjson","Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal,body:JSON.stringify({question,mode:answerMode,chatId,requestId})});let result,status=response.status;let partial=null;if(String(response.headers.get("content-type")||"").includes("application/x-ndjson")&&response.body){const reader=response.body.getReader(),decoder=new TextDecoder();let pending="",final=false;try{while(!final){const chunk=await reader.read();if(chunk.done)break;if(current!==generation)return;pending+=decoder.decode(chunk.value,{stream:true});if(pending.length>100000)throw Error("Stream too large");let end;while((end=pending.indexOf("\n"))>=0){const line=pending.slice(0,end);pending=pending.slice(end+1);if(!line)continue;const event=JSON.parse(line);if(event.type==="section"){if(typeof event.text!=="string"||event.text.length>6000)throw Error("Invalid answer section");if(!partial){partial=append("assistant","");partial.classList.add("stream-preview");partial.append(node("div","preview-meta","Answer in progress"));}const content=node("div","message-formatted");content.append(markdownFragment(event.text));partial.append(content);messages.scrollTop=messages.scrollHeight;}else if(event.type==="final"||event.type==="error"){result=event.result;status=event.status;final=true;break;}}}if(!final)throw Error("Incomplete stream");}finally{await reader.cancel().catch(()=>{});partial?.closest(".message")?.remove();}}else result=await response.json();if(current!==generation)return;if(status===401){csrf=null;location.replace("/login");return;}if(status>=400){append("error",String(result.error||"Unavailable"));mode("Unavailable");return;}render(result,chatId,requestId);await refreshChats();const selected=chats.find(c=>c.id===activeChatId);if(selected)el("chatHeaderTitle").textContent=selected.title;}
-  catch{if(current===generation){append("error","Request unavailable.");mode("Unavailable");}}finally{busy=false;button.disabled=!csrf||!historyReady||selectionBusy;controller=null;input.focus();}
+ const stopButton=el("btnStop");let latestRequest=null,previousRecovery=null;
+ function connection(state){if(!localWorkspace)return;const dot=el("connectionDot");if(!dot)return;dot.classList.toggle("disconnected",state==="disconnected");dot.classList.toggle("reconnecting",state==="reconnecting");dot.title=state==="connected"?"Chat connected":state==="reconnecting"?"Checking saved response":"Chat response connection interrupted";dot.setAttribute("aria-label",dot.title);}
+ function recovery(request,current,stopped){
+  const bubble=append("error",stopped?"Stopped waiting. The server may already have completed the answer.":"Response interrupted. Completion is not confirmed.");
+  const check=node("button","suggestion-btn","Check saved response");check.type="button";bubble.append(check);
+  const status=node("div","preview-meta");bubble.append(status);previousRecovery=()=>{check.disabled=true;status.textContent="To check this older request, reopen its chat history.";};
+  check.addEventListener("click",async()=>{
+   if(busy||selectionBusy||current!==generation||activeChatId!==request.chatId||latestRequest!==request)return;
+   check.disabled=true;busy=true;button.disabled=true;connection("reconnecting");
+   try{
+    const value=await historyPost("get",{id:request.chatId});
+    if(current!==generation||activeChatId!==request.chatId||latestRequest!==request)return;
+    connection("connected");const turn=savedTurn(value,request);
+    if(!turn){status.textContent="No completed response is saved yet. Nothing was resent. You can check again or submit a new request explicitly.";return;}
+    // Read-only recovery uses the existing exact owner/chat/request history;
+    // no reconstruction of a partial answer and no repeat paid request.
+    previousRecovery=null;bubble.closest(".message")?.remove();render(turn.result,request.chatId,request.requestId);el("chatHeaderTitle").textContent=value.chat.title;void refreshChats().catch(()=>{});
+   }catch{if(current===generation&&latestRequest===request){connection("disconnected");status.textContent="Saved history could not be checked. Try again when connected.";}}
+   finally{check.disabled=false;busy=false;button.disabled=!csrf||!historyReady||selectionBusy;}
+  });
+ }
+ if(stopButton)stopButton.addEventListener("click",()=>{if(localWorkspace&&controller){stopButton.disabled=true;controller.abort();}});
+ el("chatComposerForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||!csrf||!historyReady||selectionBusy)return;
+  const question=input.value.trim();if(!question)return;
+  clearSelection();busy=true;button.disabled=true;
+  try{if(!activeChatId){const fresh=await historyPost("create",{});activeChatId=fresh.chat.id;await refreshChats();}}
+  catch{busy=false;button.disabled=false;append("error","Unable to create chat.");return;}
+  const chatId=activeChatId,requestId=crypto.randomUUID(),request={question,mode:answerMode,chatId,requestId};
+  previousRecovery?.();previousRecovery=null;latestRequest=request;input.value="";const current=generation,attempt=new AbortController();controller=attempt;
+  messages.querySelector(".suggestions-container")?.remove();append("user",question);mode("Searching");
+  let partial=null,progress=null,stageText=null,elapsed=null,timer=null,committed=false;
+  if(localWorkspace){
+   if(stopButton){button.hidden=true;stopButton.hidden=false;stopButton.disabled=false;}
+   progress=node("div","typing-indicator");progress.setAttribute("role","status");const dots=node("div","typing-dots");dots.setAttribute("aria-hidden","true");dots.append(node("span"),node("span"),node("span"));stageText=node("span",null,"Waiting for response");elapsed=node("span","preview-meta","0:00");elapsed.setAttribute("aria-hidden","true");progress.append(dots,stageText,elapsed);messages.append(progress);messages.scrollTop=messages.scrollHeight;
+   const started=Date.now();timer=setInterval(()=>{elapsed.textContent=elapsedLabel(Date.now()-started);},250);
+  }
+  function clearPreview(){partial?.closest(".message")?.remove();partial=null;progress?.remove();}
+  try{
+   const response=await fetch("/search",{method:"POST",headers:{"Accept":"application/x-ndjson","Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",signal:attempt.signal,body:JSON.stringify(request)});
+   if(current!==generation)return;connection("connected");
+   const {result,status}=await readChatResponse(response,{signal:attempt.signal,onStage:stage=>{
+    if(current===generation&&stageText)stageText.textContent=chatStages[stage];
+   },onSection:text=>{
+    if(current!==generation||attempt.signal.aborted)return;
+    if(!partial){partial=append("assistant","");partial.classList.add("stream-preview");partial.append(node("div","preview-meta","Answer in progress"));}
+    const content=node("div","message-formatted");content.append(markdownFragment(localWorkspace?previewText(text):text));if(localWorkspace)for(const code of content.querySelectorAll("pre code.language-mermaid,pre code.language-mmd"))code.closest("pre")?.replaceWith(node("p",null,"Diagram available after the answer is validated."));partial.append(content);if(progress)messages.append(progress);messages.scrollTop=messages.scrollHeight;
+   }});
+   clearPreview();if(current!==generation)return;
+   if(status===401){csrf=null;location.replace("/login");return;}
+   if(status>=400){append("error",String(result?.error||"Unavailable"));mode("Unavailable");return;}
+   if(!result||!["grounded-ai","retrieval-only","no-evidence"].includes(result.status))throw Error("Incomplete response");
+   committed=true;if(stopButton)stopButton.disabled=true;render(result,chatId,requestId);
+   try{await refreshChats();const selected=chats.find(c=>c.id===activeChatId);if(selected)el("chatHeaderTitle").textContent=selected.title;}catch{/* A saved answer is still valid if refreshing the list fails. */}
+  }catch{
+   clearPreview();if(current===generation&&!committed){mode("Unavailable");if(localWorkspace){if(!attempt.signal.aborted)connection("disconnected");recovery(request,current,attempt.signal.aborted);}else append("error","Request unavailable.");}
+  }finally{
+   clearPreview();if(timer!==null)clearInterval(timer);busy=false;button.disabled=!csrf||!historyReady||selectionBusy;if(stopButton){stopButton.hidden=true;button.hidden=false;}if(controller===attempt)controller=null;input.focus();
+  }
  });
  input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();el("chatComposerForm").requestSubmit();}});
 })();
