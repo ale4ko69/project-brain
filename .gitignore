@@ -294,3 +294,6 @@
 !/standalone/dashboard-http.js
 !/standalone/ui-dashboard.html
 !/standalone/ui-dashboard.js
+
+!/standalone/selected-source-http.js
+!/tests/standalone-selected-source.test.js

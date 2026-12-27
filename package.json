@@ -22,6 +22,8 @@
     "sources:list": "node standalone/source-registry.js list",
     "sources:add": "node standalone/source-registry.js add",
     "sources:index": "node standalone/source-registry.js index",
+    "sources:activate": "node standalone/source-registry.js activate",
+    "sources:deactivate": "node standalone/source-registry.js deactivate",
     "sources:disable": "node standalone/source-registry.js disable",
     "embedding": "node runtime/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
