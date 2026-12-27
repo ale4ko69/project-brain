@@ -5,7 +5,7 @@ const a={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4
 const b={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"};
 test("arbitrary multiline private preference persists across profiles/chats and reload; blank clears, subject and size validated",()=>{
  const db=new DatabaseSync(":memory:");try{
- let p=createDemoProfiles(db);const h=createDemoHistory(db),c1=h.create(b),c2=h.create(b);assert.notEqual(c1.id,c2.id);
+ let p=createDemoProfiles(db);const h=createDemoHistory(db,{sourceSlug:"ai-agent-fabric"}),c1=h.create(b),c2=h.create(b);assert.notEqual(c1.id,c2.id);
  const text="Always answer in Russian.\nUse concrete examples.";assert.equal(p.saveInstructions(b,{instructions:text}),text);
  p=createDemoProfiles(db);assert.equal(p.getInstructions(b),text);assert.equal(p.getInstructions(a),"");assert.equal(p.get(b).systemInstructions,undefined);
  assert.throws(()=>p.saveInstructions(b,{instructions:"x".repeat(1001)}));assert.throws(()=>p.saveInstructions(b,{instructions:"я".repeat(700)}));assert.throws(()=>p.saveInstructions(b,{instructions:"bad\0"}));assert.throws(()=>p.saveInstructions(b,{instructions:"sk-"+"a".repeat(24)}));assert.throws(()=>p.saveInstructions({...b,verified:false},{instructions:"no"}));assert.throws(()=>p.saveInstructions(b,{instructions:"no",subject:a.subject}));
@@ -14,7 +14,7 @@ test("arbitrary multiline private preference persists across profiles/chats and 
 });
 test("private instructions HTTP routes deny other-subject mutation, read own only; retrieve-only no model and AI receives current preference across chats",async()=>{
  const db=new DatabaseSync(":memory:");try{let current=b,active=true,aiCalls=0,lexCalls=0;
- const profiles=createDemoProfiles(db),history=createDemoHistory(db),chat1=history.create(b),chat2=history.create(b);
+ const profiles=createDemoProfiles(db),history=createDemoHistory(db,{sourceSlug:"ai-agent-fabric"}),chat1=history.create(b),chat2=history.create(b);
  const auth={authenticate:async()=>{if(!active)throw Error("expired");return current;}};
  const ref="a".repeat(40),citation={path:"ai-agent-fabric/README.md",ref,excerpt:"fixture"};
  const knowledge={checkpoint:{get:()=>({state:"ready",ref})},search:async()=>{lexCalls++;return {status:"retrieval-only",citations:[citation]};}};

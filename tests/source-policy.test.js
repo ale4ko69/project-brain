@@ -27,7 +27,7 @@ test("verified groups only, persistent disable/revoke, optimistic ACL version",(
 });
 test("source ACL gates FTS/vector/graph calls, full file and history replay; midflight revocation withholds result",async()=>{
  const {db,policy}=fixture();try{
- const history=createDemoHistory(db),chat=history.create(guest),requestId=randomUUID();
+ const history=createDemoHistory(db,{sourceSlug:"ai-agent-fabric"}),chat=history.create(guest),requestId=randomUUID();
  let calls=0,files=0,revoke=false;
  const result={status:"retrieval-only",answer:null,citations:[{path:slug+"/README.md",title:"Fixture",excerpt:"source evidence",ref}],graph:[]};
  const knowledge={search:async()=>{calls++;if(revoke)policy.change(owner,{slug,state:"revoked",scope:"public-demo",version:policy.record(slug).version});return result;},readIndexedFile:()=>{files++;return {path:slug+"/README.md",text:"source evidence"}},checkpoint:{get:()=>({state:"ready",ref})}};

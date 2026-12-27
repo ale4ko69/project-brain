@@ -4,7 +4,7 @@ const {createDemoHistory}=require("../runtime/history"),{createChatProvider,vali
 const path="ai-agent-fabric/README.md",ref="a".repeat(40);
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={...owner,role:"demo",subject:"22222222-2222-4222-8222-222222222222"};
 test("owner scoped bounded context excludes imported, changed revision, and cross owner; persists safe suggestions",()=>{
- const db=new DatabaseSync(":memory:");try{const h=createDemoHistory(db),c=h.create(owner),r={status:"grounded-ai",answer:"Only the authority writes durable state.",citations:[{path,ref,excerpt:"fixture"}],relatedQuestions:["What does the durable write protect?","Why is an administrator not an agent?","https://example.invalid?"]};
+ const db=new DatabaseSync(":memory:");try{const h=createDemoHistory(db,{sourceSlug:"ai-agent-fabric"}),c=h.create(owner),r={status:"grounded-ai",answer:"Only the authority writes durable state.",citations:[{path,ref,excerpt:"fixture"}],relatedQuestions:["What does the durable write protect?","Why is an administrator not an agent?","https://example.invalid?"]};
  h.append(owner,c.id,randomUUID(),"Who writes durable state?","ai",r);
  assert.equal(h.context(owner,c.id,ref).length,1);assert.equal(h.context(owner,c.id,"b".repeat(40)).length,0);assert.throws(()=>h.context(guest,c.id,ref));
  assert.equal(h.read(owner,c.id).turns[0].result.relatedQuestions.length,2);
