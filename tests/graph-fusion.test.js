@@ -42,3 +42,13 @@ test("actual fusion passes independent graph-only excerpt and import facts in on
  const provider=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture",request:async()=>{throw Error("must not call");}});
  await assert.rejects(()=>provider({question:"fixture",evidence:[{path:slug+"/src/core.py",content:"fixture"}],graphContext:{symbols:[],relations:[{source:slug+"/src/core.py",target:"private/hidden",kind:"python-import"}]},runner:{role:"chat",userId:"fixture",model:"fixture",secretRef:"s"},reservation:{allowed:true,role:"chat",principal:"fixture"}}),/graph relation/);
 }));
+
+test("FTS and graph parser are shared runtime modules, with their exact Python parser beside graph search",()=>{
+ const fs=require("node:fs"),path=require("node:path"),root=path.resolve(__dirname,"..");
+ assert.equal(typeof require("../runtime/fts").retrieveAuthorizedWiki,"function");
+ assert.equal(typeof require("../runtime/graph-search").createGraphSearch,"function");
+ for(const filename of ["fts.js","graph-search.js","graph-symbols.py"]){
+  assert(fs.statSync(path.join(root,"runtime",filename)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",filename)));
+ }
+});
