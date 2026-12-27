@@ -276,3 +276,5 @@
 !/tests/source-picker-ui.test.js
 
 !/tests/chat-json-export.test.js
+
+!/tests/chat-artifacts.test.js
