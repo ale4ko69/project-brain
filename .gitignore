@@ -308,3 +308,8 @@
 
 !/standalone/selected-history-http.js
 !/tests/standalone-selected-history.test.js
+
+!/standalone/source-management-http.js
+!/standalone/ui-sources.html
+!/standalone/ui-sources.js
+!/tests/standalone-source-management.test.js
