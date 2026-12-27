@@ -75,8 +75,7 @@ Each successful challenge is consumed before issuing a session. Restart drops
 all challenge/session memory and process-local rate counters; this is a
 single-process loopback foundation, not a multi-worker or internet-facing
 admission system. End-to-end installed login, private transport setup, persistent
-rate controls for hosted use, and an ordinary user-chosen password credential
-remain separate work.
+rate controls for hosted use remain separate work.
 
 Native SMTP and a compatible external Auth Center are different deployments:
 a future native SMTP adapter must be explicitly configured with the operator's
@@ -86,3 +85,58 @@ identity-provider protocol; a generic SMTP service cannot substitute for it.
 The current hosted demonstration continues using its existing Auth Center
 adapter, unchanged. Neither a hosted service nor SMTP is required to use the
 local recovery-key mode.
+
+## Initial owner setup and password transition
+
+The operator-created random local owner key is a temporary bootstrap credential,
+not a default account or a durable password. A legacy key-only record is
+accepted without silently replacing credentials. In the existing direct
+loopback-only contract, sign in with POST /auth/local/login (accessKey). Then
+POST /auth/local/password/setup with only password and the authenticated
+bootstrap session cookie and X-AI-Brain-CSRF header. The bootstrap session
+must still be valid at the commit. OTP or ordinary password sessions cannot
+use this one-time setup route. The setup uses an atomic private-file replacement
+and preserves the stable owner UUID and optional configured mailbox. The
+temporary key hash is removed entirely; previous sessions and email challenges
+are invalidated. The response clears the session cookie and contains only
+status: sign-in-required. No password/key/hash is returned or logged.
+
+The durable password uses fixed scrypt N=131072, r=8, p=1, a fresh random
+32-byte salt and a 32-byte digest. The private owner record rejects unknown
+KDF settings and malformed values; one process-wide KDF operation at a time
+prevents unbounded memory queuing. New passwords must contain 15–128 Unicode
+code points (maximum 512 UTF-8 bytes, no control characters or malformed
+surrogates); space and Unicode are otherwise supported. No default password
+is provided. Existing process-local login throttling also bounds password
+attempts and changes. Future public/multi-worker deployments require persistent
+rate controls and HTTPS, outside this loopback contract.
+
+After transition, /auth/status reports local-owner-password and
+passwordSetupRequired: false; POST /auth/local/password/login (password)
+returns the existing owner-bound session. POST /auth/local/password/change
+requires the currentPassword and password plus the valid session/CSRF, and
+re-salts the new password, revokes earlier sessions/challenges, and requires
+a fresh login. The browser cannot reset the password without the old
+credential. An explicit trusted local operator can call
+resetLocalOwnerPassword({directory}) only on a password-initialized owner;
+this removes the password and returns a new random temporary key once.
+The operator must deliver it privately. It retains the same UUID and any
+configured OTP mailbox and revokes existing sessions/challenges. Ordinary
+key rotation refuses to silently reset an established password.
+
+A process restart before a password commit leaves the earlier credential valid
+and requires a new bootstrap sign-in; a restart after commit permits only
+durable sign-in or explicit operator recovery. Atomic rename prevents partial
+owner records. A hard process crash leaving the exclusive owner-write lock
+behind must be investigated by the local operator with all writers stopped;
+the system must not automatically remove a potentially active lock. Do not
+repair state by deleting the owner record or creating a second identity.
+
+This contract tests interrupted/replayed transitions, wrong passwords,
+concurrency, and real loopback HTTP. If the optional configured OTP transport
+is unavailable, existing password sign-in remains available. Broken model
+provider capabilities do not gate local owner authentication. A verified
+OTP-only setup path that retires the temporary key, actual password/setup UI,
+private SMTP adapter configuration and first-run Chat/Researcher settings
+or installer remain separate integration work. The hosted authentication
+adapter is unchanged and cannot access the local password routes.
