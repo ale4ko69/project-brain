@@ -154,3 +154,5 @@
 !/mcp/test/fixture-server.js
 !/mcp/test/knowledge-tools.test.js
 !/mcp/test/stdio.test.js
+!/demo/public-info.js
+!/tests/public-info.test.js
