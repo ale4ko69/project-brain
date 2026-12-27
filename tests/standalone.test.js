@@ -250,8 +250,9 @@ test("local Chat executes one explicitly configured complete grounded request wi
   assert.equal((await save("chat",0,model)).status,200);assert.equal(calls.length,0);
   const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,true);
   assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,true);
-  const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/json/);
-  const result=await response.json();assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
+  const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/x-ndjson/);
+  const events=(await response.text()).trim().split("\n").map(JSON.parse);assert.deepEqual(events.map(e=>e.type),["stage","stage","stage","stage","final"]);assert.deepEqual(events.slice(0,-1).map(e=>e.stage),["retrieving","generating","validating","saving"]);
+  const result=events.at(-1).result;assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
   assert.equal((await client.post("/search",aiQuery)).status,200);assert.equal(calls.length,1,"idempotent replay does not spend");
   assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1,"local admin is subject to configured principal budget");
   const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");
@@ -305,4 +306,47 @@ test("local Chat refuses ungrounded provider citations and provider token cap vi
   for(let i=0;i<2;i++){const result=await client.post("/search",{question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()});assert.equal(result.status,503);assert(!JSON.stringify(await result.json()).includes("Not releasable"));}
   assert.equal(calls,2);assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
  }finally{await workspace.close();}
+});
+
+test("local official Chat streams only grounded sections before final, preserves JSON clients, cancels and rejects secret echoes",async t=>{
+ const {config,accessKey}=await fixture(t),secret="synthetic-local-stream-key",workloadEnv={CHAT_AI_API_KEY:secret};
+ const model={enabled:true,provider:"openai",model:"fixture",endpoint:"https://api.openai.com/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:10,perPrincipal:10,maxInputTokens:8192,maxOutputTokens:256,maxDailyTokens:100000}};
+ let calls=0,active=null,scenario="valid";
+ const request=async(url,opts)=>{
+  calls++;assert.equal(url,model.endpoint);assert.equal(opts.headers.Authorization,"Bearer "+secret);
+  const body=JSON.parse(opts.body),evidence=JSON.parse(body.messages[1].content).evidence,path=evidence[0].path;
+  if(!body.stream)return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Complete JSON",citations:[path]})}}],usage:{prompt_tokens:20,completion_tokens:5}}));
+  assert.deepEqual(body.stream_options,{include_usage:true});assert.equal(body.max_completion_tokens,256);
+  const enc=new TextEncoder();let controller,cancelled=false;
+  const stream=new ReadableStream({start(c){controller=c;},cancel(){cancelled=true;}});
+  const send=x=>controller.enqueue(enc.encode("data: "+JSON.stringify(x)+"\n\n"));
+  const section={text:scenario==="secret"?secret:"Grounded first section.",citations:[scenario==="foreign"?"other/source.md":path]};
+  active={finish(){send({choices:[{delta:{content:'],"relatedQuestions":[]}'},finish_reason:"stop"}]});send({choices:[],usage:{prompt_tokens:20,completion_tokens:5}});controller.enqueue(enc.encode("data: [DONE]\n\n"));controller.close();},get cancelled(){return cancelled;}};
+  send({choices:[{delta:{content:'{"sections":['+JSON.stringify(section)}}]});
+  return new Response(stream,{headers:{"Content-Type":"text/event-stream"}});
+ };
+ const workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});const client=requests(config.origin);
+ function streamEvents(response){const reader=response.body.getReader(),decoder=new TextDecoder();let pending="";return {async next(){while(!pending.includes("\n")){const {done,value}=await reader.read();if(done)return null;pending+=decoder.decode(value,{stream:true});}const i=pending.indexOf("\n"),line=pending.slice(0,i);pending=pending.slice(i+1);return JSON.parse(line);},cancel:()=>reader.cancel()};}
+ async function readSection(events){assert.equal((await events.next()).stage,"retrieving");assert.equal((await events.next()).stage,"generating");return events.next();}
+ try{
+  await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+  const save=(version,settings)=>client.post("/local/settings/save",{role:"chat",version,settings});
+  assert.equal((await save(0,model)).status,200);
+  const query={question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()};
+  const stream=streamEvents(await client.post("/search",query,{Accept:"application/x-ndjson"}));
+  const preview=await readSection(stream);assert.equal(preview.type,"section");assert.equal(preview.text,"Grounded first section.");assert(preview.citations.every(p=>p.startsWith(config.source.slug+"/")));
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
+  active.finish();assert.equal((await stream.next()).stage,"validating");assert.equal((await stream.next()).stage,"saving");const final=await stream.next();assert.equal(final.type,"final");assert.equal(final.result.answer,preview.text);assert.equal(await stream.next(),null);
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,1);
+  assert.equal((await client.post("/search",query)).status,200);assert.equal(calls,1);
+  const json=await client.post("/search",{...query,requestId:randomUUID()});assert.match(json.headers.get("content-type"),/application\/json/);assert.equal((await json.json()).answer,"Complete JSON");
+  for(const bad of ["secret","foreign"]){scenario=bad;const events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));const failed=await readSection(events);assert.equal(failed.type,"error");assert(!JSON.stringify(failed).includes(secret));assert.equal(await events.next(),null);}
+  scenario="valid";let events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));assert.equal((await readSection(events)).type,"section");assert.equal((await save(1,{enabled:false})).status,200);active.finish();assert.equal((await events.next()).type,"error");assert.equal(await events.next(),null);
+  assert.equal((await save(2,model)).status,200);
+  events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));assert.equal((await readSection(events)).type,"section");await events.cancel();
+  for(let i=0;i<100&&!active.cancelled;i++)await new Promise(resolve=>setTimeout(resolve,20));assert(active.cancelled,"disconnect cancels stalled provider stream");
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,2);
+  assert.equal(calls,6);
+ }finally{await workspace.close();}
+ const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,status FROM local_workload_ledger ORDER BY rowid").all();assert.equal(rows.length,6);assert(rows.every(x=>x.role==="chat"));assert.deepEqual(rows.map(x=>x.status),["complete","complete","failed","failed","failed","failed"]);}finally{db.close();}
 });
