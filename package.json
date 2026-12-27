@@ -16,6 +16,8 @@
     "setup:folder": "node standalone/index.js setup-folder",
     "repin:folder": "node standalone/index.js repin-folder",
     "recover:folder": "node standalone/index.js recover-folder",
+    "repin:git": "node standalone/index.js repin-git",
+    "recover:git": "node standalone/index.js recover-git",
     "recover:local": "node standalone/index.js recover",
     "backup:local": "node standalone/workspace-backup.js backup",
     "restore:local": "node standalone/workspace-backup.js restore",

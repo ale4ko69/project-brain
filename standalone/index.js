@@ -142,7 +142,7 @@ function showBootstrapKey(accessKey){
 async function main(){
  process.umask(0o077);
  const [command,arg,...rest]=process.argv.slice(2);
- if(rest.length||!["init","serve","setup","setup-folder","repin-folder","recover-folder","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR npm run repin:folder|recover:folder -- <private-config> OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
+ if(rest.length||!["init","serve","setup","setup-folder","repin-folder","recover-folder","repin-git","recover-git","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR npm run repin:folder|recover:folder|repin:git|recover:git -- <private-config> OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
  let config;
  if(["setup","setup-folder"].includes(command)){
   const readline=privateTerminal();let result;
@@ -150,9 +150,9 @@ async function main(){
   showBootstrapKey(result.accessKey);
   process.stdout.write("Restart config: "+result.configFile+"\n");
   config=result.config;
- }else if(["repin-folder","recover-folder"].includes(command)){
-  const readline=privateTerminal(),{repinLocalFolder,recoverFolderRepin}=require("./folder-repin");
-  try{await (command==="repin-folder"?repinLocalFolder:recoverFolderRepin)({configFile:arg,ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}return;
+ }else if(["repin-folder","recover-folder","repin-git","recover-git"].includes(command)){
+  const readline=privateTerminal(),{repinLocalFolder,repinPrimaryGit,recoverFolderRepin}=require("./folder-repin");
+  try{await (command==="repin-folder"?repinLocalFolder:command==="repin-git"?repinPrimaryGit:recoverFolderRepin)({configFile:arg,ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}return;
  }else if(command==="recover"){
   const readline=privateTerminal();
   try{

@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync,spawn}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit}=require("../standalone/source-registry"),{repinLocalFolder,repinPrimaryGit,recoverFolderRepin}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
 const PASSWORD="synthetic source registry password",options={skip:process.platform!=="linux"&&"Linux registry required"};
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function client(origin){let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}async function login(value,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return{post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login(PASSWORD);}};}
@@ -191,4 +191,32 @@ test("legacy primary Git branch binding is explicit at exact existing commit and
  fs.writeFileSync(f.configFile,JSON.stringify(f.config,null,2)+"\n");await assert.rejects(f.start(f.config),/Bound primary Git branch/);
  run("reset","--hard",original.ref);const movedRoot=f.source+"-original";fs.renameSync(f.source,movedRoot);fs.mkdirSync(f.source);await assert.rejects(f.start(f.config),/Bound primary Git identity/);fs.rmdirSync(f.source);fs.renameSync(movedRoot,f.source);
  assert.deepEqual(records(f.runtime),before);await f.start();await o.login(PASSWORD);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:original.ref})).status,200);await f.close();
+});
+
+test("primary same-bound Git repin atomically advances config, index and registry; rollback and exact citations/history",options,async t=>{
+ const f=await makeFixture(t,"git"),run=(...args)=>git(f.source,...args),old=await bindPrimaryGit({configFile:f.configFile,...terminal()}),before=fs.readFileSync(f.configFile),original=records(f.runtime),repin=(extra={})=>repinPrimaryGit({configFile:f.configFile,...terminal(),...extra});
+ fs.writeFileSync(path.join(f.source,"README.md"),"Orchid revised primary evidence.");fs.writeFileSync(path.join(f.source,"new.md"),"Added evidence.");run("add",".");run("commit","-qm","new");
+ const nextRef=run("rev-parse","HEAD");run("checkout","-qb","other");
+ await assert.rejects(repin(),/branch changed/);run("checkout","-q","main");
+ await assert.rejects(repin(terminal(["SCAN","NO"])),/cancelled/);assert.deepEqual(fs.readFileSync(f.configFile),before);
+ const db=database(f);try{db.exec("CREATE TRIGGER fixture_primary_git_fail BEFORE UPDATE ON local_source_registry WHEN NEW.state='primary' AND NEW.descriptor_json<>OLD.descriptor_json BEGIN SELECT RAISE(ABORT,'fixture failure'); END;");}finally{db.close();}
+ await assert.rejects(repin(),e=>e.code==="LOCAL_FOLDER_REPIN_FAILED");assert.deepEqual(fs.readFileSync(f.configFile),before);assert.deepEqual(records(f.runtime),original);
+ const cleanup=database(f);try{cleanup.exec("DROP TRIGGER fixture_primary_git_fail");}finally{cleanup.close();}
+ const result=await repin();assert.equal(result.ref,nextRef);assert.deepEqual(result.counts,{added:1,modified:1,removed:0,renamed:0,unchanged:0});
+ const current=(await listSources({configFile:f.configFile}))[0];assert.equal(current.id,old.id);assert.equal(current.branch,old.branch);assert.equal(current.ref,nextRef);assert.equal(JSON.parse(fs.readFileSync(f.configFile)).source.ref,nextRef);
+ await f.start();const o=client(f.config.origin);await o.login(PASSWORD);const history=await(await o.post("/auth/chats/get",{id:f.chatId})).json();assert.equal(history.turns.length,1);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:old.ref})).status!==200,true);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:nextRef})).status,200);await f.close();
+});
+test("primary Git child crash recovery chooses exact old or new registry/index/config; no source scan",options,async t=>{
+ const f=await makeFixture(t,"git"),run=(...args)=>git(f.source,...args),old=await bindPrimaryGit({configFile:f.configFile,...terminal()}),original=fs.readFileSync(f.configFile),journal=path.join(f.runtime,"folder-repin.json");
+ fs.writeFileSync(path.join(f.source,"README.md"),"Orchid changed primary evidence.");run("add",".");run("commit","-qm","new");const next=run("rev-parse","HEAD");
+ const script="const {repinPrimaryGit}=require("+JSON.stringify(path.join(__dirname,"../standalone/folder-repin.js"))+");repinPrimaryGit({configFile:process.argv[1],ask:async q=>q.match(/Type ([^:]+):/)[1],write:()=>{},onPhase:p=>{if(p===process.argv[2])process.exit(77)}}).catch(()=>process.exit(78));";
+ const crash=phase=>{const child=spawnSync(process.execPath,["-e",script,f.configFile,phase],{encoding:"utf8"});assert.equal(child.status,77,child.stderr);assert(fs.existsSync(journal));};
+ crash("registry-written");await assert.rejects(f.start(),e=>e.code==="LOCAL_FOLDER_REPIN_PENDING");const pending=JSON.parse(fs.readFileSync(journal));assert.equal(pending.version,2);assert.equal(pending.kind,"git");assert.match(pending.lease,/^[a-f0-9-]{36}$/);
+ const lockFile=path.join(f.runtime,".workspace.lock"),lockBytes=fs.readFileSync(lockFile),movedRoot=f.source+"-moved";fs.renameSync(f.source,movedRoot);fs.mkdirSync(f.source);await assert.rejects(recoverFolderRepin({configFile:f.configFile,...terminal()}),/binding changed/);assert.deepEqual(fs.readFileSync(lockFile),lockBytes);assert(fs.existsSync(journal));fs.rmdirSync(f.source);fs.renameSync(movedRoot,f.source);
+ // Dirty checkout proves recovery only uses persisted SQLite and config proof,
+ // never rereads repository content or silently accepts the moving current ref.
+ fs.writeFileSync(path.join(f.source,"README.md"),"Unapproved dirty content.");
+ const restored=await recoverFolderRepin({configFile:f.configFile,...terminal()});assert.equal(restored.ref,old.ref);assert.deepEqual(fs.readFileSync(f.configFile),original);assert.equal((await listSources({configFile:f.configFile}))[0].id,old.id);assert(!fs.existsSync(journal));run("restore","README.md");
+ crash("index-published");assert.equal(JSON.parse(fs.readFileSync(f.configFile)).source.ref,next);await assert.rejects(f.start(),e=>e.code==="LOCAL_FOLDER_REPIN_PENDING");
+ const recovered=await recoverFolderRepin({configFile:f.configFile,...terminal()});assert.equal(recovered.ref,next);const latest=(await listSources({configFile:f.configFile}))[0];assert.equal(latest.id,old.id);assert.equal(latest.ref,next);assert.equal(latest.branch,old.branch);await f.start();await f.close();
 });
