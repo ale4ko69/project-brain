@@ -27,6 +27,7 @@
 !/demo/benchmark.js
 !/demo/bge-worker.mjs
 !/demo/browser-assets.js
+!/demo/browser-pages.js
 !/demo/chat.js
 !/demo/config-env.js
 !/demo/guest-observability.js

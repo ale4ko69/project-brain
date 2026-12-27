@@ -132,3 +132,17 @@ hosted resolver. The preview stylesheet remains shared because local Chat
 and Dashboard use it. Include the new resolver in the hosted artifact
 allowlist only. Hosted authenticated page rendering and authorization route
 extension are separate later steps.
+
+## Hosted page boundary
+
+`demo/browser-pages.js` owns hosted page selection, including authenticated
+login/chat, guest/administrator views, the guarded original-login visual
+preview and the unauthenticated token-only root. It is injected by the
+hosted entrypoint and cannot be supplied to a private local workspace.
+Common response headers, authentication resume, profile-specific access
+and original status/redirect precedence remain unchanged. The local
+handler retains its own login/setup and shared Chat rendering, with
+existing owner checks and denial of unsupported hosted pages. No hosted
+page renderer loads at standalone startup. Include its source path in
+the hosted release allowlist only. Authentication-route extraction is a
+separate step.
