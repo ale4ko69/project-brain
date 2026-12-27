@@ -269,3 +269,6 @@
 
 !/standalone/local-source.js
 !/tests/standalone-folder.test.js
+
+!/standalone/local-research-schedule.js
+!/tests/local-research-schedule.test.js
