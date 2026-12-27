@@ -288,3 +288,7 @@
 
 !/standalone/source-registry.js
 !/tests/standalone-source-registry.test.js
+
+!/standalone/dashboard-http.js
+!/standalone/ui-dashboard.html
+!/standalone/ui-dashboard.js

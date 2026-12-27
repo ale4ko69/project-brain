@@ -57,7 +57,7 @@ test("actual standalone Settings SMTP candidate code, activation/restart, OTP/pa
  assert.match((await c.request("/login")).data,/chooseOtp/);
  assert.equal((await c.request("/auth/start",{email})).status,202);assert.equal(messages.length,2);
  assert.equal((await c.request("/auth/verify",{code:messages[1].code})).status,200);
- assert.equal((await c.request("/auth/session")).data.email,email);assert.equal((await c.request(smtp+"get",{})).status,401);
+ assert.equal((await c.request("/auth/session")).data.email,email);assert.equal((await c.request("/dashboard")).status,403);assert.equal((await c.request("/local/dashboard/status",{})).status,401);assert.equal((await c.request(smtp+"get",{})).status,401);
  assert.equal((await c.request("/local/settings/get",{})).status,403);
  assert.equal((await c.request("/auth/local/password/change",{currentPassword:password,password:"synthetic changed password"})).status,401);
  assert.equal((await c.request("/auth/local/password/login",{password})).status,200);

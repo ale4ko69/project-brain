@@ -25,7 +25,7 @@ function client(origin){
 test("real local Researcher page, exact file queue, explicit model run, cancel/failure and restart persistence",{skip:process.platform==="win32"},async t=>{
  const {owner,config}=await fixture(t),calls=[],file=config.source.slug+"/README.md",env={CHAT_AI_API_KEY:chatSecret,RESEARCHER_AI_API_KEY:researchSecret};
  let mode="success",release,entered;
- const response=(text="Grounded researched note.",citation=file)=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text,citations:[citation]})}}]}));
+ const response=(text="Grounded researched note.",citation=file)=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text,citations:[citation]})}}],...(mode==="success"?{usage:{prompt_tokens:17,completion_tokens:0,prompt_tokens_details:{cached_tokens:0}}}:{})}));
  const options={workloadEnv:env,workloadRequest:async(url,opts)=>{
   calls.push({url,model:JSON.parse(opts.body).model,auth:opts.headers.Authorization});
   if(mode==="hold"){entered();return new Promise(resolve=>release=()=>resolve(response("Late cancelled report.")));}
@@ -34,11 +34,20 @@ test("real local Researcher page, exact file queue, explicit model run, cancel/f
  let workspace=await startLocalWorkspace(config,options);
  try{
   const c=client(config.origin),api="/local/researcher/";
+  assert.equal((await c.req("/dashboard")).status,403);assert.equal((await c.req("/local/dashboard/status",{})).status,401);
   assert.equal((await c.req("/researcher")).status,403);assert.equal((await c.req(api+"status",{})).status,401);
   assert.equal((await c.req("/auth/local/login",{accessKey:owner.accessKey})).status,200);
-  assert.equal((await c.req(api+"status",{})).status,401);
+  assert.equal((await c.req(api+"status",{})).status,401);assert.equal((await c.req("/local/dashboard/status",{})).status,401);
   assert.equal((await c.req("/auth/local/password/setup",{password})).status,200);
   assert.equal((await c.req("/auth/local/password/login",{password})).status,200);
+  const dash=await c.req("/dashboard");assert.equal(dash.status,200);assert.match(dash.data,/dashboardCards/);assert.match(dash.data,/auth.css/);assert(!dash.data.includes("Demo guest"));assert.match((await c.req("/")).data,/localDashboardNav/);
+  assert.equal((await c.req("/local-assets/dashboard.js")).status,200);
+  assert.equal((await c.req("/local/dashboard/status",{},{Origin:"http://evil.invalid"})).status,403);
+  assert.equal((await c.req("/local/dashboard/status",{},{"X-AI-Brain-CSRF":"bad"})).status,401);
+  assert.equal((await c.req("/local/dashboard/status",{source:"foreign"})).status,400);
+  const empty=(await c.req("/local/dashboard/status",{})).data;
+  assert.equal(empty.index.files,2);assert.equal(empty.index.ftsPages,2);assert.equal(empty.index.state,"ready");assert.equal(empty.vectors.status,"disabled");assert.equal(empty.vectors.count,null);assert.equal(empty.workloads.chat.usage.ledgerAvailable,false);assert.equal(empty.workloads.chat.usage.attempts,null);assert.equal(empty.researcher.worker.state,"disabled");
+  const unopened=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{assert.equal(unopened.prepare("SELECT 1 FROM sqlite_master WHERE name='local_workload_ledger'").get(),undefined);}finally{unopened.close();}
   const page=await c.req("/researcher");assert.equal(page.status,200);assert.match(page.data,/Run may cost money/);assert.match(page.data,/researchApproveRun/);
   assert.match((await c.req("/")).data,/localResearcherNav/);assert.equal((await c.req("/local-assets/researcher.js")).status,200);
   assert.equal((await c.req(api+"status",{},{"X-AI-Brain-CSRF":"bad"})).status,401);
@@ -66,6 +75,19 @@ test("real local Researcher page, exact file queue, explicit model run, cancel/f
   assert.equal((await running).data.job.state,"cancelled");assert.equal((await c.req(api+"note",{id:second.id})).status,422);
   assert(calls.every(call=>call.auth==="Bearer "+researchSecret));
   const interrupted=(await enqueue()).data.job;
+  // Dashboard uses the real persisted ledger and owner/ref-scoped aggregates;
+  // one measured request with zero output is distinct from missing usage.
+  const statsDb=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));
+  try{
+   statsDb.prepare("INSERT INTO local_research_jobs SELECT 'foreign-job',owner,'foreign',ref,path,evidence_hash,state,stage,created_at,updated_at,NULL,reason,provider,model FROM local_research_jobs WHERE id=?").run(interrupted.id);
+   statsDb.prepare("INSERT INTO local_research_jobs SELECT 'old-ref',owner,slug,?,path,evidence_hash,state,stage,created_at,updated_at,NULL,reason,provider,model FROM local_research_jobs WHERE id=?").run("a".repeat(40),interrupted.id);
+   const before=statsDb.prepare("SELECT * FROM local_workload_ledger ORDER BY id").all();
+   const d=(await c.req("/local/dashboard/status",{})).data;
+   assert.equal(d.workloads.chat.usage.attempts,0);assert.equal(d.workloads.chat.usage.inputTokens,null);assert.equal(d.workloads.researcher.usage.attempts,3);assert.equal(d.workloads.researcher.usage.complete,1);assert.equal(d.workloads.researcher.usage.failed,2);assert.equal(d.workloads.researcher.usage.measuredRequests,1);assert.equal(d.workloads.researcher.usage.outputTokens,0);assert.equal(d.workloads.researcher.usage.inputTokens,17);assert.equal(d.workloads.researcher.usage.cachedInputTokens,0);assert.equal(d.researcher.jobs.queued,1);assert.equal(d.researcher.jobs.complete,1);assert.equal(d.researcher.jobs.failed,1);assert.equal(d.researcher.jobs.cancelled,1);
+   const serialized=JSON.stringify(d);for(const forbidden of [chatSecret,researchSecret,config.runtimeDir,config.source.checkoutDir,"foreign-job","old-ref","fixture-research","research.example.invalid",file])assert(!serialized.includes(forbidden));
+   assert.deepEqual(statsDb.prepare("SELECT * FROM local_workload_ledger ORDER BY id").all(),before);assert.equal(calls.length,3);
+   statsDb.prepare("DELETE FROM local_research_jobs WHERE id IN ('foreign-job','old-ref')").run();
+  }finally{statsDb.close();}
   const db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));
   try{assert.equal(db.prepare("SELECT count(*) n FROM local_research_artifacts").get().n,1);assert.equal(db.prepare("SELECT count(*) n FROM local_workload_ledger WHERE role='chat'").get().n,0);db.prepare("UPDATE local_research_jobs SET state='running',stage='analyzing',lease='stopped-fixture' WHERE id=?").run(interrupted.id);}finally{db.close();}
   await workspace.close();workspace=await startLocalWorkspace(config,options);c.clear();assert.equal(calls.length,3);
@@ -76,4 +98,20 @@ test("real local Researcher page, exact file queue, explicit model run, cancel/f
   assert.equal((await c.req(api+"status",{})).data.jobs.find(j=>j.id===interrupted.id).state,"interrupted");
   assert.equal(calls.length,3);assert.equal((await c.req("/source/read",{path:file,ref:config.source.ref})).data.text,sourceBefore);
  }finally{await workspace.close();}
+});
+
+test("dashboard DOM renders measured zeros, unknowns, and only explicit refreshes",async()=>{
+ const vm=require("node:vm"),code=fs.readFileSync(path.join(__dirname,"../standalone/ui-dashboard.js"),"utf8"),elements=new Map(),calls=[];
+ function node(){return {hidden:false,disabled:false,textContent:"",children:[],events:{},append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(type,handler){this.events[type]=handler;}};}
+ const document={createElement:node,getElementById(id){if(!elements.has(id))elements.set(id,node());return elements.get(id);}};
+ const usage={ledgerAvailable:true,attempts:0,complete:0,failed:0,reserved:0,activeAllDays:0,measuredRequests:0,inputTokens:null,outputTokens:null,cachedMeasuredRequests:0,cachedInputTokens:null,reservationBoundRequests:0,reservedTokenBounds:null};
+ const config={enabled:false,credentialConfigured:false,budget:null,usage};
+ const snapshot={usageDayUtc:"2026-12-27",checkedAt:"2026-12-27T00:00:00.000Z",source:{slug:"orchid",kind:"git",ref:"a".repeat(40)},index:{files:2,ftsPages:2,graphNodes:2,graphEdges:0,graphSymbols:1,typedRelations:0,state:"ready",changes:{}},vectors:{count:null,mode:"disabled",status:"disabled"},workloads:{chat:config,researcher:{...config,usage:{...usage,measuredRequests:1,outputTokens:0}}},researcher:{worker:{state:"disabled",lastTick:null,lastCheckedAt:null},jobs:{queued:0},schedules:{active:0},occurrences:{skipped:0}},runtime:{uptimeSeconds:1,rssBytes:123}};
+ let fail=false;const fetch=async(url,options)=>{calls.push({url,options});return {ok:!fail,json:async()=>url==="/auth/session"?{status:"authenticated",csrf:"A".repeat(43)}:snapshot};};
+ vm.runInNewContext(code,{document,fetch,Date});await new Promise(resolve=>setImmediate(resolve));
+ const chat=elements.get("dashboardChat"),researcher=elements.get("dashboardResearcher"),value=(host,label)=>host.children.find(row=>row.children[0].textContent===label).children[1].textContent;
+ assert.equal(value(chat,"Attempts today"),"0");assert.equal(value(chat,"Reported output tokens"),"Not available");assert.equal(value(researcher,"Reported output tokens"),"0");
+ assert.equal(elements.get("dashboardContent").hidden,false);assert.deepEqual(calls.map(c=>c.url),["/auth/session","/local/dashboard/status"]);
+ await elements.get("dashboardRefresh").events.click();assert.equal(calls.length,3);assert.equal(calls.at(-1).options.body,"{}");assert.equal(calls.at(-1).options.headers["X-AI-Brain-CSRF"],"A".repeat(43));
+ fail=true;await elements.get("dashboardRefresh").events.click();assert.equal(elements.get("dashboardContent").hidden,true);assert.match(elements.get("dashboardStatus").textContent,/Dashboard unavailable/);assert.equal(calls.length,4);
 });
