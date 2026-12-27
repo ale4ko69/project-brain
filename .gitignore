@@ -30,9 +30,6 @@
 !/demo/chat-import.js
 !/demo/chat.js
 !/demo/config-env.js
-!/demo/fts.js
-!/demo/graph-search.js
-!/demo/graph-symbols.py
 !/demo/guest-observability.js
 !/demo/history.js
 !/demo/index.js
@@ -241,6 +238,9 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/fts.js
+!/runtime/graph-search.js
+!/runtime/graph-symbols.py
 !/runtime/public-info.js
 !/runtime/README.md
 !/tests/neutral-http-handler.test.js

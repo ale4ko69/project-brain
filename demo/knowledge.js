@@ -2,7 +2,7 @@
 const {DatabaseSync}=require("node:sqlite");
 const {createHash}=require("node:crypto");
 const {updateWikiIndex}=require("../researcher/src/pipeline/incremental-wiki-index");
-const {retrieveAuthorizedWiki}=require("./fts");const {createGraphSearch,createLocalGraphParseCache,jsImports,resolveJsImports,body,excerpt}=require("./graph-search");
+const {retrieveAuthorizedWiki}=require("../runtime/fts");const {createGraphSearch,createLocalGraphParseCache,jsImports,resolveJsImports,body,excerpt}=require("../runtime/graph-search");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
 const {sourceManifest,createLocalIndexManifest,materializer}=require("../shared/local-index-manifest");
 const {createSourceAccessPolicy}=require("../shared/source-access-policy");

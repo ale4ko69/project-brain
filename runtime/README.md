@@ -40,3 +40,12 @@ retain the reviewed hosted-only paths that a plain merge might otherwise delete.
 Keep the demo's explicit startup aliases and tests separate, and update the
 source-artifact allowlists for every relocation before staging. No source merge
 or staging command automatically activates a deployment.
+
+
+The shared FTS query implementation (`fts.js`), structural search and incremental
+parse cache (`graph-search.js`), and Python AST parser (`graph-symbols.py`) live
+here. Both runtime profiles access them through the knowledge adapter. The Python
+parser remains a sibling of graph search and is resolved relative to that module;
+the original storage schema, limits, cache behavior and source authorization are
+unchanged. Replace the three old demo paths with these runtime paths in hosted and
+production artifact allowlists.
