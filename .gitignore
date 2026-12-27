@@ -300,3 +300,6 @@
 
 !/standalone/local-source-history.js
 !/tests/local-source-history.test.js
+
+!/standalone/source-vector-proof.js
+!/tests/standalone-multi-source-vector.test.js
