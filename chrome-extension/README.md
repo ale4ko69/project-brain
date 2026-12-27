@@ -16,7 +16,31 @@ On Windows PowerShell:
 node chrome-extension/build.mjs --out "$env:TEMP\project-brain-extension-0.1.0"
 ```
 
-The build copies only the reviewed extension files, repository SDK, existing Project Brain shell styles/logo/icon and license, and creates `checksums.sha256`. It refuses an existing output directory. The same source revision produces the same file bytes and checksums. Linux/macOS users can run `sha256sum -c checksums.sha256` from the generated directory (on macOS with no `sha256sum`, use `shasum -a 256 -c checksums.sha256`); on Windows use `Get-FileHash -Algorithm SHA256 <file>` and compare against the manifest. Do not load an unverified archive from an unknown source. This is an unpacked development installation, not a Chrome Web Store publication or a hosted download.
+The build copies only the reviewed extension files, repository SDK, existing Project Brain shell styles/logo/icon and license, and creates `checksums.sha256`. It refuses an existing output directory. The same source revision produces the same file bytes and checksums. Linux/macOS users can run `sha256sum -c checksums.sha256` from the generated directory (on macOS with no `sha256sum`, use `shasum -a 256 -c checksums.sha256`); on Windows use `Get-FileHash -Algorithm SHA256 <file>` and compare against the manifest. Do not load an unverified archive from an unknown source. This is an unpacked development installation, not a Chrome Web Store publication.
+
+### Build a versioned ZIP for distribution
+
+The ZIP builder reuses that exact reviewed unpacked build. It additionally requires Python 3 (standard library only; no pip packages or network calls). From the repository root:
+
+```sh
+node chrome-extension/build-zip.mjs --out /tmp/project-brain-chrome-release-0.1.0
+```
+
+On Windows PowerShell:
+
+```powershell
+node chrome-extension/build-zip.mjs --out "$env:TEMP\project-brain-chrome-release-0.1.0" --python python
+```
+
+If Python has a different executable name or path, supply it with `--python <executable>`. The output directory must be new, outside the checkout. Version comes from `manifest.json`; the output consists of:
+
+- `project-brain-chrome-extension-0.1.0.zip` (versioned, extractable extension; actual filename follows the manifest version).
+- `project-brain-chrome-extension-0.1.0.zip.sha256` (SHA-256 of the entire archive).
+- `artifact-manifest.json` (archive version, exact filename, byte count, SHA-256, and each member's path, byte count and hash).
+
+ZIP contents are sorted, fixed-timestamp regular files, stored without compression so repeated builds from identical source bytes produce identical ZIP bytes. The developer-only builder, test files, local databases, credentials and private configuration are not included. The archive has `manifest.json` at its root and can be extracted directly into a new directory.
+
+Before extraction, verify the ZIP against an independently obtained trusted release checksum or trusted build manifest. For example, run `sha256sum -c project-brain-chrome-extension-0.1.0.zip.sha256` in the output directory (macOS: `shasum -a 256 -c ...`); on Windows compare `Get-FileHash -Algorithm SHA256 project-brain-chrome-extension-0.1.0.zip` to the sidecar. A checksum from the same untrusted source is not a signature or authenticity guarantee. Extract the verified ZIP into a new folder, optionally verify its internal `checksums.sha256`, then follow the **Load unpacked** steps below. This is an actual buildable, versioned local artifact; no public download URL, release upload, signature, or Web Store publication is implied until separately published and verified.
 
 1. In Chrome, open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the built directory containing `manifest.json` (not this source folder).
 2. Pin the Project Brain icon if desired and open it. Enter your exact trusted host endpoint, e.g. `https://<your-host>/api/knowledge/v1`, and the scoped bearer credential issued by that host. The example is a placeholder, not a working service.
@@ -32,10 +56,10 @@ Manifest has no required host permissions, storage, tabs, cookies, history, scri
 
 ```sh
 npm --prefix mcp ci --ignore-scripts --no-audit --no-fund
-node --test chrome-extension/test/extension.test.js
+node --test chrome-extension/test/extension.test.js chrome-extension/test/zip.test.js
 ```
 
-Tests build twice and compare all bytes/checksums, check the exact manifest and permission request scope, and exercise the built connection module using a real synthetic loopback HTTP API, SQLite FTS data and mocked Chrome permissions. Tests also cover denied/revoked permissions, denied source, stale authorization, invalid endpoint/credential and credential echo suppression. They do not open a live external API or install into a user's browser. Actual Chrome popup UI, permission prompt and unpacked installation have **not** been exercised in a browser yet; perform those steps on a disposable browser profile before release. The cloud test environment lacked a usable installed Chromium binary. No Web Store listing, ZIP download or live host integration is claimed.
+Tests build both unpacked and ZIP artifacts twice and compare all bytes/checksums, independently extract the ZIP and validate every file/hash, reject traversal/symlinks/overwrite, check the exact manifest and permission request scope, and exercise the built connection module using a real synthetic loopback HTTP API, SQLite FTS data and mocked Chrome permissions. Tests also cover denied/revoked permissions, denied source, stale authorization, invalid endpoint/credential and credential echo suppression. They do not open a live external API or install into a user's browser. Actual Chrome popup UI, permission prompt and unpacked installation have **not** been exercised in a browser yet; perform those steps on a disposable browser profile before release. The cloud test environment lacked a usable installed Chromium binary. No Web Store listing, hosted ZIP download or live host integration is claimed.
 
 - If connection fails: ensure the API is activated by the host with verified bearer issuance and current source ACLs; a web login alone is not an API credential. Check endpoint exact path and HTTPS certificate. Never disable browser security to make it work.
 - If Chrome denies access: review the exact requested host in that extension's permissions and connect again explicitly. If the popup closes during a permission prompt, open its own `chrome-extension://<extension-id>/popup.html` page from the installed extension in a separate tab and retry the explicit Connect action; verify this behavior in your Chrome version.
