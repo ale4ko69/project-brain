@@ -14,9 +14,10 @@ const {createPublicInfo}=require("./public-info");
 const assetRoot=path.resolve(__dirname,"../demo");
 const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 function digest(value){return createHash("sha256").update(String(value)).digest();}
-function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null}){
+function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null}){
  if(!["local","hosted"].includes(profile)||typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Explicit runtime profile and approved source required");
  if(profile==="local"&&(!localWorkspace||retrievalAdmission!==null)||profile==="hosted"&&(localWorkspace!==null||!retrievalAdmission||typeof retrievalAdmission.admit!=="function"||typeof retrievalAdmission.retryAfterSeconds!=="function"))throw Error("Explicit profile-specific admission required; local-only workspace cannot use hosted admission");
+ if(profile==="local"&&hostedAssetResolver!==null||profile==="hosted"&&typeof hostedAssetResolver!=="function")throw Error("Explicit profile-specific asset resolver required");
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex access token");
  if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp&&localWorkspace.allowLocalOtp!==true||localWorkspace.sourceSlug!==sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.setupHtml!=="string"||typeof auth.status!=="function"||typeof localWorkspace.renderChat!=="function"||!history||chat&&(chat.kind!=="local-grounded-chat"||chat.sourceSlug!==localWorkspace.sourceSlug||typeof chat.resultCurrent!=="function")||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
  const slug=sourceSlug;
@@ -70,26 +71,22 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
   }
   if(req.method==="GET"){
    const previewFiles=new Map([
-    ["/preview",["ui-preview.html","text/html"]],
     ["/preview-assets/shell.css",["../ui/assets/ui-shell.css","text/css"]],
     ["/preview-assets/preview.css",["ui-preview.css","text/css"]],
-    ["/preview-assets/preview.js",["ui-preview.js","application/javascript"]],
     ["/preview-assets/style.css",["../ui/assets/style.css","text/css"]],
     ["/preview-assets/app-header.css",["../ui/assets/app-header.css","text/css"]],["/preview-assets/researcher-settings.css",["../ui/assets/researcher-settings.css","text/css"]],["/preview-assets/gridjs.css",["../ui/assets/vendor/gridjs/mermaid.min.css","text/css"]],["/preview-assets/gridjs.js",["../ui/assets/vendor/gridjs/gridjs.umd.js","application/javascript"]],["/preview-assets/marked.js",["../ui/assets/vendor/marked.min.js","application/javascript"]],["/preview-assets/dompurify.js",["../ui/assets/vendor/dompurify.min.js","application/javascript"]],["/preview-assets/mermaid.js",["../ui/assets/vendor/mermaid.min.js","application/javascript"]],
     ["/preview-assets/auth.css",["../ui/assets/ui-auth.css","text/css"]],
     ["/preview-assets/components.js",["../ui/assets/ui-components.js","application/javascript"]],
-    ["/preview-assets/login.js",["ui-login.js","application/javascript"]],
     ["/preview-assets/chat.js",["ui-chat.js","application/javascript"]],
-    ["/preview-assets/admin.js",["ui-admin.js","application/javascript"]],
-    ["/preview-assets/admin-observability.js",["ui-admin-observability.js","application/javascript"]],["/preview-assets/demo-observability.js",["ui-demo-observability.js","application/javascript"]],
     ["/preview-assets/project-brain.svg",["../ui/assets/project-brain.svg","image/svg+xml"]],
     ["/preview-assets/project-brain-favicon.svg",["../ui/assets/project-brain-favicon.svg","image/svg+xml"]],
     ["/preview-assets/project-brain-favicon.png",["../ui/assets/project-brain-favicon.png","image/png"]]
    ]);
-   const asset=previewFiles.get(req.url);
+   const shared=previewFiles.get(req.url);
+   const asset=shared?{type:shared[1],read:()=>fs.readFileSync(path.join(assetRoot,shared[0]),shared[1]==="image/png"?undefined:"utf8")}:hostedAssetResolver?.(req.url);
    if(asset){
     res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-    try{const content=fs.readFileSync(path.join(assetRoot,asset[0]),asset[1]==="image/png"?undefined:"utf8");return send(200,asset[1]==="text/html"?publicInfo.renderShell(content):content,asset[1]);}
+    try{const content=asset.read();return send(200,asset.type==="text/html"?publicInfo.renderShell(content):content,asset.type);}
     catch{return send(404,{error:"Preview asset not installed"});}
    }
   }

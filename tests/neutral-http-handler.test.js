@@ -68,3 +68,34 @@ test("both profiles serve unchanged shared shell, auth and component assets only
   assert.notEqual((await get("/preview-assets/ui-shell.css")).status,200);
  }
 });
+test("hosted-only static routes are fixed, preserve authentication precedence, and cannot be injected locally",async()=>{
+ const fs=require("node:fs"),{createHandler}=require("../runtime/http-handler"),{resolveHostedAsset}=require("../demo/browser-assets");
+ const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
+ const auth={method:LOCAL_OWNER_METHOD,cookieName:LOCAL_OWNER_COOKIE+"-8090",status:()=>({passwordSetupRequired:false}),checkRequest(){}};
+ const localOptions={profile:"local",sourceSlug:"fixture",retrievalAdmission:null,auth,knowledge:{},history:{},localWorkspace:{sourceSlug:"fixture",loginHtml:"fixture",setupHtml:"fixture",renderChat:html=>html}};
+ assert.throws(()=>createHandler({...localOptions,hostedAssetResolver:resolveHostedAsset}),/profile-specific asset resolver/);
+ const local=createHandler(localOptions);
+ const tokenHosted=require("../demo").createHandler({token:"a".repeat(64),knowledge:{},hostedAssetResolver:()=>{throw Error("Cannot override hosted resolver");}});
+ const authHosted=require("../demo").createHandler({auth:{method:"email-otp",resume:()=>{throw Error("No session");}},knowledge:{}});
+ const get=async(handler,url)=>{
+  let status,body;const headers={};
+  await handler({method:"GET",url,headers:{}},{setHeader(k,v){headers[k]=v;},writeHead(code,values){status=code;Object.assign(headers,values);},end(value){body=value;}});
+  return {status,headers,body};
+ };
+ for(const [route,file] of [["preview.js","ui-preview.js"],["login.js","ui-login.js"],["admin.js","ui-admin.js"],["admin-observability.js","ui-admin-observability.js"],["demo-observability.js","ui-demo-observability.js"]]){
+  const url="/preview-assets/"+route;
+  const expected=fs.readFileSync(path.join(root,"demo",file),"utf8");
+  for(const hosted of [tokenHosted,authHosted]){
+   const response=await get(hosted,url);
+   assert.equal(response.status,200);assert.equal(response.body,expected);
+   assert.equal(response.headers["Content-Type"],"application/javascript; charset=utf-8");
+   assert.match(response.headers["Content-Security-Policy"],/script-src 'self'/);
+  }
+  const denied=await get(local,url);assert.notEqual(denied.status,200);assert.notEqual(denied.body,expected);
+ }
+ const preview=await get(tokenHosted,"/preview");assert.equal(preview.status,200);assert.match(preview.headers["Content-Type"],/^text\/html/);
+ const redirect=await get(authHosted,"/preview");assert.equal(redirect.status,302);assert.equal(redirect.headers.Location,"/login");
+ for(const handler of [local,tokenHosted,authHosted])assert.equal((await get(handler,"/preview-assets/preview.css")).status,200);
+ for(const url of ["/preview-assets/../demo/ui-admin.js","/preview-assets/admin.js?other","/preview-assets/%2e%2e/admin.js"])assert.equal(resolveHostedAsset(url),null);
+ assert.equal(resolveHostedAsset("/preview-assets/preview.css"),null);
+});

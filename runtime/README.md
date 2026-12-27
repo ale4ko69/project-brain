@@ -119,3 +119,16 @@ extension build consumes the same shell stylesheet; its packaged file
 name and bytes are unchanged. Include the new three paths in explicit
 release allowlists instead of the old demo paths. The shared Chat
 template/controller and hosted-only browser pages have not moved yet.
+
+## Hosted static asset boundary
+
+The hosted entrypoint explicitly supplies its fixed static asset resolver
+from `demo/browser-assets.js`. It owns the token-preview HTML and preview,
+hosted login, admin and guest-observability scripts; their existing URLs,
+CSP and media types are unchanged. The common handler resolves shared
+assets first, and authenticated page handling still takes precedence over
+the token-preview fallback. Local startup neither imports nor accepts a
+hosted resolver. The preview stylesheet remains shared because local Chat
+and Dashboard use it. Include the new resolver in the hosted artifact
+allowlist only. Hosted authenticated page rendering and authorization route
+extension are separate later steps.
