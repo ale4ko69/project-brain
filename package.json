@@ -15,7 +15,10 @@
     "embedding": "node demo/bge-worker.mjs",
     "vendor:install": "node tools/vendor/vendor-install.mjs --root .",
     "vendor:verify": "node tools/vendor/vendor-install.mjs --root . --verify-only",
-    "vendor:test": "node --test tools/vendor/vendor-install.test.mjs"
+    "vendor:test": "node --test tools/vendor/vendor-install.test.mjs",
+    "publish:production": "node tools/release/publish-production.mjs",
+    "publish:demo": "node tools/release/publish-demo.mjs",
+    "release:test": "node --test tests/release-stage.test.js"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "3.8.1"
