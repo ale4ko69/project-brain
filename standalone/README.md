@@ -4,7 +4,7 @@ This is a **working single-owner, single approved Git source, retrieval-first en
 ## Installation and first launch
 Prerequisites: Node.js 24, npm, Git, a clean local Git checkout you are authorized to index, and private owner-controlled POSIX storage. No paid APIs are needed. Browser assets are pinned and verified; the installer downloads only documented third-party browser dependencies.
 
-From a trusted Project Brain checkout, run the supported interactive first-run command:
+From a trusted Project Brain `main` checkout, run the supported interactive first-run command:
 
 ```sh
 npm run setup:local
@@ -25,8 +25,10 @@ Open the printed `http://127.0.0.1:<port>` address on the same computer. Enter t
 If initialization fails in preflight, correct the displayed condition and rerun setup. An existing runtime is never overwritten. After setup creates the runtime, use its saved configuration to start or restart:
 
 ```sh
-npm run start:local -- /absolute/private/project-brain-runtime/config.json
+npm start -- /absolute/private/project-brain-runtime/config.json
 ```
+
+The existing `npm run start:local -- <config>` is an equivalent explicit alias. The hosted demo startup and indexing commands are not supported installation commands on `main`.
 
 A verified clean commit snapshot is indexed into private SQLite on each launch. Search and code graph produce citations to the approved snapshot; click a citation to inspect the file. Chat history persists across restarts, and cannot be repurposed for another source or owner. Sessions expire and are invalidated by restart. This service rejects proxy forwarding, remote sockets and cross-origin requests; do not expose it over a tunnel or reverse proxy.
 

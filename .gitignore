@@ -225,3 +225,5 @@
 !/tests/local-api-grants.test.js
 
 !/standalone/local-chat.js
+
+!/tests/standalone-entry.test.js

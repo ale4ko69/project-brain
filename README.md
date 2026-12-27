@@ -19,7 +19,9 @@ From the Project Brain checkout, run this interactive setup command in a private
 npm run setup:local
 ```
 
-It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches use the saved private config. See the [local workspace setup and recovery guide](standalone/README.md).
+It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches use the saved private config with `npm start -- /absolute/private/project-brain-runtime/config.json`. See the [local workspace setup and recovery guide](standalone/README.md).
+
+Use the default `main` branch for a private workspace. The separately hosted online demo is built from the permanent `demo` branch and is not the default local startup path. Shared modules still have historical `demo/` filenames while their implementation is being separated; do not launch them directly for a private installation. See [release staging](tools/release/README.md) for explicit branch selection.
 
 This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Semantic embeddings, Researcher, multi-source administration and Windows ACL support are still being restored.
 
