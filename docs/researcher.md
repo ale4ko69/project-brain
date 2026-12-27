@@ -219,3 +219,40 @@ commit failure), pause and owner/model revocation, restart and uncertain
 claim recovery. No live provider call was made. Worker startup, durable
 timer/enablement control, schedule management UI, and real browser/live
 provider acceptance remain separate work.
+
+### Optional local worker and schedule management
+
+The standalone Researcher page now supports schedule management under the
+durable owner password session. Scheduling is **disabled by default** and
+a fresh workspace has no schedules. The trusted local operator must
+explicitly start the private workspace with
+`PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED=true` to enable worker ticks.
+This setting is independent from the Researcher model/credential settings.
+Without operator opt-in, saved schedule approvals remain dormant, no timer
+is installed and no scheduled provider request can occur.
+
+Select an exact approved indexed file and pinned revision, enter a bounded
+interval and finite occurrence count, and acknowledge possible provider cost.
+Changing the selected file, interval or count clears the cost acknowledgement.
+Approving a schedule stores the explicit durable approval; it does not make
+a model call. The first due time is after the interval, not immediate.
+The page shows worker state, approved schedules, remaining occurrences,
+recent occurrence status, pause controls and linked private notes.
+Password-only routes support status, schedule approval, pause and explicit
+stopped-worker recovery; there is no browser tick/dispatch route.
+
+The opt-in worker holds the existing exclusive workspace lock and uses one
+delayed tick at a time (30-second polling by default, not a model schedule).
+It schedules the next poll only after the previous finishes. Shutdown clears
+the timer, aborts any active tick and awaits its complete ledger/job/
+occurrence finalization before closing the private database or releasing the
+lock. A cancelled dispatched attempt may still be charged. No missed or
+uncertain occurrence is automatically replayed; the existing explicit
+recovery and new approval rules remain in force. Disabling operator opt-in
+on the next startup stops all background ticks.
+
+Tests exercise the actual local HTTP page/management routes, fake clock and
+timers, synthetic approved Git/SQLite runtime, mocked Researcher provider,
+default-off behavior, opted-in due execution, pause, shutdown abort and
+await, restart persistence and uncertain claim recovery. No live provider,
+automatic deployment or real browser visual inspection was performed.

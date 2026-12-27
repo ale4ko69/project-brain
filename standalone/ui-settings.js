@@ -24,8 +24,8 @@
   field(card,"allowHttpLoopback").checked=settings.allowHttpLoopback===true;
   for(const key of ["perDeployment","perPrincipal","maxInputTokens","maxOutputTokens","maxDailyTokens"])field(card,key).value=String(settings.budget[key]);
   card.element.querySelector(".workload-state").textContent=card.enabled?
-   (data.credentialConfigured?"Configuration saved; local credential present.":"Configuration saved; local credential missing or invalid.")+(data.runtimeEnabled?(card.role==="chat"?" Chat ready for complete grounded responses.":" Researcher ready for explicit manual file jobs.")+(Number.isSafeInteger(data.remainingRequests)?" "+(data.tokenBudgetAvailable===false?0:data.remainingRequests)+" effective requests remaining today.":""):" Runtime unavailable.")+" No external verification.":
-   "Configuration disabled. Runtime disabled; no external verification.";
+   (data.credentialConfigured?"Configuration saved; local credential present.":"Configuration saved; local credential missing or invalid.")+(data.runtimeEnabled?(card.role==="chat"?" Chat ready for complete grounded responses.":" Researcher ready for explicit manual file jobs.")+(Number.isSafeInteger(data.remainingRequests)?" "+(data.tokenBudgetAvailable===false?0:data.remainingRequests)+" effective requests remaining today.":""):" Runtime unavailable.")+" No external verification."+(card.role==="researcher"?" Scheduled worker: "+(data.scheduleWorkerEnabled?data.scheduleWorkerState:"disabled by operator")+".":""):
+   "Configuration disabled. Runtime disabled; no external verification."+(card.role==="researcher"?" Scheduled worker: "+(data.scheduleWorkerEnabled?data.scheduleWorkerState:"disabled by operator")+".":"");
   card.save.disabled=false;card.disable.disabled=!card.enabled;credentialHint(card);
  }
  function payload(card){

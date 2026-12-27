@@ -1,7 +1,7 @@
 "use strict";
 (()=>{
  const $=id=>document.getElementById(id),status=$("researchStatus"),jobs=$("researchJobs"),approve=$("researchApproveRun");
- let csrf=null,data=null,poll=null,refreshing=false,runPending=false,requestGeneration=0;
+ let csrf=null,data=null,poll=null,refreshing=false,runPending=false,requestGeneration=0,scheduleBusy=false;
  const text=(id,value)=>{$(id).textContent=String(value??"Unavailable");};
  async function post(route,body={}){
   const r=await fetch(route,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(body)});
@@ -18,12 +18,13 @@
   const select=$("researchFile");select.replaceChildren();
   for(const file of matches.slice(0,100)){const option=document.createElement("sl-option");option.value=file;option.textContent=file;select.append(option);}
   select.value=matches.slice(0,100).includes(selected)?selected:"";
+  if(select.value!==selected)$("scheduleCostApproval").checked=false;
   text("researchFileCount",matches.length+" matching indexed files"+(matches.length>100?" · showing first 100; refine your filter":""));
-  $("researchEnqueue").disabled=!csrf||!data?.source?.ready||!matches.length;
+  $("researchEnqueue").disabled=!csrf||!data?.source?.ready||!matches.length;renderScheduleControls();
  }
  function schedulePoll(){
   clearTimeout(poll);poll=null;
-  if(csrf&&(runPending||data?.jobs.some(j=>j.state==="running")))poll=setTimeout(()=>void refresh(false),1500);
+  if(csrf&&(runPending||data?.jobs.some(j=>j.state==="running")||data?.scheduling?.worker?.enabled))poll=setTimeout(()=>void refresh(false),runPending||data?.jobs.some(j=>j.state==="running")?1500:5000);
  }
  async function requestAction(name,body){
   try{const res=await endpoint(name,body);status.textContent=res.job?"Job "+res.job.state+".":name==="recover"?"Marked "+res.recovered+" interrupted job(s). No automatic retries.":"Updated.";await refresh(false);return res;}
@@ -37,9 +38,10 @@
    const heading=document.createElement("h4");heading.textContent=job.path;card.append(heading);
    const state=document.createElement("p");state.textContent=job.state+" · "+job.stage+(job.reason?" · "+job.reason:"");card.append(state);
    const revision=document.createElement("p");revision.textContent="Revision: "+job.ref;card.append(revision);
+   if(job.scheduleId){const linked=document.createElement("p");linked.textContent="Scheduled occurrence: "+job.occurrenceId;card.append(linked);}
    const actions=document.createElement("div");actions.className="local-actions";
    if(job.state==="queued"){
-    actions.append(action("Run",async()=>{
+    if(!job.scheduleId)actions.append(action("Run",async()=>{
      if(!approve.checked||runPending||!csrf)return;runPending=true;approve.checked=false;renderJobs();schedulePoll();
      await requestAction("run",{id:job.id,approved:true});runPending=false;await refresh(false);
     },!csrf||running||!approve.checked||!data.capability.available||data.capability.remainingRequests<=0||!data.capability.tokenBudgetAvailable||!data.capability.concurrencyAvailable||job.ref!==data.source.ref));
@@ -48,7 +50,47 @@
    else if(job.state==="complete")actions.append(action("View note",()=>void openNote(job.id),!csrf||job.ref!==data.source.ref||!data.source.ready));
    card.append(actions);jobs.append(card);
   }
-  $("researchRecover").disabled=!csrf||!$("researchStopped").checked||runPending||!data?.jobs.some(j=>j.state==="running");
+  $("researchRecover").disabled=!csrf||!$("researchStopped").checked||runPending||!data?.jobs.some(j=>j.state==="running"&&!j.scheduleId);
+ }
+ function renderScheduleControls(){
+  const file=$("researchFile").value,ready=!!csrf&&!!data?.source.ready&&data?.capability.available===true;
+  text("scheduleSelected",file&&data?.source.ref?file+" · "+data.source.ref:"Select an indexed file above.");
+  $("scheduleApprove").disabled=!ready||!file||!$("scheduleCostApproval").checked||scheduleBusy;
+  $("scheduleRecover").disabled=!csrf||scheduleBusy||!$("scheduleStopped").checked||data?.scheduling?.worker?.state==="running"||!data?.scheduling?.runs.some(r=>r.state==="running");
+ }
+ function renderSchedules(){
+  const state=data?.scheduling,worker=state?.worker;
+  text("scheduleWorkerStatus",worker?.enabled?"Operator opted in · "+worker.state+(worker.lastTick?" · last check: "+worker.lastTick:""):"Worker disabled by operator. No scheduled model requests will run.");
+  const list=$("scheduleList"),runs=$("scheduleRuns");list.replaceChildren();runs.replaceChildren();
+  if(!state?.schedules.length){const p=document.createElement("p");p.textContent="No schedules approved.";list.append(p);}
+  for(const item of state?.schedules||[]){
+   const card=document.createElement("section");card.className="local-workload";
+   const h=document.createElement("h4");h.textContent=item.path;card.append(h);
+   const details=document.createElement("p");details.textContent=item.state+" · every "+item.intervalMinutes+" minutes · "+item.remainingOccurrences+" occurrences remaining"+(item.reason?" · "+item.reason:"");card.append(details);
+   const revision=document.createElement("p");revision.textContent="Revision: "+item.ref+" · "+item.provider+" / "+item.model;card.append(revision);
+   const due=document.createElement("p");due.textContent="Next due: "+new Date(item.nextDueAt).toLocaleString();card.append(due);
+   if(item.state==="active")card.append(action("Pause schedule",()=>void scheduleAction("schedule-pause",{id:item.id,version:item.version}),!csrf||scheduleBusy));
+   list.append(card);
+  }
+  if(!state?.runs.length){const p=document.createElement("p");p.textContent="No scheduled occurrences yet.";runs.append(p);}
+  for(const item of state?.runs||[]){
+   const card=document.createElement("section");card.className="local-workload";
+   const h=document.createElement("h4");h.textContent=item.state;card.append(h);
+   const details=document.createElement("p");details.textContent=new Date(item.dueAt).toLocaleString()+" · "+item.occurrences+" occurrence(s)"+(item.reason?" · "+item.reason:"");card.append(details);
+   if(item.jobId){const linked=document.createElement("p");linked.textContent="Research job: "+item.jobId;card.append(linked);}
+   if(item.state==="complete"&&item.jobId)card.append(action("View note",()=>void openNote(item.jobId),!csrf));
+   runs.append(card);
+  }
+  renderScheduleControls();
+ }
+ async function scheduleAction(name,body){
+  if(!csrf||scheduleBusy)return;scheduleBusy=true;renderScheduleControls();
+  try{
+   const result=await endpoint(name,body);
+   text("scheduleStatus",name==="schedule-approve"?"Schedule approved. No model request was sent.":name==="schedule-pause"?"Schedule paused. No future occurrence will be dispatched.":"Recovered "+result.recovered+" interrupted occurrence(s); no retries.");
+   await refresh(false);
+  }catch(error){text("scheduleStatus",error.message);}
+  finally{scheduleBusy=false;renderSchedules();}
  }
  async function openNote(id){
   hideNote();try{
@@ -64,13 +106,13 @@
   if(!csrf||refreshing)return;refreshing=true;const generation=++requestGeneration;
   try{
    const next=await endpoint("status",{});if(generation!==requestGeneration)return;
-   const changed=!data||data.source.ref!==next.source.ref||data.source.ready!==next.source.ready;data=next;
+   const changed=!data||data.source.ref!==next.source.ref||data.source.ready!==next.source.ready;if(changed)$("scheduleCostApproval").checked=false;data=next;
    text("researchSource",data.source.slug);text("researchRef",data.source.ref);
    text("researchProvider",data.capability.available?data.capability.provider+" / "+data.capability.model:"Not configured or unavailable");
    text("researchBudget",data.capability.available?(data.capability.tokenBudgetAvailable?data.capability.remainingRequests:0)+" requests remaining in configured budget":"Unavailable");
-   if(changed||initial)renderFiles();renderJobs();$("researchRefresh").disabled=false;
+   if(changed||initial)renderFiles();renderJobs();renderSchedules();$("researchRefresh").disabled=false;
    if(initial)status.textContent="Researcher loaded. No model call was performed.";
-  }catch(error){status.textContent=error.message;renderJobs();}
+  }catch(error){status.textContent=error.message;renderJobs();renderSchedules();}
   finally{refreshing=false;schedulePoll();}
  }
  $("researchQueueForm").addEventListener("submit",async e=>{
@@ -81,6 +123,17 @@
  approve.addEventListener("sl-change",renderJobs);$("researchStopped").addEventListener("sl-change",renderJobs);
  $("researchRecover").addEventListener("click",async()=>{if(!$("researchStopped").checked||runPending)return;$("researchStopped").checked=false;await requestAction("recover",{previousWorkerStopped:true});renderJobs();});
  $("researchCloseNote").addEventListener("click",hideNote);
+ function resetScheduleConsent(){$("scheduleCostApproval").checked=false;renderScheduleControls();}
+ $("researchFile").addEventListener("sl-change",resetScheduleConsent);
+ $("scheduleInterval").addEventListener("sl-input",resetScheduleConsent);$("scheduleOccurrences").addEventListener("sl-input",resetScheduleConsent);
+ $("scheduleCostApproval").addEventListener("sl-change",renderScheduleControls);$("scheduleStopped").addEventListener("sl-change",renderScheduleControls);
+ $("scheduleApproveForm").addEventListener("submit",e=>{
+  e.preventDefault();if(!csrf||!data?.source.ready||!$("researchFile").value||!$("scheduleCostApproval").checked)return;
+  const intervalMinutes=Number($("scheduleInterval").value),maxOccurrences=Number($("scheduleOccurrences").value);
+  if(!Number.isSafeInteger(intervalMinutes)||intervalMinutes<60||intervalMinutes>10080||!Number.isSafeInteger(maxOccurrences)||maxOccurrences<1||maxOccurrences>100||intervalMinutes*maxOccurrences>129600){text("scheduleStatus","Choose a finite schedule within 90 days, 60–10,080 minutes and 1–100 occurrences.");return;}
+  $("scheduleCostApproval").checked=false;void scheduleAction("schedule-approve",{path:$("researchFile").value,ref:data.source.ref,intervalMinutes,maxOccurrences,approved:true});
+ });
+ $("scheduleRecover").addEventListener("click",()=>{if($("scheduleStopped").checked){$("scheduleStopped").checked=false;void scheduleAction("schedule-recover",{previousWorkerStopped:true});}});
  async function bootstrap(){
   try{
    await Promise.all(["sl-input","sl-select","sl-option","sl-checkbox","sl-button"].map(n=>customElements.whenDefined(n)));
