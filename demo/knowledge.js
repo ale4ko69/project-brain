@@ -35,14 +35,15 @@ function prepareSnapshot(slug,files,ref){
  const pages=files.map(f=>({path:slug+"/"+f.relativePath,title:f.relativePath,category:slug,teams:",demo,",content:"Source ref: "+ref+"\nSHA256: "+f.hash+"\n\n"+f.content}));
  return {pages,nodes,edges};
 }
-function createKnowledge(db,{vectorAdapter}={}){
+function createKnowledge(db,{vectorAdapter,vectorDisabled=false}={}){
+ if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter)throw Error("Invalid vector configuration");
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
  const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db);
  function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
  async function index(slug,files,ref){
   const snapshot=prepareSnapshot(slug,files,ref);
-  if(!vectorAdapter)throw Error("Private Chroma adapter required");
-  return checkpoint.reconcile({slug,ref,snapshot:[snapshot],stores:{
+  if(!vectorAdapter&&!vectorDisabled)throw Error("Private Chroma adapter required");
+  return checkpoint.reconcile({slug,ref,snapshot:[snapshot],vectorDisabled,stores:{
    wiki:async()=>{updateWikiIndex(db,slug,snapshot.pages,{complete:true});return {ref,complete:true};},
    graph:async()=>{
     db.exec("BEGIN IMMEDIATE");
@@ -53,7 +54,7 @@ function createKnowledge(db,{vectorAdapter}={}){
      db.exec("COMMIT");return {ref,complete:true};
     }catch(e){db.exec("ROLLBACK");throw e;}
    },
-   vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}
+   ...(vectorDisabled?{}:{vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}})
   }});
  }
  async function search(slug,question,{authorized=()=>true,signal=null}={}){
@@ -61,7 +62,7 @@ function createKnowledge(db,{vectorAdapter}={}){
   const unavailable=()=>({status:"unavailable",citations:[],graph:[],answer:null});
   const before=scope(slug);if(signal?.aborted||!before.permittedSourceSlugs.length||!await authorized()||signal?.aborted)return unavailable();
   const rows=retrieveAuthorizedWiki(db,question,before,{limit:8,maxBytes:65536}).filter(r=>body(r,revision)!==null);
-  let hits=[],vectorStatus="ready";try{hits=await vectorAdapter.search(slug,question,revision,{signal});}catch{vectorStatus="unavailable";}
+  let hits=[],vectorStatus=vectorDisabled?"unavailable":"ready";if(!vectorDisabled)try{hits=await vectorAdapter.search(slug,question,revision,{signal});}catch{vectorStatus="unavailable";}
   const final=scope(slug);if(signal?.aborted||!final.permittedSourceSlugs.length||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
   const cache=new Map();const read=p=>{if(typeof p!=="string"||!final.canReadPath(p)||!p.startsWith(slug+"/"))return null;if(cache.has(p))return cache.get(p);const row=db.prepare("SELECT path,title,content,teams FROM wiki_search WHERE path=?").get(p);const usable=row&&final.canReadWikiRow(row)&&body(row,revision)!==null?row:null;cache.set(p,usable);return usable;};
   const candidates=new Map(),lists={fts:[],vector:[],graph:[]};
@@ -83,7 +84,7 @@ function createKnowledge(db,{vectorAdapter}={}){
   let graph=[];if(gs.status==="ready")graph=graphSearch.edgesForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p)));
   const graphContext={symbols:citations.filter(c=>c.symbol).slice(0,6).map(c=>({path:c.path,...c.symbol})),relations:graph.slice(0,8)};
   if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
-  return {status:"retrieval-only",answer:null,citations,graph,graphContext,retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorAdapter.mode||"injected"};
+  return {status:"retrieval-only",answer:null,citations,graph,graphContext,retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorDisabled?"disabled (FTS and graph only)":vectorAdapter.mode||"injected"};
  }
  function readIndexedFile(slug,requestedPath,ref){
   const state=checkpoint.get(slug);

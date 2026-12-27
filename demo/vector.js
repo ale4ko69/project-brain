@@ -3,7 +3,8 @@ const {lexicalVector}=require("./knowledge");
 const {createHash}=require("node:crypto");
 const {splitEmbeddingChunks}=require("./semantic");
 function assertVectorBudget(count,semantic){if(!Number.isSafeInteger(count)||count<0||count>(semantic?2600:2000))throw Error("Demo vector chunk budget exceeded");}
-function createPrivateChroma(base,{request=fetch,embedding=null}={}){
+function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}={}){
+ if(namespace!==null&&(typeof namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(namespace)))throw Error("Invalid vector namespace");
  const url=new URL(base);
  if(url.protocol!=="http:"||!["127.0.0.1","localhost","[::1]"].includes(url.hostname)||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw Error("Chroma must be explicit VM loopback HTTP");
  const prefix="/api/v2/tenants/default_tenant/databases/default_database/collections";
@@ -14,7 +15,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null}={}){
   if(!res.ok)throw Error("Private Chroma request failed: "+res.status);
   const text=await res.text();if(signal?.aborted)throw Error("Knowledge retrieval cancelled");return text?JSON.parse(text):null;
  }
- function name(slug){if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))throw Error("Invalid slug");return (embedding?"ai-brain-bge-":"ai-brain-demo-")+slug;}
+ function name(slug){if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))throw Error("Invalid slug");return (namespace?namespace+"-":embedding?"ai-brain-bge-":"ai-brain-demo-")+slug;}
  async function collection(slug,signal=null){return call("GET",prefix+"/"+encodeURIComponent(name(slug)),undefined,true,signal); }
  function location(col){if(!col||typeof col.id!=="string"||!col.id)throw Error("Invalid Chroma collection");return prefix+"/"+encodeURIComponent(col.id);}
  async function replace(slug,ref,pages){

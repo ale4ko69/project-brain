@@ -17,3 +17,5 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [MCP component and tested setup](../mcp/README.md)
 - [Knowledge HTTP API contract and tested setup](../api/README.md)
 - [JavaScript SDK and tested setup](../sdk/README.md)
+
+- [Initial standalone workspace setup](../standalone/README.md)

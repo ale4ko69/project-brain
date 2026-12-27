@@ -169,3 +169,11 @@
 
 !/shared/local-owner-password.js
 !/tests/local-owner-password.test.js
+
+!/standalone/
+!/standalone/index.js
+!/standalone/ui.js
+!/standalone/ui-login.js
+!/standalone/ui-login.html
+!/standalone/README.md
+!/tests/standalone.test.js

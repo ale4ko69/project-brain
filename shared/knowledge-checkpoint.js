@@ -9,9 +9,10 @@ function createKnowledgeCheckpoint(db){
  const slugValid=s=>typeof s==="string"&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s);
  function get(slug){if(!slugValid(slug))throw new Error("Invalid source slug");return db.prepare("SELECT slug,ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(slug)||null;}
  function readySources(sources){return sources.map(src=>({...src,enabled:src.enabled===true&&get(src.slug)?.state==="ready"}));}
- async function reconcile({slug,ref,snapshot,stores}){
-  if(!slugValid(slug)||typeof ref!=="string"||!(/^[a-f0-9]{40,64}$/).test(ref)||!Array.isArray(snapshot)||!stores||["wiki","graph","vector"].some(k=>typeof stores[k]!=="function"))
-   throw new Error("Explicit full source snapshot and all three store adapters required");
+ async function reconcile({slug,ref,snapshot,stores,vectorDisabled=false}){
+  const required=vectorDisabled===true?["wiki","graph"]:["wiki","graph","vector"];
+  if(!slugValid(slug)||typeof ref!=="string"||!(/^[a-f0-9]{40,64}$/).test(ref)||!Array.isArray(snapshot)||!stores||typeof vectorDisabled!=="boolean"||required.some(k=>typeof stores[k]!=="function")||vectorDisabled&&stores.vector!==undefined)
+   throw new Error("Explicit full source snapshot and required store adapters required");
   const lease=randomUUID();
   db.exec("BEGIN IMMEDIATE");
   try{
@@ -21,7 +22,7 @@ function createKnowledgeCheckpoint(db){
   }catch(e){db.exec("ROLLBACK");throw e;}
   const mark=state=>db.prepare("UPDATE local_knowledge_checkpoint SET state=? WHERE slug=? AND lease=? AND state='pending'").run(state,slug,lease);
   try{
-   for(const key of ["wiki","graph","vector"]){
+   for(const key of required){
     const result=await stores[key]({slug,ref,snapshot});
     if(!result||result.ref!==ref||result.complete!==true)throw new Error("Incomplete "+key+" checkpoint");
    }
