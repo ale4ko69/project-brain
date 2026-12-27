@@ -251,3 +251,6 @@
 
 !/standalone/vector-runtime.js
 !/tests/local-semantic.test.js
+
+!/standalone/local-researcher.js
+!/tests/local-researcher.test.js

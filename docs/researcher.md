@@ -5,3 +5,70 @@ The working demonstration contains a manually indexed, approved repository snaps
 The Researcher uses independent role settings and a bounded budget. A limited manually authorized analysis path exists; background scanning is disabled. Planned work includes Git and document-folder onboarding, explicit ref selection, verified source access, incremental changed/deleted/renamed-file indexing, durable scheduling/queues and cycle tracking, transactional publish and rollback. Structured Wiki page generation and separate indexing/quality analysis are planned, not live.
 
 **Verified source loader:** the shared internal loader accepts only an explicitly approved local Git checkout, stable source ID, full commit and origin policy (or an explicit local-only approval). It uses the committed file objects rather than reading ignored/untracked file contents, validates a clean checkout, filters paths and credential patterns, and rejects incomplete or over-budget scans. This content filter is not a substitute for review or a comprehensive secret scanner. The hosted demonstration still requires its fixed approved origin and source ID. The generic loader does not by itself provide source registration, multi-source UI, arbitrary folder ingestion, or a self-hosted installer.
+
+## Self-hosted manual Researcher jobs (runtime foundation)
+
+The original hosted manual Researcher/enrichment implementation is a separate
+Fabric-specific path. The local workspace now has a generic bounded internal
+`createLocalResearcher({db, auth, knowledge, source, workloads, sourceAllowed})`
+runtime for the current approved indexed source, not an automatic scanner or
+a scheduled paid workload. It is intended to run only inside the exclusively
+locked standalone workspace. No code executes on the source checkout.
+
+The trusted caller supplies the private workspace SQLite database, exact
+approved source descriptor and indexed knowledge, the local owner auth
+adapter and existing independent local workload settings. The server-owned
+sourceAllowed callback must return true for the live verified owner and this
+exact source; false or unavailable fails closed. The public HTTP integration
+must enforce the existing local socket, Host, Origin, password session and
+CSRF rules, and construct authInput from the session cookie and CSRF header,
+not a supplied identity. The runner requires a password-authenticated owner,
+not an OTP or temporary bootstrap session.
+
+Internal operations:
+
+- enqueue(authInput, {path, ref, approved:true}): validate the exact indexed
+  file/revision and fingerprint, create a durable queued job. No provider
+  configuration detection or call is triggered by enqueue.
+- run(authInput, {id, approved:true, signal}): explicitly start one queued
+  file job. The source revision must be current; one active job is permitted
+  per workspace/source. Stages are validating, retrieving, analyzing,
+  validating-result, and complete/failure/cancelled. The fixed report prompt
+  requests a concise grounded note from a bounded excerpt, explicitly
+  acknowledging omissions. The independent Researcher budget and durable
+  workload ledger reserve and charge each attempt; no Chat credential,
+  second provider, implicit retry or silent retrieval fallback.
+- list(authInput) and get(authInput,id): bounded recent job/status projections
+  without raw credential or provider error text.
+- artifact(authInput,id): read the complete separately stored generated note
+  only while the exact approved source revision and file fingerprint remain
+  current. Notes are untrusted text, not HTML or instructions. The caller
+  must render safely. These are not original source files or verified wiki
+  facts; they are not automatically injected into source indexes/RAG.
+- cancel(authInput,id): cancel a queued or running job; active work is aborted
+  where possible, and its result cannot publish. A model attempt already
+  dispatched may still be charged.
+- recoverInterrupted(authInput,{previousWorkerStopped:true}): explicit
+  recovery only after the operator confirms the previous worker stopped
+  and the caller holds the exclusive workspace lock. Marks durable running
+  jobs interrupted; no automatic resend or replay. Already queued items
+  remain queued and must be explicitly started, cancelled or reviewed.
+
+Jobs and notes persist in separate private SQLite tables. Successful note
+insertion and job completion are one transaction, leaving original wiki/FTS,
+graph and vector snapshots untouched. The existing ledger accounts for
+provider attempts independently and can recover proven dead-process
+reservations; if note persistence fails after provider completion, the
+attempt remains charged. There is no partial note on quota, failed provider,
+invalid citation, source change, credential/model update, cancellation or
+authorization revocation. Queue admission is bounded to 20 pending jobs and
+1,000 total jobs per workspace/source, with 100 recent visible; later
+retention/archival and persistent multi-worker scheduling require explicit
+design.
+
+This foundation has been tested against real synthetic local Git snapshots,
+SQLite storage, owner password sessions, and mocked external provider
+responses. No actual model was called. Standalone HTTP and Researcher UI,
+durable multi-file batches, scheduling, pause/resume, historical-revision
+artifact export, and integration with a separate validated research wiki
+remain follow-up work. The hosted demo behavior is unchanged.
