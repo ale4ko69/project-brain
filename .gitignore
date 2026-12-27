@@ -246,3 +246,5 @@
 
 !/mcp/local-stdio.js
 !/mcp/test/local-stdio.test.js
+
+!/demo/retrieval-admission.js

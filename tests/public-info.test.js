@@ -24,6 +24,18 @@ test("release identity is artifact-backed and fails closed on changed content", 
   assert.deepEqual(info.identity,{version,revision:stage.commit});
   assert.match(info.renderShell(placeholder),/aaaaaaaaaaaa/);
   assert(!info.route("/about").body.includes("PRIVATE"));
+  // A demo release must additionally attest its executable admission policy.
+  stage.profile="demo";stage.branch="demo";
+  fs.writeFileSync(path.join(root,"stage.json"),JSON.stringify(stage));
+  assert.deepEqual(createPublicInfo(root).identity,{version,revision:null});
+  const relative="demo/retrieval-admission.js",content=fs.readFileSync(path.join(project,relative));
+  fs.writeFileSync(path.join(root,relative),content);
+  stage.files.push({path:relative,bytes:content.length,sha256:createHash("sha256").update(content).digest("hex")});
+  fs.writeFileSync(path.join(root,"stage.json"),JSON.stringify(stage));
+  assert.deepEqual(createPublicInfo(root).identity,{version,revision:stage.commit});
+  fs.appendFileSync(path.join(root,relative),"tampered");
+  assert.deepEqual(createPublicInfo(root).identity,{version,revision:null});
+  fs.writeFileSync(path.join(root,relative),content);
   fs.appendFileSync(path.join(root,"demo/ui-login.html"),"tampered");
   assert.deepEqual(createPublicInfo(root).identity,{version,revision:null});
 });

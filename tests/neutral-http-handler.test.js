@@ -6,10 +6,36 @@ test("standalone imports the neutral handler without loading hosted startup and 
  assert.equal(child.status,0,child.stderr);
  const loaded=JSON.parse(child.stdout);
  assert(loaded.includes("runtime/http-handler.js"));
- for(const hosted of ["demo/index.js","demo/config-env.js","demo/auth-adapter.js","demo/invitations.js","demo/source-policy.js","demo/scanner.js","demo/guest-observability.js","demo/admin-observability.js","demo/notifications.js","demo/provider-settings.js","demo/chat.js","demo/researcher.js","demo/researcher-enrichment.js"]){
+ for(const hosted of ["demo/index.js","demo/retrieval-admission.js","demo/config-env.js","demo/auth-adapter.js","demo/invitations.js","demo/source-policy.js","demo/scanner.js","demo/guest-observability.js","demo/admin-observability.js","demo/notifications.js","demo/provider-settings.js","demo/chat.js","demo/researcher.js","demo/researcher-enrichment.js"]){
   assert(!loaded.includes(hosted),"Unexpected hosted dependency: "+hosted);
  }
 });
-test("hosted legacy entrypoint re-exports the exact shared handler",()=>{
- assert.strictEqual(require("../demo").createHandler,require("../runtime/http-handler").createHandler);
+test("neutral handler requires an explicit safe source and profile-specific admission",()=>{
+ const {createHandler}=require("../runtime/http-handler"),auth={method:"email-otp"};
+ assert.throws(()=>createHandler({auth,knowledge:{}}),/profile and approved source/);
+ assert.throws(()=>createHandler({profile:"hosted",sourceSlug:"../outside",retrievalAdmission:{},auth,knowledge:{}}),/profile and approved source/);
+ assert.throws(()=>createHandler({profile:"hosted",sourceSlug:"example",retrievalAdmission:null,auth,knowledge:{}}),/profile-specific admission/);
+ assert.throws(()=>createHandler({profile:"local",sourceSlug:"example",retrievalAdmission:{admit:()=>true,retryAfterSeconds:()=>1},auth,knowledge:{}}),/profile-specific admission/);
+ const fs=require("node:fs");
+ assert(!fs.readFileSync(path.join(root,"runtime/http-handler.js"),"utf8").includes("ai-agent-fabric"));
+});
+test("hosted wrapper owns fixed approved source and admission even with override options",async()=>{
+ const {createHandler}=require("../demo"),seen=[];
+ const handler=createHandler({profile:"local",sourceSlug:"arbitrary",retrievalAdmission:null,auth:{authenticate:async()=>({verified:true,role:"admin",subject:"fixture"})},knowledge:{search:async(slug)=>{seen.push(slug);return {status:"retrieval-only",citations:[]};}}});
+ const ask=async()=>{
+  let status;
+  await handler({method:"POST",url:"/search",headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield JSON.stringify({question:"Question",mode:"retrieval"});}},{setHeader(){},writeHead(code){status=code;},end(){}});
+  return status;
+ };
+ for(let i=0;i<10;i++)assert.equal(await ask(),200);
+ assert.equal(await ask(),429);
+ assert.deepEqual(seen,Array(10).fill("ai-agent-fabric"));
+});
+test("hosted admission keeps separate subject/project caps and reset/retry behavior",()=>{
+ const {createHostedRetrievalAdmission}=require("../demo/retrieval-admission");let now=100000;
+ const admission=createHostedRetrievalAdmission({clock:()=>now});
+ for(const subject of ["one","two"])for(let i=0;i<10;i++)assert(admission.admit(subject));
+ assert(!admission.admit("one"));assert(!admission.admit("three"));assert.equal(admission.retryAfterSeconds(),60);
+ now+=59001;assert.equal(admission.retryAfterSeconds(),1);assert(!admission.admit("three"));
+ now+=999;assert(admission.admit("three"));now-=1;assert(admission.admit("one"));
 });
