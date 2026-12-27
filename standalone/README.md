@@ -51,13 +51,79 @@ For advanced operators the lower-level command `node standalone/index.js init <n
 ```
 
 ## Vector search
-The explicit `disabled` setting uses actual SQLite FTS5 and CodeGraph; vector status is reported unavailable. It is not semantic or hybrid vector retrieval. For optional lexical vector search, separately provision a **dedicated private local Chroma v2 service** and change the configuration in a newly initialized workspace:
+
+The interactive installer defaults to `vector: { "mode": "disabled" }`: actual SQLite FTS5 and CodeGraph, with vector search explicitly unavailable. There is no implicit model download or vector fallback.
+
+For optional lexical vectors, provision a dedicated local Chroma v2 service and choose this setting in a **newly initialized** workspace:
 
 ```json
 "vector": { "mode": "lexical-chroma", "url": "http://127.0.0.1:8000/" }
 ```
 
-This mode uses lexical hashed vectors, not semantic embeddings, and creates a runtime-specific collection namespace. Chroma must be listening on the specified exact loopback port; failed indexing refuses startup. Do not connect to someone else's service or an existing shared Chroma instance. True semantic/BGE retrieval is not yet supported by this initial standalone entrypoint.
+Lexical hash vectors are not semantic embeddings.
+
+### Optional local semantic BGE
+
+Semantic mode combines real FTS5 and CodeGraph with BGE embedding vectors stored in Chroma. Configure it deliberately on the same private POSIX host/VM; no hosted service or paid API is needed.
+
+1. Provision a dedicated Chroma server with the v2 collection API (`/api/v2/tenants/default_tenant/databases/default_database/collections`). Use a verified Chroma release and its own private empty data directory, never a shared development or demo database. For an already installed Chroma CLI that supports this syntax, start it locally:
+
+   ```sh
+   chroma run --path /absolute/private/chroma-data --host 127.0.0.1 --port 8000
+   ```
+
+   The independent Chroma service is not automatically installed or fetched by Project Brain. The exact external installation package/OS support must be validated by the operator.
+
+2. Install the repository's explicitly declared optional `@huggingface/transformers` dependency (version 3.8.1) in the trusted Project Brain checkout if not already available. This is a separate opt-in dependency installation, not part of retrieval-only setup. The root package does not currently lock all transitive dependencies:
+
+   ```sh
+   npm install --include=optional --no-save --package-lock=false
+   ```
+
+3. Obtain and independently verify the approved local quantized model artifacts for the exact model ID `Xenova/bge-small-en-v1.5` (English-oriented BGE-small, 384 dimensions). Specify a private absolute root with the model layout:
+
+   ```text
+   /absolute/private/approved-models/
+     Xenova/bge-small-en-v1.5/
+       config.json
+       tokenizer.json
+       tokenizer_config.json
+       onnx/model_quantized.onnx
+   ```
+
+   Include any other model/tokenizer assets required by the pinned Transformers.js package. The operator must verify the artifact revision and checksums separately; the runtime validates the declared model and actual embedding dimensions/norm, not the model's cryptographic provenance.
+
+4. Launch the existing CPU-only embedding worker in a separate terminal. It listens on exact IPv4 loopback port 8092 and forbids remote model fetching:
+
+   ```sh
+   EMBEDDING_MODEL_DIR=/absolute/private/approved-models npm run embedding
+   ```
+
+   Its `/health` response must identify the exact BGE model, `dims: 384` and `ready: true`. Neither service may use the workspace HTTP port.
+
+5. Initialize a new private runtime using the lower-level `node standalone/index.js init <new-private-runtime-dir>` command, create the private JSON config from the example above with the exact approved source and replace `vector` with:
+
+   ```json
+   "vector": {
+     "mode": "semantic-bge",
+     "url": "http://127.0.0.1:8000/",
+     "embeddingUrl": "http://127.0.0.1:8092/"
+   }
+   ```
+
+   Then launch with `npm run start:local -- /absolute/private/workspace-config.json`. The first-run key still requires password setup. Start indexing only after the verified BGE worker and Chroma service are ready. A failed semantic index refuses startup; it does not switch to lexical vectors.
+
+Local semantic collections are immutable per source revision, under a private runtime namespace independent of demo collections. The versioned name is the namespace followed by `-v-` and the first 32 hexadecimal characters of SHA256 of the source slug, a NUL byte and the full commit ref. The complete slug and commit are checked in metadata as well. The runtime checks source slug, exact commit, model, 384 dimensions, 1200-character chunks with 1000-character stride, snapshot digest, count, completion state and namespace before querying. A new revision uses a separately created collection marked `building`. Only after its count, dimensions and metadata are verified is the candidate marked `complete` with the [Chroma v2 collection metadata update](https://api.trychroma.com/docs/) and re-verified. The same completed revision is reused without embedding or rewriting it. Older completed revisions are retained; the local semantic adapter never deletes collections automatically. Changing vector mode or service URLs requires a new private runtime. Query embeddings use the model's retrieval instruction; index embeddings do not. The configured chunk cap is 2600, batches are limited to four, and failed or partial indexing never publishes a ready source. During normal search, a vector service failure is reported as unavailable; FTS and CodeGraph can still supply evidence without lexical-vector substitution.
+
+### Semantic recovery and prior revisions
+
+If a new index fails, the previous complete semantic vector collection stays untouched, but the current SQLite/wiki/CodeGraph checkpoint can be pending or failed. This is **not** an automatic rollback or an automatic guarantee that the old revision is immediately searchable. The current checkpoint must authorize the exact revision; an old collection is never substituted for a newly configured revision.
+
+If a candidate is still `building`, has an incorrect count, or has incompatible metadata, a restart refuses to overwrite or delete it. Before any manual recovery, stop the workspace and preserve the private runtime database and dedicated Chroma data directory. Use only the verified operator tooling of the local Chroma instance to inspect the exact revision-bound collection name and metadata (namespace, source slug, ref, snapshot digest, expected count and state). Remove only a **positively identified incomplete candidate** after backup and explicit operator approval; never delete a previous complete collection or an incompatible collection whose ownership is uncertain. Automatic cleanup and transactional SQLite/wiki/graph rollback are not implemented. If ownership or index recovery is uncertain, use separate new private runtime/storage and keep the existing data intact for review.
+
+To deliberately restore search on the previous approved commit, stop the workspace, check out that exact clean Git commit and restore its explicit pinned config, then start again. This rebuilds the SQLite/wiki/graph snapshot from that approved commit and reuses the matching complete semantic vector collection. It does not expose stale citations from a different revision. An interrupted process may also leave the runtime lock or pending checkpoint; follow the general recovery precautions below.
+
+Project Settings reports observed vector service/index health and the expected model/dimension/count without revealing service addresses. A ready protocol status does not prove semantic answer quality. The actual external BGE/Chroma installation remains a separate local validation: automated coverage runs real HTTP protocol fixtures with synthetic vectors, not a live model or Chroma executable.
 
 ## Project Settings
 
@@ -83,7 +149,7 @@ To change the local owner password, enter the current password, choose and confi
 - Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.
 
 ## Verification
-Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. The Chroma fixture does not prove a live external Chroma installation.
+Run `node --test tests/standalone.test.js` after verifying the pinned browser assets. This suite starts the actual loopback application with fresh synthetic Git and SQLite data. It exercises owner sign-in, CSRF, source/path isolation, FTS and CodeGraph, citation view, restart history, and explicit Chroma API contract through an injected test transport. Run `node --test tests/local-semantic.test.js` for actual loopback HTTP fixture tests covering the strict BGE/Chroma contracts, hybrid fusion, failures and independent namespaces. These fixtures do not prove a live external Chroma installation or BGE inference.
 
 ## Optional read-only integrations
 
