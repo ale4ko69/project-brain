@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),
 const {inside}=require("../shared/project-layout");
 const {validateLocalSource,loadPinnedLocalSource,workspaceBindingIdentity,sourceKind}=require("./local-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
-const {createKnowledge}=require("../runtime/knowledge"),{createDemoHistory}=require("../runtime/history"),{createDemoProfiles}=require("../runtime/profiles"),{createHandler}=require("../runtime/http-handler");
+const {createKnowledge}=require("../runtime/knowledge"),{createDemoProfiles}=require("../runtime/profiles"),{createHandler}=require("../runtime/http-handler");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
 const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");
@@ -14,6 +14,7 @@ const {createLocalChat}=require("./local-chat");
 const {createScheduledResearcherRuntime}=require("./scheduled-researcher-runtime"),{createResearcherHttp}=require("./researcher-http");
 const {createResearcherWorker}=require("./researcher-worker");
 const {createSelectedSourceAuthority}=require("./source-registry"),{createSelectedSourceHttp}=require("./selected-source-http");
+const {createPrimaryHistoryFacade}=require("./primary-history");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 function canonicalDirectory(dir){
@@ -83,9 +84,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   }catch{smtp=null;} // Optional email config must never prevent password startup.
   const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
   const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
-  const history=createDemoHistory(db,{sourceSlug:source.slug,relationRef:source.ref}),profiles=createDemoProfiles(db);
+  const profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
+  const history=createPrimaryHistoryFacade({db,auth,config,workspaceIdentity:binding.identity,lockFd:fd});
   const selectedFts=vectorAdapter?createKnowledge(db,{vectorDisabled:true,atomicLocal:true}):knowledge;
   const selectedSources=createSelectedSourceHttp({auth,knowledge,ftsKnowledge:selectedFts,authority:await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,vectorAdapter})});
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});

@@ -137,4 +137,11 @@ test("backup/restore preserves migrated source-scoped history UUIDs, revisions a
  const backup=path.join(f.base,"history-backup"),restored=path.join(f.base,"history-restore");await backupWorkspace({configFile:f.configFile,destination:backup,...terminal()});
  const output=await restoreWorkspace({backup,destination:restored,port:await port(),...terminal()});assert.equal(output.status,"restored");
  db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{assert(verifyLocalHistoryBindings(db,authority));const scoped=open(db),a=scoped.forSource(source(primary)),b=scoped.forSource(source(candidate));assert.equal(a.list(owner)[0].id,f.chatId);assert.equal(b.list(owner)[0].id,candidateChatId);assert.equal(b.completed(owner,candidateChatId,requestId).result.citations[0].ref,candidate.ref);assert.throws(()=>a.read(owner,candidateChatId));}finally{db.close();}
+ const restoredConfig=JSON.parse(fs.readFileSync(output.configFile));await f.start(restoredConfig);const http=client(restoredConfig.origin);await http.login(PASSWORD);
+ const list=(await (await http.post("/auth/chats/list")).json()).chats;assert.deepEqual(list.map(c=>c.id),[f.chatId]);
+ for(const [route,body] of [["/auth/chats/get",{id:candidateChatId}],["/auth/chats/rename",{id:candidateChatId,title:"Cross-source"}],["/auth/chats/pin",{id:candidateChatId,pinned:true}],["/auth/chats/delete-turn",{id:candidateChatId,requestId}],["/auth/chats/delete",{id:candidateChatId}],["/search",{question:"Candidate question",mode:"retrieval",chatId:candidateChatId,requestId}]]){
+  assert.notEqual((await http.post(route,body)).status,200,route);
+ }
+ assert.notEqual((await http.post("/local/sources/chats/list",{sourceId:candidate.id,ref:candidate.ref})).status,200);
+ await f.close();db=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{const scoped=open(db);assert.equal(scoped.forSource(source(candidate)).read(owner,candidateChatId).turns.length,1);}finally{db.close();}
 });

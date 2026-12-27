@@ -303,3 +303,5 @@
 
 !/standalone/source-vector-proof.js
 !/tests/standalone-multi-source-vector.test.js
+
+!/standalone/primary-history.js

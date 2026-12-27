@@ -386,3 +386,28 @@ test("local grounded Chat dispatch includes only bounded current-citation Python
  const second=await (await client.post("/search",{...query,requestId:randomUUID()})).json();assert.equal(second.status,"grounded-ai");assert.deepEqual(second.symbolRelations,[]);assert.equal(calls,2);
  await workspace.close();
 });
+
+test("primary local runtime migrates only after durable authentication and preserves legacy primary chat IDs on restart",async t=>{
+ const {config,accessKey}=await fixture(t),{DatabaseSync}=require("node:sqlite"),{createDemoHistory}=require("../runtime/history");
+ let workspace=await startLocalWorkspace(config);const c=requests(config.origin);
+ function marker(){const db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"),{readOnly:true});try{return db.prepare("SELECT 1 FROM sqlite_master WHERE name='local_history_scope'").get();}finally{db.close();}}
+ try{
+  assert.equal(marker(),undefined);assert.equal((await c.post("/auth/chats/list")).status,401);
+  await c.login(accessKey);assert.equal((await c.post("/auth/chats/create")).status,403);assert.equal(marker(),undefined);
+  assert.equal((await c.post("/auth/local/password/setup",{password})).status,200);await c.login(password,true);assert.equal(marker(),undefined);await workspace.close();
+  // Synthetic old-version fixture: the previous primary history store
+  // predates the new selector and records actual old request IDs/citations.
+  const db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite")),subject=require("../shared/local-owner-auth").readLocalOwnerBinding({directory:config.runtimeDir}).subject,legacyIdentity={verified:true,role:"admin",clientId:"ai-brain",subject};
+  let legacyId,requestId=randomUUID();try{
+   const legacy=createDemoHistory(db,{sourceSlug:config.source.slug,relationRef:config.source.ref});legacyId=legacy.create(legacyIdentity).id;legacy.rename(legacyIdentity,legacyId,"Legacy title");legacy.pin(legacyIdentity,legacyId,true);
+   legacy.append(legacyIdentity,legacyId,requestId,"legacy orchid","retrieval",{status:"retrieval-only",answer:null,citations:[{path:config.source.slug+"/README.md",ref:config.source.ref,title:"Readme",excerpt:"Orchid"}],graph:[]});
+  }finally{db.close();}
+  workspace=await startLocalWorkspace(config);await c.login(password,true);assert.equal(marker(),undefined);
+  const listed=(await (await c.post("/auth/chats/list")).json()).chats;assert.equal(listed.length,1);assert.equal(listed[0].id,legacyId);assert.equal(listed[0].title,"Legacy title");assert.equal(listed[0].pinned,true);assert.equal(listed[0].sourceSlug,config.source.slug);assert(marker());
+  const saved=(await (await c.post("/auth/chats/get",{id:legacyId})).json()).turns;assert.equal(saved[0].sourceRef,config.source.ref);assert.equal(saved[0].requestId,requestId);
+  const replay=await c.post("/search",{question:"legacy orchid",mode:"retrieval",chatId:legacyId,requestId});assert.equal(replay.status,200);assert.equal((await replay.json()).citations[0].excerpt,"Orchid");
+  const newChat=(await (await c.post("/auth/chats/create")).json()).chat;assert.equal(newChat.sourceId,listed[0].sourceId);
+  await workspace.close();workspace=await startLocalWorkspace(config);await c.login(password,true);
+  assert.equal((await (await c.post("/auth/chats/get",{id:legacyId})).json()).turns.length,1);assert.equal((await (await c.post("/auth/chats/get",{id:newChat.id})).json()).chat.sourceId,listed[0].sourceId);
+ }finally{await workspace.close();}
+});
