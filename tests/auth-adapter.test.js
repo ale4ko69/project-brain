@@ -172,6 +172,8 @@ test("original Quick Hints and Help are available with public Fabric prompts; ad
  assert(chat.includes('id="btnQuickHints" aria-expanded="false"'));
  assert(!chat.includes('id="btnQuickHints" disabled'));
  assert(chat.includes("release pinning"));assert(chat.includes("Socrates"));
+ const hint="Show how this project handles a user request as a Mermaid workflow diagram.";
+ assert.equal(chat.split('<button type="button" class="quick-hint-item">'+hint+"</button>").length-1,1);
  assert(chat.includes('id="helpNav" href="/#help"'));
  assert(admin.includes('class="chat-header-search" style="visibility:hidden" aria-hidden="true" inert'));
  assert(!chat.includes('class="chat-header-search" style="visibility:hidden"'));
