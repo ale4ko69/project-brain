@@ -5,14 +5,14 @@ const fs=require("node:fs"),path=require("node:path");
 const {createHash,timingSafeEqual}=require("node:crypto");
 const {LOCAL_OWNER_METHOD}=require("../shared/local-owner-auth");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("./auth-http");
 const {safeText,containsCredential}=require("./history");
 const {createPublicInfo}=require("./public-info");
 // Shared browser assets remain at their historical locations until a separate
 // migration. Only the existing fixed route map / pinned Shoelace list resolves
 // paths from this constant; no request-controlled directory is accepted.
 const assetRoot=path.resolve(__dirname,"../demo");
-const shoelaceAssets=new Set(require("../demo/shoelace-assets.json"));
+const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 function digest(value){return createHash("sha256").update(String(value)).digest();}
 function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null}){
  if(!["local","hosted"].includes(profile)||typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Explicit runtime profile and approved source required");

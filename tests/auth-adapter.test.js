@@ -54,7 +54,7 @@ test("invited user never gets admin from upstream owner flag, revocation enforce
  await assert.rejects(()=>adapter.authenticate({sessionId:value(session.cookie),csrf:session.csrf,requestOrigin:origin}));
 });
 test("HTTP auth routes disabled by default; uniform pending response under injected adapter",async()=>{
- const {createAuthHttp}=require("../demo/auth-http");
+ const {createAuthHttp}=require("../runtime/auth-http");
  const request=async(handler,url,body={})=>{
   let status,raw,headers;
   const req={method:"POST",url,headers:{"content-type":"application/json","origin":origin},socket:{remoteAddress:"fixture"},async *[Symbol.asyncIterator](){yield JSON.stringify(body);}};
@@ -227,7 +227,7 @@ test("email OTP UI six accessible cells, full paste and strict digits, disabled 
  assert(js.includes('if(digits.length===6)start=0'));assert(js.includes('collectOtp(values())'));
 });
 test("original Shoelace components have strict static closure and hoisted source select",async()=>{
- const fs=require("node:fs"),path=require("node:path"),root=path.join(__dirname,"../ui/assets/vendor/shoelace"),allowed=require("../demo/shoelace-assets.json");
+ const fs=require("node:fs"),path=require("node:path"),root=path.join(__dirname,"../ui/assets/vendor/shoelace"),allowed=require("../runtime/shoelace-assets.json");
  for(const file of allowed){assert(fs.existsSync(path.join(root,file)));assert(!file.includes(".."));}
  assert(allowed.includes("components/select/select.js"));assert(allowed.includes("components/dialog/dialog.js"));assert(allowed.includes("themes/dark.css"));
  const source=fs.readFileSync(path.join(__dirname,"../demo/ui-researcher.html"),"utf8"),chat=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.html"),"utf8");

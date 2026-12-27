@@ -96,3 +96,15 @@ Include the neutral worker in the release source allowlist, plus the hosted
 wrapper and legacy config adapter only for hosted startup. These tests use
 synthetic files and a fake transformer; actual model installation/inference
 and private service validation remain separate.
+
+## Shared authentication transport and component asset inventory
+
+`auth-http.js` and `shoelace-assets.json` are the shared HTTP authentication
+transport and fixed component asset allowlist for both profiles. They retain
+the exact former implementations and filenames under this neutral directory,
+including profile-specific cookie, CSRF, local-origin and hosted admission
+checks. Standalone startup no longer imports any JavaScript or JSON module
+from the historical demo directory. Its shared browser templates still use
+fixed historical asset paths; relocation does not yet remove those assets or
+split hosted-only routes from the common transport. Replace the two former
+demo paths in both explicit release allowlists without retaining duplicates.

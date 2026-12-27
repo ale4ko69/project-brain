@@ -6,6 +6,14 @@ test("standalone imports the neutral handler without loading hosted startup and 
  assert.equal(child.status,0,child.stderr);
  const loaded=JSON.parse(child.stdout);
  assert(loaded.includes("runtime/http-handler.js"));
+ assert(loaded.includes("runtime/auth-http.js"));
+ assert(loaded.includes("runtime/shoelace-assets.json"));
+ assert.deepEqual(loaded.filter(name=>name.startsWith("demo/")),[],"Standalone startup must not load hosted source modules");
+ const fs=require("node:fs");
+ for(const name of ["auth-http.js","shoelace-assets.json"]){
+  assert(fs.statSync(path.join(root,"runtime",name)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",name)));
+ }
  for(const hosted of ["demo/index.js","demo/retrieval-admission.js","demo/config-env.js","demo/auth-adapter.js","demo/invitations.js","demo/source-policy.js","demo/scanner.js","demo/guest-observability.js","demo/admin-observability.js","demo/notifications.js","demo/provider-settings.js","demo/chat.js","demo/researcher.js","demo/researcher-enrichment.js"]){
   assert(!loaded.includes(hosted),"Unexpected hosted dependency: "+hosted);
  }

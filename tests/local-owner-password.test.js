@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http");
 const {initializeLocalOwner,rotateLocalOwnerKey,resetLocalOwnerPassword,configureLocalOwnerEmail,createLocalOwnerAuth}=require("../shared/local-owner-auth");
 const {validateNewPassword,validatePasswordRecord}=require("../shared/local-owner-password");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("../runtime/auth-http");
 const skip=process.platform==="win32"||typeof process.getuid!=="function",origin="http://127.0.0.1:18080";
 const pwd="synthetic password number one",pwd2="synthetic password number two",email="owner@example.invalid";
 const id=c=>c.split(";")[0].split("=")[1];
