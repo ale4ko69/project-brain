@@ -52,3 +52,25 @@ test("FTS and graph parser are shared runtime modules, with their exact Python p
   assert(!fs.existsSync(path.join(root,"demo",filename)));
  }
 });
+
+
+test("typed Python relation prompt validates exact ref, endpoints, kind, name and bounds before any transport",async()=>{
+ const {estimateInputTokens}=require("../demo/ai-provider"),a="fixture/src/core.py",b="fixture/src/dep.py",réf="a".repeat(40);
+ const evidence=[{path:a,ref:réf,content:"fixture source"},{path:b,ref:réf,content:"fixture target"}],fact={source:a,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target:b,targetSymbol:"helper",targetLine:1,kind:"python-static-call",ref:réf};
+ let calls=0;
+ const provider=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture",request:async(_,opts)=>{
+  calls++;const messages=JSON.parse(opts.body).messages,prompt=JSON.parse(messages[1].content);
+  assert.deepEqual(prompt.graphContext.symbolRelations,[fact]);assert.deepEqual(prompt.graphContext.relations,[]);
+  assert.match(messages[0].content,/not verified runtime dispatch/);assert.match(messages[0].content,/Cite both provided endpoint files/);
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"A static reference.",citations:[a,b]})}}]}));
+ }});
+ const input={question:"fixture",evidence,graphContext:{symbols:[],relations:[],symbolRelations:[fact]},runner:{role:"chat",userId:"fixture",model:"fixture",secretRef:"s"},reservation:{allowed:true,role:"chat",principal:"fixture"}};
+ assert(estimateInputTokens(input)>estimateInputTokens({...input,graphContext:null}));
+ for(const invalid of [{...fact,ref:"b".repeat(40)},{...fact,target:"private/hidden.py"},{...fact,kind:"python-import"},{...fact,sourceSymbol:"<script>bad</script>"},{...fact,column:-1},{...fact,targetLine:0},{...fact,targetSymbol:"ghp_abcdefghijklmnopqrstuvwxyz"}]){
+  await assert.rejects(()=>provider({...input,graphContext:{symbolRelations:[invalid]}}),/static symbol relation evidence/);
+ }
+ await assert.rejects(()=>provider({...input,evidence:[evidence[0],{...evidence[1],ref:"b".repeat(40)}]}),/static symbol relation evidence/);
+ await assert.rejects(()=>provider({...input,evidence:[evidence[0],{...evidence[1],path:"another/dep.py"}],graphContext:{symbolRelations:[{...fact,target:"another/dep.py"}]}}),/static symbol relation evidence/);
+ await assert.rejects(()=>provider({...input,graphContext:{symbolRelations:Array(9).fill(fact)}}),/graph context bounds/);
+ assert.equal(calls,0);assert.deepEqual((await provider(input)).citations,[a,b]);assert.equal(calls,1);
+});

@@ -294,3 +294,18 @@ test("AI answer defaults when available; explicit retrieval choice remains and f
  assert.equal(choose(true,null),"ai");assert.equal(choose(true,"retrieval"),"retrieval");assert.equal(choose(false,"ai"),"retrieval");assert.equal(choose(true,null,true),"retrieval");assert.equal(choose(true,"ai",true),"ai");assert.equal(choose(true,"retrieval",true),"retrieval");assert.equal(choose(false,"ai",true),"retrieval");assert(js.includes("AI provider unavailable. Showing knowledge retrieval instead."));assert(js.includes("AI allowance exhausted. Showing knowledge retrieval instead."));
 });
 test("current-chat Markdown download preserves raw safe answer and citation paths",()=>{const {chatMarkdown}=require("../demo/ui-chat");const markdown=chatMarkdown({chat:{title:"Fixture"},turns:[{question:"How?",result:{answer:"**Grounded**",citations:[{path:"ai-agent-fabric/README.md"}]}}]});assert.match(markdown,/## Question\n\nHow\?/);assert(markdown.includes("**Grounded**"));assert(markdown.includes("- ai-agent-fabric/README.md"));});
+
+test("static Python Sources panel renders distinct typed labels, coverage and only exact citation-scoped source viewer actions",()=>{
+ const {renderSymbolRelations}=require("../demo/ui-chat"),ref="a".repeat(40),a="fixture/src/a.py",b="fixture/src/b.py",citations=[{path:a,ref},{path:b,ref},{path:"fixture/src/stale.py",ref:"b".repeat(40)}];
+ const fact={source:a,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target:b,targetSymbol:"target",targetLine:1,kind:"python-static-call",ref};
+ const inheritance={...fact,sourceSymbol:"Child",targetSymbol:"Parent",kind:"python-static-inheritance",line:6};
+ const makeNode=(tag,cls,text)=>({tag,cls,text,children:[],append(...items){this.children.push(...items);},addEventListener(type,fn){assert.equal(type,"click");this.click=fn;}}),opened=[];
+ const result={symbolRelations:[fact,inheritance,{...fact,target:"other/private.py"},{...fact,target:"fixture/src/stale.py"},{...fact,kind:"python-import"},{...fact,sourceSymbol:"<script>bad</script>"}],symbolRelationCoverage:{calls:3,inheritance:1,resolved:2,unresolved:1,dynamic:1}};
+ const panel=renderSymbolRelations(result,citations,makeNode,c=>opened.push(c));
+ const nodes=n=>[n,...n.children.flatMap(nodes)],all=nodes(panel),text=all.map(n=>n.text||"").join("\n");
+ assert.match(text,/Static Python symbol relationships \(2\)/);assert.match(text,/Static call: caller → target/);assert.match(text,/Static inheritance: Child → Parent/);assert.match(text,/2 resolved, 1 unresolved, 1 dynamic/);
+ assert(!text.includes("other/private")&&!text.includes("stale.py")&&!text.includes("<script>"));assert(!text.includes("Indexed import relationships"));
+ const buttons=all.filter(n=>n.tag==="button");assert.equal(buttons.length,4);buttons[0].click();buttons[1].click();assert.deepEqual(opened,[{path:a,ref,codeLine:2},{path:b,ref,codeLine:1}]);
+ const noFacts=renderSymbolRelations({...result,symbolRelations:[]},citations,makeNode,()=>{});assert(nodes(noFacts).some(n=>/No resolved static Python relationship/.test(n.text||"")));
+ assert.equal(renderSymbolRelations({graph:[{source:a,target:b,kind:"python-import"}]},citations,makeNode,()=>{}),null);
+});

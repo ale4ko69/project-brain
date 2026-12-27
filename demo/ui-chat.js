@@ -12,6 +12,37 @@ function chatMarkdown(value){const output=["# "+value.chat.title];for(const turn
 // The authenticated server decides source access. The browser only validates
 // citation shape for display, never grants access or derives an external URL.
 function displayCitation(c){const value=c?.path;if(typeof value!=="string"||!value||value.length>512||value.includes("\\")||value.includes("\0")||value.startsWith("/")||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(c.ref||""))return false;const parts=value.split("/");return parts.length>=2&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(parts[0])&&parts.every(p=>p&&p!=="."&&p!==".."&&!p.includes(":"));}
+// Static symbol relationships are distinct from file imports and are only
+// displayable when both endpoints match the exact citations in this result.
+function renderSymbolRelations(result,citations,makeNode,open){
+ const byRef=new Map((Array.isArray(citations)?citations:[]).filter(displayCitation).map(c=>[c.path+"\0"+c.ref,c]));
+ const validName=v=>typeof v==="string"&&v.length>0&&v.length<=180&&/^[\p{L}\p{N}\p{M}_.]+$/u.test(v);
+ const line=v=>Number.isSafeInteger(v)&&v>=1&&v<=8*1024*1024;
+ const facts=[];
+ for(const fact of (Array.isArray(result?.symbolRelations)?result.symbolRelations:[]).slice(0,30)){
+  if(!fact||!["python-static-call","python-static-inheritance"].includes(fact.kind)||!validName(fact.sourceSymbol)||!validName(fact.targetSymbol)||!line(fact.sourceLine)||!line(fact.line)||!line(fact.targetLine)||!Number.isSafeInteger(fact.column)||fact.column<0||fact.column>8*1024*1024)continue;
+  const source=byRef.get(fact.source+"\0"+fact.ref),target=byRef.get(fact.target+"\0"+fact.ref);
+  if(!source||!target||source.path.split("/")[0]!==target.path.split("/")[0])continue;
+  facts.push({fact,source,target});
+ }
+ const c=result?.symbolRelationCoverage,coverage=c&&["calls","inheritance","dynamic","unresolved","resolved"].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=8*1024*1024)&&c.calls+c.inheritance===c.dynamic+c.unresolved+c.resolved?c:null;
+ if(!facts.length&&!coverage)return null;
+ const group=makeNode("details","preview-citation");
+ group.append(makeNode("summary",null,"Static Python symbol relationships ("+facts.length+")"));
+ group.append(makeNode("div","preview-meta","Indexed syntax references, not verified runtime calls. JavaScript/TypeScript call graphs are not inferred."));
+ if(coverage)group.append(makeNode("div","preview-meta","Indexed Python coverage: "+coverage.calls+" call expressions, "+coverage.inheritance+" class-base expressions; "+coverage.resolved+" resolved, "+coverage.unresolved+" unresolved, "+coverage.dynamic+" dynamic (not inferred)."));
+ if(!facts.length)group.append(makeNode("div","preview-meta","No resolved static Python relationship between the selected citations."));
+ for(const {fact,source,target} of facts){
+  const row=makeNode("div","preview-meta"),isCall=fact.kind==="python-static-call";
+  row.append(makeNode("div",null,(isCall?"Static call: ":"Static inheritance: ")+fact.sourceSymbol+" → "+fact.targetSymbol));
+  for(const [label,citation,codeLine] of [[isCall?"Call location":"Class base location",source,fact.line],["Target declaration",target,fact.targetLine]]){
+   const button=makeNode("button","db-btn source-list-link",label+": "+citation.path+":"+codeLine);button.type="button";
+   button.addEventListener("click",()=>open({...citation,codeLine}));row.append(button);
+  }
+  group.append(row);
+ }
+ return group;
+}
 // The transport never sends another model request. Only complete frames are
 // consumed; previews are disposable until a terminal final frame is received.
 const chatStages=Object.freeze({retrieving:"Retrieving indexed evidence",generating:"Generating grounded answer",validating:"Validating answer",saving:"Saving completed answer"});
@@ -43,7 +74,7 @@ async function readChatResponse(response,{signal,onStage=()=>{},onSection=()=>{}
   throw Error("Incomplete stream");
  }finally{signal?.removeEventListener("abort",cancel);cancel();}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,displayCitation,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages};
+if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages};
 if(typeof document!=="undefined")(()=>{
  const localWorkspace=document.body?.dataset?.workspace==="local";
  const el=id=>document.getElementById(id),messages=el("chatMessages"),input=el("chatInput"),button=el("btnSend");
@@ -94,7 +125,7 @@ if(typeof document!=="undefined")(()=>{
   mode(imported?"Imported transcript":ai?"AI answer":"Knowledge retrieval",result.vectorMode,localWorkspace?result.retrievalStatus?.vector:"");
   const citations=(Array.isArray(result.citations)?result.citations:[]).filter(displayCitation);
   const sources=[...new Set(citations.map(c=>c.path.split("/")[0]))];
-  if(citations.length){const sourceGroup=node("details","preview-citation source-disclosure"),sourceSummary=node("summary",null,"Sources ("+citations.length+")");sourceGroup.append(sourceSummary);sourceGroup.addEventListener("toggle",()=>{sourceGroup.querySelector(".source-disclosure-body")?.remove();if(!sourceGroup.open)return;const content=node("div","source-disclosure-body");if(sources.length)content.append(node("div","preview-meta","Source: "+sources.join(", ")));if(result.retrievalSources)content.append(node("div","preview-meta","FTS: "+(result.retrievalSources.fts||[]).length+(localWorkspace&&result.retrievalStatus?.vector==="unavailable"?" | Vector unavailable":" | Vector: "+(result.retrievalSources.vector||[]).length)+(result.retrievalStatus?.graph==="unavailable"?" | CodeGraph unavailable":" | CodeGraph: "+(result.retrievalSources.graph||[]).length)));for(const citation of citations){const open=node("button","db-btn source-list-link",citation.path+(Array.isArray(citation.channels)&&citation.channels.length?" ["+citation.channels.map(c=>({fts:"FTS",vector:"Vector",graph:"CodeGraph"}[c]||"")).filter(Boolean).join(" · ")+"]":""));open.type="button";open.disabled=typeof citation.ref!=="string";open.addEventListener("click",()=>openSource(citation));content.append(open);}if(Array.isArray(result.graph)&&result.graph.length){const group=node("details","preview-citation");group.append(node("summary",null,"Indexed import relationships ("+result.graph.length+")"));for(const item of result.graph)group.append(node("div","preview-meta",String(item.source)+" → "+String(item.target)));content.append(group);}sourceGroup.append(content);});bubble.append(sourceGroup);}
+  if(citations.length){const sourceGroup=node("details","preview-citation source-disclosure"),sourceSummary=node("summary",null,"Sources ("+citations.length+")");sourceGroup.append(sourceSummary);sourceGroup.addEventListener("toggle",()=>{sourceGroup.querySelector(".source-disclosure-body")?.remove();if(!sourceGroup.open)return;const content=node("div","source-disclosure-body");if(sources.length)content.append(node("div","preview-meta","Source: "+sources.join(", ")));if(result.retrievalSources)content.append(node("div","preview-meta","FTS: "+(result.retrievalSources.fts||[]).length+(localWorkspace&&result.retrievalStatus?.vector==="unavailable"?" | Vector unavailable":" | Vector: "+(result.retrievalSources.vector||[]).length)+(result.retrievalStatus?.graph==="unavailable"?" | CodeGraph unavailable":" | CodeGraph: "+(result.retrievalSources.graph||[]).length)));for(const citation of citations){const open=node("button","db-btn source-list-link",citation.path+(Array.isArray(citation.channels)&&citation.channels.length?" ["+citation.channels.map(c=>({fts:"FTS",vector:"Vector",graph:"CodeGraph"}[c]||"")).filter(Boolean).join(" · ")+"]":""));open.type="button";open.disabled=typeof citation.ref!=="string";open.addEventListener("click",()=>openSource(citation));content.append(open);}if(Array.isArray(result.graph)&&result.graph.length){const group=node("details","preview-citation");group.append(node("summary",null,"Indexed import relationships ("+result.graph.length+")"));for(const item of result.graph)group.append(node("div","preview-meta",String(item.source)+" → "+String(item.target)));content.append(group);}if(localWorkspace){const symbols=renderSymbolRelations(result,citations,node,openSource);if(symbols)content.append(symbols);}sourceGroup.append(content);});bubble.append(sourceGroup);}
   turnActions(bubble,raw,chatId,requestId);showSuggestions(result);messages.scrollTop=messages.scrollHeight;
  } 
  el("btnNewChat").addEventListener("click",()=>{if(!messages){location.assign("/");return;}createNewChat().catch(()=>append("error","Unable to create chat."));});
@@ -245,7 +276,7 @@ if(typeof document!=="undefined")(()=>{
   const current=++viewerGeneration;const meta=el("sourceViewerMeta"),text=el("sourceViewerText");viewer.label=citation.path;meta.textContent="Loading indexed snapshot…";text.textContent="";if(!viewer.open)viewer.show();
   try{const response=await fetch("/source/read",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({path:citation.path,ref:citation.ref})});const result=await response.json();
    if(current!==viewerGeneration)return;if(!response.ok||result.path!==citation.path||result.ref!==citation.ref)throw Error("Unavailable");
-   meta.textContent="Indexed snapshot | Revision "+result.ref+" | Snapshot lines "+result.snapshotLineStart+"–"+result.snapshotLineEnd+(result.truncated?" | Truncated to viewer limit":" | Stored snapshot");text.textContent=String(result.text||"");
+   meta.textContent="Indexed snapshot | Revision "+result.ref+" | Snapshot lines "+result.snapshotLineStart+"–"+result.snapshotLineEnd+(result.truncated?" | Truncated to viewer limit":" | Stored snapshot")+(Number.isSafeInteger(citation.codeLine)&&citation.codeLine>=1&&citation.codeLine<=8*1024*1024?" | Graph code line "+citation.codeLine+" (source body)":"");text.textContent=String(result.text||"");
   }catch{if(current===viewerGeneration)meta.textContent="Indexed source unavailable or revision changed.";}
  }
  if(viewer){const close=()=>{viewerGeneration++;if(viewer.open)viewer.hide();};viewer.addEventListener("sl-after-hide",()=>{viewerGeneration++;});el("closeSourceViewerFooter").addEventListener("click",close);}

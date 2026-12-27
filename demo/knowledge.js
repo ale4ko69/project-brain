@@ -112,7 +112,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   let graph=[];if(gs.status==="ready")graph=graphSearch.edgesForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p)));
   const graphContext={symbols:citations.filter(c=>c.symbol).slice(0,6).map(c=>({path:c.path,...c.symbol})),relations:graph.slice(0,8)};
   if(signal?.aborted||checkpoint.get(slug)?.state!=="ready"||checkpoint.get(slug)?.ref!==revision||!await authorized()||signal?.aborted)return unavailable();
-  return {status:"retrieval-only",answer:null,citations,graph,graphContext,...(atomicLocal?{symbolRelations:gs.status==="ready"?graphSearch.symbolRelationsForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p))):[],symbolRelationCoverage:gs.status==="ready"?graphSearch.relationCoverage(slug,revision):null}:{}),retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorDisabled?"disabled (FTS and graph only)":vectorAdapter.mode||"injected"};
+  return {status:"retrieval-only",answer:null,citations,graph,graphContext,...(atomicLocal?{symbolRelations:gs.status==="ready"?graphSearch.symbolRelationsForPaths(slug,revision,citations.map(c=>c.path),p=>Boolean(read(p))).map(r=>({...r,ref:revision})):[],symbolRelationCoverage:gs.status==="ready"?graphSearch.relationCoverage(slug,revision):null}:{}),retrievalSources:lists,retrievalStatus:{fts:"ready",vector:vectorStatus,graph:gs.status},vectorMode:vectorDisabled?"disabled (FTS and graph only)":vectorAdapter.mode||"injected"};
  }
  function readIndexedFile(slug,requestedPath,ref){
   const state=checkpoint.get(slug);
