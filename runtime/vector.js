@@ -91,7 +91,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(!validCollection(current,slug,ref,chunks.length,snapshotDigest,state)||current.dimension!==localDimensions||current.id!==col.id||await call("GET",location(current)+"/count",undefined,false,signal)!==chunks.length)throw Error("Local vector collection changed during chunk verification");
   return reusable;
  }
- async function replace(slug,ref,pages,{previousRef=null,previousPages=null}={}){
+ async function replace(slug,ref,pages,{previousRef=null,previousPages=null,previousProof=null}={}){
   const {chunks,snapshotDigest}=chunksFor(slug,ref,pages);
   const old=await collection(slug,ref);
   if(old){
@@ -115,6 +115,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
    const prior=await collection(slug,previousRef);
    // Legacy headered or other-artifact collections have different names.
    // Never modify them, never assume they contain body-compatible embeddings.
+   if(previousProof!==null&&(!prior||!matchesProof(prior,slug,previousRef,previousProof)))throw Error("Prior vector collection identity differs from approved proof");
    if(prior){const previous=chunksFor(slug,previousRef,previousPages);priorVectors=await readVerifiedChunks(prior,slug,previousRef,previous.chunks,previous.snapshotDigest);}
   }
   const reusedCount=strictSemantic?chunks.filter(p=>priorVectors.has(hash(p.content))).length:0,delta={reusedCount,embeddedCount:chunks.length-reusedCount};

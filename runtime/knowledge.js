@@ -27,7 +27,7 @@ function prepareSnapshot(slug,files,ref,{skipEdges=false}={}){
 function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=false,repinTransaction=null}={}){
  if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter||typeof atomicLocal!=="boolean"||atomicLocal&&!vectorDisabled&&vectorAdapter?.versionedSnapshot!==true)throw Error("Local atomic indexing requires an immutable versioned vector adapter or disabled vectors");
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
- if(repinTransaction!==null&&(!atomicLocal||!vectorDisabled||typeof repinTransaction.bindLease!=="function"||typeof repinTransaction.publish!=="function"))throw Error("Private vector-disabled atomic repin transaction required");
+ if(repinTransaction!==null&&(!atomicLocal||(!vectorDisabled&&(typeof repinTransaction.verifyPrior!=="function"||typeof repinTransaction.verifyStaged!=="function"))||typeof repinTransaction.bindLease!=="function"||typeof repinTransaction.publish!=="function"))throw Error("Private atomic repin transaction required");
  const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db,{localRelations:atomicLocal}),manifestStore=atomicLocal?createLocalIndexManifest(db):null,parseCache=atomicLocal?createLocalGraphParseCache(db):null;
  function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
  function replaceGraph(slug,snapshot,{transactionManaged=false}={}){
@@ -49,16 +49,18 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
     stage:async({previous})=>{
      manifestStore.assertSameRef(slug,ref,manifest);
      if(!vectorDisabled){
-      let previousPages=null;
-      if(vectorAdapter.bodyOnlySemantic===true&&previous?.ref&&previous.ref!==ref){
+      let previousPages=null,previousProof=null;
+      if((vectorAdapter.bodyOnlySemantic===true||repinTransaction)&&previous?.ref&&previous.ref!==ref){
        const materialize=manifestStore.publishedMaterializer(slug,previous.ref),state=manifestStore.status(slug);
        if(materialize&&state?.ref===previous.ref){
         const rows=db.prepare("SELECT path,title,content,teams,category FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(slug+"/%");
-        const approved=rows.map(row=>materialize(row));if(approved.length===state.fileCount&&approved.every(Boolean))previousPages=approved.map(row=>({...row,content:body(row,previous.ref)}));
+        const approved=rows.map(row=>materialize(row));if(approved.length===state.fileCount&&approved.every(Boolean))previousPages=vectorAdapter.bodyOnlySemantic===true?approved.map(row=>({...row,content:body(row,previous.ref)})):approved;
        }
       }
-      if(vectorAdapter.bodyOnlySemantic===true)await vectorAdapter.replace(slug,ref,wikiPages,{previousRef:previousPages?previous.ref:null,previousPages});
+      if(repinTransaction){if(!previousPages||!previous?.ref)throw Error("Approved prior indexed snapshot required");previousProof=await repinTransaction.verifyPrior({slug,ref:previous.ref,pages:previousPages});if(!previousProof)throw Error("Verified prior vector proof required");}
+      if(vectorAdapter.bodyOnlySemantic===true)await vectorAdapter.replace(slug,ref,wikiPages,{previousRef:previousPages?previous.ref:null,previousPages,previousProof});
       else await vectorAdapter.replace(slug,ref,snapshot.pages);
+      if(repinTransaction)await repinTransaction.verifyStaged({slug,ref,pages:vectorAdapter.bodyOnlySemantic===true?wikiPages:snapshot.pages});
      }
      return {ref,complete:true};
     },
