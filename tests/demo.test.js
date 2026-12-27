@@ -131,7 +131,8 @@ test("knowledge and semantic vector adapters are neutral runtime modules",()=>{
  assert.equal(typeof require("../runtime/knowledge").createKnowledge,"function");
  assert.equal(typeof require("../runtime/semantic").createBgeEmbedding,"function");
  assert.equal(typeof require("../runtime/vector").createPrivateChroma,"function");
- assert(fs.readFileSync(path.join(root,"demo/bge-worker.mjs"),"utf8").includes('import semantic from "../runtime/semantic.js";'));
+ assert(fs.readFileSync(path.join(root,"runtime/bge-worker.mjs"),"utf8").includes('import semantic from "./semantic.js";'));
+ assert(fs.readFileSync(path.join(root,"demo/bge-worker.mjs"),"utf8").includes('from "../runtime/bge-worker.mjs";'));
  for(const name of ["knowledge.js","semantic.js","vector.js"]){
   assert(fs.statSync(path.join(root,"runtime",name)).isFile());
   assert(!fs.existsSync(path.join(root,"demo",name)));

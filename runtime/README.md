@@ -76,6 +76,23 @@ now live in `runtime/knowledge.js`, `runtime/semantic.js` and
 shared manifest, checkpoint and source-access policy; the vector adapter uses the
 same sibling semantic and knowledge helpers. Both profiles retain their existing
 SQLite, Chroma and BGE contracts, incremental index behavior and source
-authorization. The hosted BGE worker command and legacy environment compatibility
-remain unchanged pending the separate worker-config extraction. Replace these
+authorization. BGE inference also lives in the neutral runtime; see the worker profile
+contract below. Replace these
 three historical demo paths in each release allowlist.
+
+## Independent embedding service
+
+`runtime/bge-worker.mjs` is the shared offline BGE inference implementation.
+The standalone `npm run embedding` launcher reads only the explicit canonical
+`EMBEDDING_MODEL_DIR` and `PB_LOCAL_BGE_ARTIFACT_IDENTITY` environment inputs.
+The hosted wrapper `demo/bge-worker.mjs` retains the existing supervised command
+and normalizes legacy deployment environment aliases before calling the same
+worker. No model or listener is started by importing the neutral module.
+Inference uses the preacquired canonical local model only, listens at
+127.0.0.1:8092, and does not install, fetch or start Chroma. Chroma is a separately
+provisioned loopback vector-store service (illustrative port 8000), not the
+embedding worker. Local semantic retrieval requires the artifact identity flag.
+Include the neutral worker in the release source allowlist, plus the hosted
+wrapper and legacy config adapter only for hosted startup. These tests use
+synthetic files and a fake transformer; actual model installation/inference
+and private service validation remain separate.

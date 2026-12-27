@@ -137,7 +137,7 @@ Semantic mode combines real FTS5 and CodeGraph with BGE embedding vectors stored
 
    Include any other model/tokenizer assets required by the pinned Transformers.js package. The operator must verify the artifact revision and checksums separately; the worker fingerprints the exact regular files in the approved canonical model directory and the pinned Transformers.js 3.8.1 runtime contract, before and after loading. This verifies identity consistency, not publisher provenance; the operator must still verify the approved artifacts independently. Do not use symlinked model files or directories for this local identity contract.
 
-4. Launch the existing CPU-only embedding worker in a separate terminal. It listens on exact IPv4 loopback port 8092 and forbids remote model fetching:
+4. Launch the neutral CPU-only embedding worker in a separate terminal using the canonical local model path. It listens on exact IPv4 loopback port 8092 and forbids remote model fetching. This is separate from Chroma, which stores and queries the generated vectors. The standalone launcher ignores hosted legacy environment aliases:
 
    ```sh
    PB_LOCAL_BGE_ARTIFACT_IDENTITY=1 EMBEDDING_MODEL_DIR=/absolute/private/approved-models npm run embedding
