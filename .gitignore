@@ -198,3 +198,7 @@
 !/chrome-extension/README.md
 !/chrome-extension/test/
 !/chrome-extension/test/extension.test.js
+
+!/standalone/ui-password-setup.html
+!/standalone/ui-password-setup.js
+!/standalone/install.js
