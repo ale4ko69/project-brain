@@ -1,4 +1,4 @@
-"use strict";const {readGroundedSse}=require("../runtime/stream-protocol");const {validateInstructions}=require("./instructions-policy");const {providerEndpoint}=require("../shared/provider-endpoint");const {canonicalSourcePath}=require("../shared/source-access-policy");
+"use strict";const {readGroundedSse}=require("./stream-protocol");const {validateInstructions}=require("./instructions-policy");const {providerEndpoint}=require("../shared/provider-endpoint");const {canonicalSourcePath}=require("../shared/source-access-policy");
 // Opt-in single OpenAI-compatible Chat Completions adapter. Credentials resolved
 // only by the authorized caller; no implicit fallback, retries or calls at import.
 function validSuggestions(value){if(!Array.isArray(value))return [];return [...new Set(value.filter(v=>typeof v==="string").map(v=>v.trim()).filter(v=>v.length>=12&&v.length<=180&&v.endsWith("?")&&!/[<>\r\n]/.test(v)&&!/(?:https?:\/\/|secret:\/\/|(?:api[_ -]?key|password|access[_ -]?token)\s*[:=]|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/i.test(v)))].slice(0,4);}

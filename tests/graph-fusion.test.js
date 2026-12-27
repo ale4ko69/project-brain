@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge}=require("../demo/knowledge"),{createDemoChat}=require("../demo/chat"),{createChatProvider}=require("../demo/ai-provider");
+const {createKnowledge}=require("../demo/knowledge"),{createDemoChat}=require("../demo/chat"),{createChatProvider}=require("../runtime/ai-provider");
 const slug="ai-agent-fabric",ref="a".repeat(40),query="durable state keeper";
 const fixture=[
  {relativePath:"docs/lexical.md",content:"durable state is protected by a coordinator",hash:"lex"},
@@ -55,7 +55,7 @@ test("FTS and graph parser are shared runtime modules, with their exact Python p
 
 
 test("typed Python relation prompt validates exact ref, endpoints, kind, name and bounds before any transport",async()=>{
- const {estimateInputTokens}=require("../demo/ai-provider"),a="fixture/src/core.py",b="fixture/src/dep.py",réf="a".repeat(40);
+ const {estimateInputTokens}=require("../runtime/ai-provider"),a="fixture/src/core.py",b="fixture/src/dep.py",réf="a".repeat(40);
  const evidence=[{path:a,ref:réf,content:"fixture source"},{path:b,ref:réf,content:"fixture target"}],fact={source:a,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target:b,targetSymbol:"helper",targetLine:1,kind:"python-static-call",ref:réf};
  let calls=0;
  const provider=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture",request:async(_,opts)=>{

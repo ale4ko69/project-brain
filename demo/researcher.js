@@ -1,6 +1,6 @@
 "use strict";
 const {normalizeConfigEnv}=require("./config-env");
-const {createChatProvider,estimateInputTokens}=require("./ai-provider");const {providerBudget}=require("./provider-budget");const {createProviderSettings}=require("./provider-settings");
+const {createChatProvider,estimateInputTokens}=require("../runtime/ai-provider");const {providerBudget}=require("./provider-budget");const {createProviderSettings}=require("./provider-settings");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
 const {validateRoleAssignments,requireRoleAssignment}=require("../shared/role-assignments");
 const slug="ai-agent-fabric",secretRef="secret://demo/researcher";

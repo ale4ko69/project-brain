@@ -22,7 +22,6 @@
 !/README.md
 !/demo/README.md
 !/demo/admin-observability.js
-!/demo/ai-provider.js
 !/demo/auth-adapter.js
 !/demo/auth-http.js
 !/demo/benchmark.js
@@ -31,7 +30,6 @@
 !/demo/config-env.js
 !/demo/guest-observability.js
 !/demo/index.js
-!/demo/instructions-policy.js
 !/demo/invitations.js
 !/demo/knowledge.js
 !/demo/notifications.js
@@ -234,6 +232,8 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/ai-provider.js
+!/runtime/instructions-policy.js
 !/runtime/history.js
 !/runtime/profiles.js
 !/runtime/chat-import.js

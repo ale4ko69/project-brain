@@ -1,4 +1,4 @@
-"use strict";const {validateInstructions}=require("../demo/instructions-policy");
+"use strict";const {validateInstructions}=require("./instructions-policy");
 const subjectPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const teams=new Set(["","fullstack","backend","support","product_manager","devops","automation","qa"]);
 const levels=new Set(["simple","standard","technical"]);
