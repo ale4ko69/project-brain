@@ -2,6 +2,8 @@
 const fs=require("node:fs"),path=require("node:path");
 const {providerEndpoint}=require("./provider-endpoint");
 const {createChatProvider}=require("../demo/ai-provider");
+const {containsCredential}=require("../demo/history");
+const leaks=(settings,credential)=>settings.enabled&&(settings.model===credential||settings.endpoint===credential||credential.length>=8&&(settings.model.includes(credential)||settings.endpoint.includes(credential)));
 const ROLES=["chat","researcher"],PROVIDERS=["openai","openai-compatible"];
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const deny=()=>Error("Workload configuration or credential unavailable");
@@ -12,6 +14,7 @@ function normalized(role,input){
  validateRole(role);
  if(keys(input,"enabled")&&input.enabled===false)return {enabled:false};
  if(!keys(input,"allowHttpLoopback,budget,credential,enabled,endpoint,model,provider,timeoutMs")||input.enabled!==true||!PROVIDERS.includes(input.provider)||typeof input.model!=="string"||!MODEL.test(input.model)||typeof input.allowHttpLoopback!=="boolean"||!range(input.timeoutMs,1000,120000)||!["environment","private-file"].includes(input.credential))throw deny();
+ if(containsCredential(input.model)||containsCredential(input.endpoint))throw deny();
  const url=providerEndpoint(input.endpoint,{allowHttpLoopback:input.allowHttpLoopback});
  if(input.provider==="openai"&&(url.origin!=="https://api.openai.com"||url.pathname!=="/v1/chat/completions"||input.allowHttpLoopback))throw deny();
  const budget=input.budget;
@@ -46,7 +49,7 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
  }
  const secret=(role,kind)=>{try{return readCredential(role,kind,{env,credentialDirectory});}catch{throw deny();}};
  function inspect(identity){
-  admin(identity);const safe=role=>{const {version,settings}=current(role);let credentialConfigured=false;if(settings.enabled){try{secret(role,settings.credential);credentialConfigured=true;}catch{}}
+  admin(identity);const safe=role=>{const {version,settings}=current(role);let credentialConfigured=false;if(settings.enabled){try{const value=secret(role,settings.credential);if(leaks(settings,value))return {version,enabled:false,credentialConfigured:false,available:false};credentialConfigured=true;}catch{}}
    return {version,...settings,credentialConfigured,available:settings.enabled&&credentialConfigured};
   };return {chat:safe("chat"),researcher:safe("researcher")};
  }
@@ -54,7 +57,7 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
   admin(identity);validateRole(role);const next=normalized(role,settings);
   // Fail closed: a malformed/missing new credential must not replace the
   // current working configuration. No outbound probe is a side effect here.
-  if(next.enabled)secret(role,next.credential);
+  if(next.enabled&&leaks(next,secret(role,next.credential)))throw deny();
   db.exec("BEGIN IMMEDIATE");
   try{const old=current(role);if(!range(version,0,Number.MAX_SAFE_INTEGER-1)||old.version!==version)throw Error("Stale workload configuration");
    db.prepare("INSERT INTO local_workload_settings(role,version,settings_json) VALUES(?,?,?) ON CONFLICT(role) DO UPDATE SET version=excluded.version,settings_json=excluded.settings_json").run(role,version+1,JSON.stringify(next));db.exec("COMMIT");

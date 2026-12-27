@@ -57,10 +57,25 @@ The explicit `disabled` setting uses actual SQLite FTS5 and CodeGraph; vector st
 
 This mode uses lexical hashed vectors, not semantic embeddings, and creates a runtime-specific collection namespace. Chroma must be listening on the specified exact loopback port; failed indexing refuses startup. Do not connect to someone else's service or an existing shared Chroma instance. True semantic/BGE retrieval is not yet supported by this initial standalone entrypoint.
 
+## Project Settings
+
+After signing in with the durable local owner password, open **Settings → Project Settings** in the chat header or visit `/settings`. Temporary-key sessions cannot open or modify this page. The page displays the approved source, pinned revision, index and vector status, password change and local recovery instructions, and independent Chat and Researcher configuration.
+
+For either workload, save or disable the provider, exact model identifier, exact chat-completions endpoint, local credential source, timeout, request limits, and input/output/daily token budgets. The initial standalone runtime still executes retrieval only: configuring a workload does **not** enable execution, contact the endpoint, verify provider credentials remotely, or incur charges. A locally present credential is not proof that a provider accepts it.
+
+Choose one credential source per workload:
+
+- **Local environment**: Chat uses `CHAT_AI_API_KEY`; Researcher uses `RESEARCHER_AI_API_KEY`. Supply it privately to the server process before starting. Restart after changing the process environment.
+- **Private file**: create a `credentials` directory under the private runtime with owner-only permissions (0700). Put the corresponding credential in the fixed regular file `chat.credential` or `researcher.credential` with owner-only permissions (0600). No symlinks or shared/hard-linked files. Supply secrets privately; do not include them in commands, logs, the project config or Git.
+
+The UI never accepts, renders, or returns provider secrets. A missing or invalid selected credential prevents an enabled configuration from replacing the previous saved settings. Disabling one workload does not affect the other. Email OTP/SMTP remains unconfigured in this retrieval-only entrypoint; no mail is sent.
+
+To change the local owner password, enter the current password, choose and confirm the new password from Project Settings. A successful change revokes existing sessions and requires a new sign-in. Use the explicit operator recovery command below if the current password is lost.
+
 ## Scope and recovery
 - The source must be clean, explicitly approved, inside its configured source root, and checked out at the exact full ref. The loader reads supported committed files, never executes project code or reads ignored/untracked files.
 - Changing the source identity, owner or vector configuration requires a separate new private runtime. A new revision of the same source can be pinned explicitly on the next launch; old historical citations keep their former ref and cannot open a different snapshot.
-- This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-only. No hosted demo invitations, provider keys, AI answer generation, researcher, organization administration, or external MCP endpoints are enabled here. Those are separate restoration stages.
+- This entrypoint is deliberately local-only, owner-only, single-source, and retrieval-only. No hosted demo invitations, AI answer generation, Researcher execution, organization administration, or external MCP endpoints are enabled here. Provider configuration is saved separately but does not enable execution. Those are separate restoration stages.
 - Normal shutdown uses Ctrl+C and releases the runtime lock. An interrupted/crashed index may leave a lock or pending checkpoint. Do not delete them automatically; first verify the process is stopped and preserve the private database. Index/lock recovery tooling is a separate task.
 - If the temporary key is lost or the password needs resetting, stop the workspace, then run `npm run recover:local -- /absolute/private/project-brain-runtime` in a private terminal and type `RESET` when asked. It generates a new temporary key, revokes old credentials, and preserves the owner identity and history. Restart using the saved config and choose a new password. It refuses recovery while the workspace lock exists. Do not delete a lock automatically.
 - Windows ACL support is not yet implemented. Do not substitute permissive mode bits or publish private config.

@@ -9,6 +9,7 @@ function renderChat(html,sourceSlug,vectorMode){
  const hints=["Where is the project architecture documented?","Which files define the main modules?","Where are the installation instructions?","Find import relationships between modules."];
  return html.replace("<body>",'<body data-workspace="local">')
  .replace("Project knowledge &amp; code","Local source: "+sourceSlug)
+ .replace('<span>Help</span></a></li>','<span>Help</span></a></li><li><a id="localSettingsNav" href="/settings"><svg class="app-header-icon db-ico" aria-hidden="true"><use href="#i-settings"></use></svg><span>Project Settings</span></a></li>')
  .replace('Try: "How does release pinning work?" or "What is the architecture of AI Agent Fabric?"','Try: "Where is the project architecture documented?"')
  .replace(/(<div id="quickHintsMenu" class="quick-hints-menu">).*?(<\/div>)/s,(_,start,end)=>start+hints.map(q=>'<button type="button" class="quick-hint-item">'+q+'</button>').join("")+end)
  .replace(/(<div class="demo-help-body"[^>]*>).*?(<\/div><sl-button slot="footer" id="closeHelpFooter")/s,(_,start,end)=>start+localHelp+end);
