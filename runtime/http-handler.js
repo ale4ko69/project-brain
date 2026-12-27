@@ -14,16 +14,17 @@ const {createPublicInfo}=require("./public-info");
 const assetRoot=path.resolve(__dirname,"../demo");
 const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 function digest(value){return createHash("sha256").update(String(value)).digest();}
-function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null,hostedPageRenderer=null}){
+function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null,hostedPageRenderer=null,hostedAdmissionRoutes=null}){
  if(!["local","hosted"].includes(profile)||typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Explicit runtime profile and approved source required");
  if(profile==="local"&&(!localWorkspace||retrievalAdmission!==null)||profile==="hosted"&&(localWorkspace!==null||!retrievalAdmission||typeof retrievalAdmission.admit!=="function"||typeof retrievalAdmission.retryAfterSeconds!=="function"))throw Error("Explicit profile-specific admission required; local-only workspace cannot use hosted admission");
  if(profile==="local"&&hostedAssetResolver!==null||profile==="hosted"&&typeof hostedAssetResolver!=="function")throw Error("Explicit profile-specific asset resolver required");
  if(profile==="local"&&hostedPageRenderer!==null||profile==="hosted"&&typeof hostedPageRenderer!=="function")throw Error("Explicit profile-specific page renderer required");
+ if(profile==="local"&&hostedAdmissionRoutes!==null||profile==="hosted"&&hostedAdmissionRoutes===null)throw Error("Explicit profile-specific auth route adapter required");
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex access token");
  if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp&&localWorkspace.allowLocalOtp!==true||localWorkspace.sourceSlug!==sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.setupHtml!=="string"||typeof auth.status!=="function"||typeof localWorkspace.renderChat!=="function"||!history||chat&&(chat.kind!=="local-grounded-chat"||chat.sourceSlug!==localWorkspace.sourceSlug||typeof chat.resultCurrent!=="function")||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
  const slug=sourceSlug;
  const publicInfo=createPublicInfo(profile==="local"?"production":"demo");
- const authHttp=createAuthHttp({adapter:auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,guestObservability,notifications,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
+ const authHttp=createAuthHttp({adapter:auth,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,hostedAdmissionRoutes,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
  return async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
