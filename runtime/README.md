@@ -196,3 +196,12 @@ scope for transcript import and history replay proofs before and after
 authentication revalidation, never a default public project. The hosted
 entrypoint retains its fixed approved public slug; local history authority
 and persisted history schema are unchanged.
+
+The shared history store now also requires an explicit canonical source
+slug. An existing source-bound database must retain that exact binding.
+Historically unbound single-source databases are rejected unless the
+trusted deployment entrypoint supplies its exact matching legacy scope
+(without a local relation revision). The hosted entrypoint supplies its
+original fixed scope explicitly; standalone does not claim unbound
+legacy databases. Existing local history migrations and table names
+remain unchanged.

@@ -105,7 +105,7 @@ test("approved arbitrary Git source flows through scoped history and display; fo
  assert.equal(scoped.context(owner,chat.id,a.ref).length,1);
  assert.equal(scoped.context(owner,chat.id,b.ref).length,0);
  assert.throws(()=>createDemoHistory(historyDb,{sourceSlug:b.slug}),/scope mismatch/);
- assert.throws(()=>createDemoHistory(historyDb),/scope mismatch/);
+ assert.throws(()=>createDemoHistory(historyDb),/Invalid history source scope/);
  assert.equal(createDemoHistory(historyDb,{sourceSlug:a.slug}).read(owner,chat.id).turns.length,2);
  for(const bad of ["../secret","alpha-project/../secret","alpha-project//secret","https://example.invalid","alpha-project/a\\b","/alpha-project/readme"])assert(!displayCitation({path:bad,ref:a.ref}));
  assert(!displayCitation({path:a.slug+"/README.md",ref:"HEAD"}));

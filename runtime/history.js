@@ -32,19 +32,21 @@ function validateResult(result,mode,permittedPath,relationRef=null){
  const json=JSON.stringify(stored);if(Buffer.byteLength(json)>128*1024)throw Error("Conversation result exceeds storage bound");return json;
 }
 // sourceSlug is an immutable deployment-side source assignment, never a request field.
-function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug="ai-agent-fabric",relationRef=null}={}){
+function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug,relationRef=null,legacySourceSlug=null}={}){
  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_history_scope'").get())throw Error("Source-scoped local history requires its authorized store");
  if(relationRef!==null&&(typeof relationRef!=="string"||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(relationRef)))throw Error("Invalid local relation revision");
  if(typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Invalid history source scope");
+ if(legacySourceSlug!==null&&(legacySourceSlug!==sourceSlug||relationRef!==null))throw Error("Invalid legacy history source scope");
  const assertLegacy=()=>{if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_history_scope'").get())throw Error("Source-scoped local history requires its authorized store");};
  const permittedPath=value=>typeof value==="string"&&value.length<=512&&canonicalSourcePath(value)===sourceSlug;
  // Bind a database to one source, preventing a configuration change from replaying
- // previously stored answers under another source. Unbound legacy DBs are demo-only.
+ // previously stored answers under another source. Only an explicit deployment
+ // legacy binding can authorize a historically unbound database.
  db.exec("BEGIN IMMEDIATE");try{
   const legacy=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='demo_chats'").get());
   db.exec("CREATE TABLE IF NOT EXISTS demo_history_source_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_slug TEXT NOT NULL)");
   const binding=db.prepare("SELECT source_slug FROM demo_history_source_scope WHERE singleton=1").get();
-  if(binding?binding.source_slug!==sourceSlug:legacy&&sourceSlug!=="ai-agent-fabric")throw Error("History database source scope mismatch");
+  if(binding?binding.source_slug!==sourceSlug:legacy&&legacySourceSlug!==sourceSlug)throw Error("History database source scope mismatch");
   if(!binding)db.prepare("INSERT INTO demo_history_source_scope VALUES(1,?)").run(sourceSlug);
   db.exec("COMMIT");
  }catch(e){db.exec("ROLLBACK");throw e;}
