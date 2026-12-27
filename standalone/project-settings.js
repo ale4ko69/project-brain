@@ -1,14 +1,14 @@
 "use strict";
 const path=require("node:path"),fs=require("node:fs");
 const {createAuthHttp}=require("../demo/auth-http");
-const {createPublicInfo}=require("../demo/public-info");
+const {createPublicInfo}=require("../runtime/public-info");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {containsCredential}=require("../demo/history");
 const html=fs.readFileSync(path.join(__dirname,"ui-settings.html"),"utf8");
 const script=fs.readFileSync(path.join(__dirname,"ui-settings.js"),"utf8");
 const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");
 const PATHS=new Set(["/settings","/local/settings/get","/local/settings/save","/local-assets/settings.js","/local-assets/settings.css"]);
-const publicInfo=createPublicInfo();
+const publicInfo=createPublicInfo("production");
 const roleLabels={chat:"Chat",researcher:"Researcher"};
 function safeSettings(all,chatCapability=null,researcherCapability=null){
  const out={};

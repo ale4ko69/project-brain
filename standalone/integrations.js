@@ -1,8 +1,8 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path"),{createAuthHttp}=require("../demo/auth-http"),{createPublicInfo}=require("../demo/public-info"),{createIntegrationArtifact}=require("./integration-artifact");
+const fs=require("node:fs"),path=require("node:path"),{createAuthHttp}=require("../demo/auth-http"),{createPublicInfo}=require("../runtime/public-info"),{createIntegrationArtifact}=require("./integration-artifact");
 const html=fs.readFileSync(path.join(__dirname,"ui-integrations.html"),"utf8"),script=fs.readFileSync(path.join(__dirname,"ui-integrations.js"),"utf8"),css=fs.readFileSync(path.join(__dirname,"ui-integrations.css"),"utf8");
 const PATHS=new Set(["/integrations","/local/integrations/get","/local-assets/integrations.js","/local-assets/integrations.css"]),DOWNLOAD="/local/integrations/download/";
-const publicInfo=createPublicInfo();
+const publicInfo=createPublicInfo("production");
 function createIntegrations({auth,runtimeDir,origin}={}){
  const security=createAuthHttp({adapter:auth}),artifact=createIntegrationArtifact(runtimeDir);
  const durable=identity=>auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.subject===auth.getAdminSubject();

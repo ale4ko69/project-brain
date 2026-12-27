@@ -156,8 +156,8 @@
 !/mcp/test/fixture-server.js
 !/mcp/test/knowledge-tools.test.js
 !/mcp/test/stdio.test.js
-!/demo/public-info.js
 !/tests/public-info.test.js
+!/tests/profile-release-provenance.test.js
 !/api/
 !/api/handler.js
 !/api/README.md
@@ -241,6 +241,7 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/public-info.js
 !/runtime/README.md
 !/tests/neutral-http-handler.test.js
 

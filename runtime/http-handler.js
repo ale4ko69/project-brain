@@ -7,7 +7,7 @@ const {LOCAL_OWNER_METHOD}=require("../shared/local-owner-auth");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createAuthHttp}=require("../demo/auth-http");
 const {safeText,containsCredential}=require("../demo/history");
-const {createPublicInfo}=require("../demo/public-info");
+const {createPublicInfo}=require("./public-info");
 // Shared browser assets remain at their historical locations until a separate
 // migration. Only the existing fixed route map / pinned Shoelace list resolves
 // paths from this constant; no request-controlled directory is accepted.
@@ -20,7 +20,7 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex access token");
  if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp&&localWorkspace.allowLocalOtp!==true||localWorkspace.sourceSlug!==sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.setupHtml!=="string"||typeof auth.status!=="function"||typeof localWorkspace.renderChat!=="function"||!history||chat&&(chat.kind!=="local-grounded-chat"||chat.sourceSlug!==localWorkspace.sourceSlug||typeof chat.resultCurrent!=="function")||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
  const slug=sourceSlug;
- const publicInfo=createPublicInfo();
+ const publicInfo=createPublicInfo(profile==="local"?"production":"demo");
  const authHttp=createAuthHttp({adapter:auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,chatProvider:chat,providerSettings,guestObservability,notifications,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
  return async(req,res)=>{
