@@ -52,6 +52,16 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   });
   return view(row(principal.subject,id));
  }
+ function capability(input){
+  owner(input);const unavailable={available:false,remainingRequests:0,tokenBudgetAvailable:false,concurrencyAvailable:false};
+  try{
+   if(!ready())return unavailable;
+   const prepared=workloads.prepare("researcher");
+   if(prepared.role!=="researcher"||!prepared.isCurrent())return unavailable;
+   const budget=createWorkloadLedger(db,{clock,limits:{chat:inactiveChat,researcher:prepared.limits}}).remaining("researcher");
+   return {available:true,remainingRequests:budget.requests,tokenBudgetAvailable:budget.tokenBudgetAvailable,concurrencyAvailable:budget.concurrencyAvailable,provider:prepared.provider,model:prepared.model};
+  }catch{return unavailable;}
+ }
  function list(input){const principal=owner(input);return db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 100").all(principal.subject,slug).map(view);}
  function get(input,id){const principal=owner(input);return view(row(principal.subject,id));}
  function artifact(input,id){
@@ -140,6 +150,6 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    return view(row(principal.subject,id));
   }finally{active.delete(id);}
  }
- return Object.freeze({enqueue,list,get,artifact,run,cancel,recoverInterrupted});
+ return Object.freeze({capability,enqueue,list,get,artifact,run,cancel,recoverInterrupted});
 }
 module.exports={createLocalResearcher};

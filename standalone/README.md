@@ -197,3 +197,13 @@ SMTP integration is verified with synthetic injected transport and actual
 local HTTP/authentication; an operator-provided SMTP account must still be
 verified by the explicit test step. For credentials, TLS, retry limits and
 restart snapshot limitations, see [Authentication and permissions](../docs/access.md).
+
+### Manual Researcher
+
+After setting its independent provider and budget in Project Settings, open
+Researcher from the local workspace menu using the durable owner password.
+Select an approved indexed file, queue it (no model call), then explicitly
+acknowledge the possible cost and Run. Review the durable job stage or cancel
+a running job; completed notes are private generated artifacts with source
+citations, not updates to the approved source index. Nothing is automatically
+scheduled or rerun after restart. See [Researcher](../docs/researcher.md).

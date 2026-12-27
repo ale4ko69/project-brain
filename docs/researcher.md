@@ -68,7 +68,42 @@ design.
 
 This foundation has been tested against real synthetic local Git snapshots,
 SQLite storage, owner password sessions, and mocked external provider
-responses. No actual model was called. Standalone HTTP and Researcher UI,
-durable multi-file batches, scheduling, pause/resume, historical-revision
+responses. No actual model was called. Durable multi-file batches, scheduling, pause/resume, historical-revision
 artifact export, and integration with a separate validated research wiki
 remain follow-up work. The hosted demo behavior is unchanged.
+
+### Local Researcher page
+
+In the standalone workspace, sign in with the durable owner password and open
+Researcher from the existing navigation. Configure its own model/provider,
+credential reference and budget in Project Settings. Availability only
+means the local configuration, approved source and credential are ready; it
+does not perform a remote verification or paid model call.
+
+The page lists the exact approved indexed snapshot paths and allows filtering
+the file chooser. Queue selected file creates a durable job with no model
+dispatch. Check the explicit cost acknowledgement and select Run on an
+individual queued job. While the request is in progress the page polls
+status without model calls; the current stage is displayed and Cancel asks
+the active runner to abort. Closing the in-flight HTTP request cancels it.
+A dispatched request may still consume provider credits. The page shows
+complete notes as text only, with buttons to view exact indexed source
+citations. A note becomes unavailable if its approved source revision or
+fingerprint changes.
+
+Interrupted recovery requires explicit confirmation that the previous worker
+has stopped, within the locked local runtime. It marks old running jobs
+interrupted without replay or model calls; a live worker cannot be marked
+interrupted. Queued jobs are never automatically started on restart.
+
+The password-only local routes, all POST with CSRF, are
+/local/researcher/status, /enqueue, /run, /cancel, /note and /recover
+(under the same prefix). The browser obtains the actual source/ref/path list
+from status; enqueue rejects paths not in that snapshot and the job runner
+again checks the indexed file. No arbitrary filesystem path or hosted
+authentication is accepted. The hosted demo remains unchanged.
+
+Test evidence: actual standalone HTTP with synthetic Git files, private
+SQLite, durable password, separate Chat/Researcher configurations, mocked
+Researcher responses and restart. No actual external model, paid workload,
+automatic schedule or source mutation was used.
