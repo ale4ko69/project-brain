@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
 const {createKnowledge}=require("../runtime/knowledge");
 const {createAdminObservability,approvedSourceRegistry}=require("../demo/admin-observability");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("../runtime/auth-http");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"owner"},guest={...owner,role:"demo"};
 test("real SQLite counts and vector metadata, scanner status, source registration without index mutation",async()=>{
  const db=new DatabaseSync(":memory:");try{
@@ -29,7 +29,7 @@ test("approved source registry rejects arbitrary protocols/credentials/hosts and
  for(const input of [{kind:"github",url:"http://github.com/owner/repo"},{kind:"github",url:"https://u:p@github.com/owner/repo"},{kind:"github",url:"https://example.invalid/owner/repo"},{kind:"folder",path:"../relative"}])assert.throws(()=>approvedSourceRegistry(JSON.stringify([input])));
 });
 test("HTTP admin endpoint requires verified admin cookie-CSRF and fresh authorization",async()=>{
- let identity=guest,calls=0;const service=createAuthHttp({adapter:{authenticate:async()=>identity},adminApi:{dashboard:async()=>{calls++;return {status:"fixture"};}}});
+ let identity=guest,calls=0;const service=createAuthHttp({adapter:{authenticate:async()=>identity},hostedAdmissionRoutes:require("../demo/admin-http").createHostedAdminRoutes({adminApi:{dashboard:async()=>{calls++;return {status:"fixture"};}}})});
  async function request(){let status,body;await service.handle({method:"POST",url:"/auth/admin/dashboard",headers:{}},{writeHead(v){status=v;},end(v){body=JSON.parse(v);}});return {status,body};}
  assert.equal((await request()).status,403);assert.equal(calls,0);
  identity=owner;assert.equal((await request()).status,200);assert.equal(calls,1);

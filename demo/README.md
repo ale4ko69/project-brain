@@ -5,3 +5,7 @@ See [architecture](../docs/architecture.md), [operations](../docs/operations.md)
 This permanent `demo` branch is separately published; never use it as the default local installation. With reviewed private configuration and prepared data, hosted operators use explicit `npm run start:demo` (identical to the existing systemd command `node demo/index.js serve`) or the separate `npm run index:demo`. No bare npm start/index launches a hosted process. Source staging via `npm run publish:demo` is not activation. For private project installation use `main`.
 
 The hosted embedding launcher is explicit: `npm run embedding:demo` is equivalent to the existing direct supervised command `node demo/bge-worker.mjs` and accepts legacy deployment configuration aliases. The neutral `npm run embedding` command is kept for isolated local tests and uses only canonical owner inputs. Neither command installs model artifacts or starts Chroma.
+
+### Fixed hosted chat source
+
+The authenticated hosted chat displays one disabled Project / source ComboBox for the approved public AI Agent Fabric repository. It shows the full currently published ready index commit only when the current session has valid Fabric source-policy proof, otherwise the revision is unavailable. This is read-only metadata, not a branch claim, selector, source-discovery API or new access grant. Both guest and administrator chat remain bound to the same hosted source. The standalone password-owner multi-source selector and OTP primary-only behavior are unchanged.

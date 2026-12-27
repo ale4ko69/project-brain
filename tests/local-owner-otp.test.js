@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http");
 const {initializeLocalOwner,rotateLocalOwnerKey,configureLocalOwnerEmail,createLocalOwnerAuth}=require("../shared/local-owner-auth");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("../runtime/auth-http");
 const skip=process.platform==="win32"||typeof process.getuid!=="function",origin="http://127.0.0.1:18080",email="owner@example.invalid";
 const id=c=>c.split(";")[0].split("=")[1], pairs=c=>c.map(x=>x.split(";")[0]).join("; ");
 function setup(t){const directory=fs.mkdtempSync(path.join(os.tmpdir(),"pb-owner-otp-"));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));const owner=initializeLocalOwner({directory});return {directory,owner};}

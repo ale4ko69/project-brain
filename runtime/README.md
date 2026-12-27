@@ -96,3 +96,103 @@ Include the neutral worker in the release source allowlist, plus the hosted
 wrapper and legacy config adapter only for hosted startup. These tests use
 synthetic files and a fake transformer; actual model installation/inference
 and private service validation remain separate.
+
+## Shared authentication transport and component asset inventory
+
+`auth-http.js` and `shoelace-assets.json` are the shared HTTP authentication
+transport and fixed component asset allowlist for both profiles. They retain
+the exact former implementations and filenames under this neutral directory,
+including profile-specific cookie, CSRF, local-origin and hosted admission
+checks. Standalone startup no longer imports any JavaScript or JSON module
+from the historical demo directory. Its shared browser templates still use
+fixed historical asset paths; relocation does not yet remove those assets or
+split hosted-only routes from the common transport. Replace the two former
+demo paths in both explicit release allowlists without retaining duplicates.
+
+## Shared shell assets
+
+The pinned browser routes for `/preview-assets/shell.css`,
+`/preview-assets/auth.css` and `/preview-assets/components.js` now resolve
+their byte-identical shared files under `ui/assets/`. Both profiles retain
+the original URLs, media types, CSP and route restrictions. The Chrome
+extension build consumes the same shell stylesheet; its packaged file
+name and bytes are unchanged. Include the new three paths in explicit
+release allowlists instead of the old demo paths. The shared Chat
+template/controller and hosted-only browser pages have not moved yet.
+
+## Hosted static asset boundary
+
+The hosted entrypoint explicitly supplies its fixed static asset resolver
+from `demo/browser-assets.js`. It owns the token-preview HTML and preview,
+hosted login, admin and guest-observability scripts; their existing URLs,
+CSP and media types are unchanged. The common handler resolves shared
+assets first, and authenticated page handling still takes precedence over
+the token-preview fallback. Local startup neither imports nor accepts a
+hosted resolver. The preview stylesheet remains shared because local Chat
+and Dashboard use it. Include the new resolver in the hosted artifact
+allowlist only. Hosted authenticated page rendering and authorization route
+extension are separate later steps.
+
+## Hosted page boundary
+
+`demo/browser-pages.js` owns hosted page selection, including authenticated
+login/chat, guest/administrator views, the guarded original-login visual
+preview and the unauthenticated token-only root. It is injected by the
+hosted entrypoint and cannot be supplied to a private local workspace.
+Common response headers, authentication resume, profile-specific access
+and original status/redirect precedence remain unchanged. The local
+handler retains its own login/setup and shared Chat rendering, with
+existing owner checks and denial of unsupported hosted pages. No hosted
+page renderer loads at standalone startup. Include its source path in
+the hosted release allowlist only. Authentication-route extraction is a
+separate step.
+
+## Hosted admission HTTP extension
+
+Hosted invitations, notification/access requests and guest observability
+are implemented in the explicit `demo/admission-http.js` extension. The
+hosted entrypoint injects it with the exact approved source slug. The
+shared auth transport still owns request method, bounded JSON, cookies,
+CSRF, identity revalidation and generic responses; no hosted route can
+bypass those checks through the extension. Anonymous access request
+responses retain their uniform privacy-preserving error behavior.
+Local-owner transport does not accept the hosted adapter and rejects
+unknown auth routes after checking local-origin authority. Hosted
+administrator routes, shared chat/profile authorization and OTP
+compatibility remain unchanged pending separate review. Include the new
+extension only in the hosted artifact allowlist.
+
+## Hosted administrator HTTP extension
+
+`demo/admin-http.js` owns the fixed administrator routes for dashboard,
+sources, source policy, teams, models and scanner control. The hosted
+entrypoint composes the administrator and admission route adapters. Both
+use the same authentication transport, including bounded JSON, cookie
+and CSRF enforcement, exact verified administrator role and fresh
+identity rechecks before mutations and before returning results. Local
+owner routes do not load either extension and unsupported administrator
+URLs remain inaccessible. No shared history, profile, local settings or
+provider selection logic has changed. Include this extension only in the
+hosted release allowlist.
+
+## Neutral shared Chat UI
+
+The shared Chat template `ui/ui-chat.html`, controller
+`ui/assets/ui-chat.js`, and preview stylesheet `ui/assets/ui-preview.css`
+are relocated byte-for-byte. Shared asset resolution is now project-rooted
+and no longer requires the historical demo directory. Browser URLs,
+existing Shoelace components, selected-source controls and hosted single
+source behavior remain unchanged. The hosted renderer loads the same
+neutral Chat template after its existing authorization checks. About's
+shared attestation requires the new exact template/controller paths;
+the old paths are not accepted or retained. Replace all three source
+paths in both profile release allowlists.
+
+## Explicit history authorization source
+
+The shared auth transport receives the approved source slug from its
+actual entrypoint when a source policy is supplied. It uses that exact
+scope for transcript import and history replay proofs before and after
+authentication revalidation, never a default public project. The hosted
+entrypoint retains its fixed approved public slug; local history authority
+and persisted history schema are unchanged.

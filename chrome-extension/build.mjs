@@ -10,7 +10,7 @@ export const PACKAGED_FILES=Object.freeze({
   'popup.css':'chrome-extension/popup.css',
   'popup.mjs':'chrome-extension/popup.mjs',
   'sdk/client.mjs':'sdk/client.mjs',
-  'shell.css':'demo/ui-shell.css',
+  'shell.css':'ui/assets/ui-shell.css',
   'logo.svg':'ui/assets/project-brain.svg',
   'icon.png':'ui/assets/project-brain-favicon.png',
   'LICENSE':'LICENSE'

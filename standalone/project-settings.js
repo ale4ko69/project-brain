@@ -1,6 +1,6 @@
 "use strict";
 const path=require("node:path"),fs=require("node:fs");
-const {createAuthHttp}=require("../demo/auth-http");
+const {createAuthHttp}=require("../runtime/auth-http");
 const {createPublicInfo}=require("../runtime/public-info");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
 const {containsCredential}=require("../runtime/history");
