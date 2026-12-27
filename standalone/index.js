@@ -81,7 +81,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   }catch{smtp=null;} // Optional email config must never prevent password startup.
   const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
   const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
-  const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
+  const history=createDemoHistory(db,{sourceSlug:source.slug,relationRef:source.ref}),profiles=createDemoProfiles(db);
   const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});

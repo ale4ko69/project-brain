@@ -85,3 +85,14 @@ test("legacy history is bound to its original Fabric scope, never repurposed for
   assert.throws(()=>createDemoHistory(db,{sourceSlug:"other-project"}),/scope mismatch/);
  }finally{db.close();}
 });
+
+
+test("local opt-in typed Python relation history only accepts current-scope cited endpoints; hosted strips fields",()=>{
+ const db=new DatabaseSync(":memory:"),hostedDb=new DatabaseSync(":memory:");try{
+  const local=createDemoHistory(db,{sourceSlug:"local-project",relationRef:"a".repeat(40)}),chat=local.create(owner),source="local-project/a.py",target="local-project/b.py",ref="a".repeat(40);
+  const fact={source,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target,targetSymbol:"helper",targetLine:1,kind:"python-static-call"};
+  const result={status:"retrieval-only",citations:[{path:source,ref},{path:target,ref},{path:"local-project/old.py",ref:"b".repeat(40)}],symbolRelations:[fact,{...fact,target:"other/secret.py"},{...fact,target:"local-project/old.py"},{...fact,targetSymbol:"sk-abcdefghijklmnopqrs123"},{...fact,kind:"dynamic-call"},{...fact,column:-1}],symbolRelationCoverage:{calls:1,inheritance:0,dynamic:0,unresolved:0,resolved:1}};
+  const saved=local.append(owner,chat.id,randomUUID(),"q","retrieval",result);assert.deepEqual(saved.symbolRelations,[{...fact,ref}]);assert.deepEqual(saved.symbolRelationCoverage,result.symbolRelationCoverage);
+  const host=createDemoHistory(hostedDb),hostChat=host.create(owner),h=host.append(owner,hostChat.id,randomUUID(),"q","retrieval",result);assert.equal(h.symbolRelations,undefined);
+ }finally{db.close();hostedDb.close();}
+});
