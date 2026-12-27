@@ -12,3 +12,5 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [Operations](operations.md)
 - [Configuration contract](configuration.md)
 - [Third-party notices](third-party.md)
+
+- [Development restoration specification](development-restoration.md)
