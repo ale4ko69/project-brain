@@ -35,3 +35,56 @@ test("300+ private raw provider deltas do not introspect; only validated section
  let checks=0,seen=[];const result=await readGroundedSse(sse(parts),{paths:new Set([path]),authorize:()=>{checks++;return true;},onSection:x=>seen.push(x)});assert.equal(checks,2);assert.equal(seen.length,2);assert.equal(result.parsed.text,a.text+"\n\n"+b.text);
  let active=true;checks=0;seen=[];await assert.rejects(()=>readGroundedSse(sse(parts),{paths:new Set([path]),authorize:()=>{checks++;return active;},onSection:x=>{seen.push(x);active=false;}}),/revoked/);assert.equal(checks,2);assert.deepEqual(seen,[a]);
 });
+
+test("browser NDJSON consumer exposes only real stages, bounded sections, terminal result and elapsed clock",async()=>{
+ const {readChatResponse,previewText,elapsedLabel}=require("../demo/ui-chat");
+ const enc=new TextEncoder();let controller,notified,finished=false;
+ const signal=new AbortController(),events=[];
+ const response=new Response(new ReadableStream({start(c){controller=c;}}),{headers:{"Content-Type":"application/x-ndjson"}});
+ const sectionReady=new Promise(resolve=>notified=resolve),pending=readChatResponse(response,{signal:signal.signal,onStage:s=>events.push(s),onSection:s=>{events.push(previewText(s));notified();}}).then(x=>{finished=true;return x;});
+ const frame=x=>controller.enqueue(enc.encode(JSON.stringify(x)+"\n"));
+ frame({type:"stage",stage:"retrieving"});frame({type:"stage",stage:"generating"});frame({type:"stage",stage:"fake-progress"});
+ frame({type:"section",text:"```mermaid\nflowchart TD\nA-->B"});await sectionReady;
+ assert.equal(finished,false);assert.deepEqual(events,["retrieving","generating","Diagram available after the answer is validated."]);
+ frame({type:"stage",stage:"validating"});frame({type:"stage",stage:"saving"});frame({type:"final",status:200,result:{status:"grounded-ai",answer:"Complete"}});controller.close();
+ assert.equal((await pending).result.answer,"Complete");assert.deepEqual(events.slice(-2),["validating","saving"]);
+ assert.equal(elapsedLabel(65999),"1:05");assert.equal(elapsedLabel(0),"0:00");assert.equal(previewText("ordinary Markdown"),"ordinary Markdown");assert(!previewText("> ~~~mmd\ngraph TD\nsecret").includes("secret"));
+ const complete=await readChatResponse(new Response(JSON.stringify({status:"grounded-ai",answer:"Compatible complete"})));
+ assert.equal(complete.result.answer,"Compatible complete");
+});
+test("browser stream disconnect and Stop discard unfinished response; saved recovery only matches exact request",async()=>{
+ const {readChatResponse,savedTurn}=require("../demo/ui-chat");let controller,cancelled=false,sectionReady;
+ const response=new Response(new ReadableStream({start(c){controller=c;},cancel(){cancelled=true;}}),{headers:{"Content-Type":"application/x-ndjson"}});
+ const signal=new AbortController(),ready=new Promise(resolve=>sectionReady=resolve),pending=readChatResponse(response,{signal:signal.signal,onSection:sectionReady});
+ controller.enqueue(new TextEncoder().encode(JSON.stringify({type:"section",text:"partial only"})+"\n"));await ready;signal.abort();await assert.rejects(pending,/cancelled|Incomplete/);assert(cancelled);
+ const truncated=new Response(JSON.stringify({type:"section",text:"partial"})+"\n",{headers:{"Content-Type":"application/x-ndjson"}});await assert.rejects(readChatResponse(truncated),/Incomplete/);
+ const request={chatId:"chat",requestId:"req",question:"Question?",mode:"ai"},turn={requestId:"req",question:"Question?",mode:"ai",result:{status:"grounded-ai",answer:"Saved"}};
+ assert.equal(savedTurn({chat:{id:"chat"},turns:[turn]},request),turn);
+ for(const value of [{chat:{id:"foreign"},turns:[turn]},{chat:{id:"chat"},turns:[{...turn,requestId:"other"}]},{chat:{id:"chat"},turns:[{...turn,mode:"retrieval"}]},{chat:{id:"chat"},turns:[{...turn,question:"Other?"}]},{chat:{id:"chat"},turns:[{...turn,result:{status:"unavailable"}}]},{chat:{id:"chat"},turns:[]}])assert.equal(savedTurn(value,request),null);
+});
+
+test("actual local composer DOM controller stops, removes ephemeral preview and recovers lost final without resubmission",async()=>{
+ const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),{readChatResponse,previewText,savedTurn,elapsedLabel,chatStages}=require("../demo/ui-chat");
+ const source=fs.readFileSync(path.join(__dirname,"../demo/ui-chat.js"),"utf8"),start=source.indexOf(' const stopButton=el("btnStop")'),end=source.indexOf(' input.addEventListener("keydown"',start);
+ assert(start>0&&end>start);
+ const nodes=[],handlers={},renders=[],queries=[],lookup=[],intervals=[];let transport,committed=null,now=1000,cancelled=0;
+ function element(tag,cls="",text=""){
+  const children=[],classes=new Set((cls||"").split(" ").filter(Boolean)),obj={tag,cls,textContent:text,children,hidden:false,disabled:false,removed:false,events:{},classList:{add:x=>classes.add(x),toggle:(x,v)=>v?classes.add(x):classes.delete(x),contains:x=>classes.has(x)},setAttribute(){},addEventListener:(n,f)=>obj.events[n]=f,append:(...items)=>children.push(...items),remove:()=>{obj.removed=true;},closest:()=>obj,querySelectorAll:()=>[],focus(){}};
+  nodes.push(obj);return obj;
+ }
+ const send=element("button"),stop=element("button"),input=element("textarea");input.value="Question?";stop.hidden=true;
+ const form=element("form"),dot=element("span"),messages=element("div");messages.querySelector=()=>null;
+ const map={btnStop:stop,chatComposerForm:form,connectionDot:dot,chatHeaderTitle:element("div")},el=id=>map[id];
+ const mockFetch=async(_url,opts)=>{const request=JSON.parse(opts.body);queries.push(request);let controller;const stream=new ReadableStream({start(c){controller=c;},cancel(){cancelled++;}});transport={frame(x){controller.enqueue(new TextEncoder().encode(JSON.stringify(x)+"\n"));},close(){controller.close();}};return new Response(stream,{headers:{"Content-Type":"application/x-ndjson"}});};
+ const context={localWorkspace:true,el,button:send,input,messages,node:element,append:(kind,text)=>element(kind,"bubble",text),mode(){},markdownFragment:text=>element("fragment","",text),clearSelection(){},busy:false,csrf:"fixture",historyReady:true,selectionBusy:false,activeChatId:"chat",answerMode:"ai",generation:0,controller:null,chats:[],readChatResponse,previewText,savedTurn,elapsedLabel,chatStages,AbortController,crypto:{randomUUID:()=>String(queries.length+1)},Date:{now:()=>now},setInterval:fn=>{intervals.push(fn);return intervals.length;},clearInterval(){},fetch:mockFetch,historyPost:async(route,body)=>{lookup.push([route,body]);return {chat:{id:"chat",title:"Recovered"},turns:committed?[committed]:[]};},render:(result,chatId,requestId)=>renders.push({result,chatId,requestId}),refreshChats:async()=>{},location:{replace(){throw Error("unexpected redirect");}}};
+ vm.runInNewContext(source.slice(start,end),context);
+ const submit=()=>form.events.submit({preventDefault(){}}),tick=()=>new Promise(resolve=>setImmediate(resolve));
+ let pending=submit();await tick();assert.equal(stop.hidden,false);assert.equal(send.hidden,true);
+ transport.frame({type:"stage",stage:"retrieving"});transport.frame({type:"stage",stage:"generating"});transport.frame({type:"section",text:"```mermaid\nflowchart TD\nA-->B"});await tick();
+ assert(nodes.some(n=>n.textContent==="Generating grounded answer"));assert(nodes.some(n=>n.textContent==="Diagram available after the answer is validated."));assert(!nodes.some(n=>n.textContent.includes("flowchart TD")));
+ now=3000;intervals.at(-1)();assert(nodes.some(n=>n.textContent==="0:02"));
+ stop.events.click();await pending;assert.equal(cancelled,1);assert.equal(stop.hidden,true);assert.equal(send.hidden,false);assert.equal(renders.length,0);assert(nodes.filter(n=>n.classList.contains("stream-preview")).every(n=>n.removed));assert(nodes.filter(n=>n.cls==="typing-indicator").every(n=>n.removed));
+ let check=nodes.filter(n=>n.textContent==="Check saved response").at(-1);await check.events.click();assert.equal(queries.length,1);assert.equal(renders.length,0);assert.equal(lookup.at(-1)[0],"get");
+ input.value="Second?";pending=submit();await tick();const request=queries.at(-1);transport.frame({type:"section",text:"Discard this partial"});await tick();committed={requestId:request.requestId,question:request.question,mode:request.mode,result:{status:"grounded-ai",answer:"Saved final"}};transport.close();await pending;
+ assert.equal(renders.length,0);check=nodes.filter(n=>n.textContent==="Check saved response").at(-1);await check.events.click();assert.equal(queries.length,2);assert.equal(renders.length,1);assert.equal(renders[0].result.answer,"Saved final");assert.equal(lookup.at(-1)[0],"get");assert.equal(dot.classList.contains("disconnected"),false);
+});
