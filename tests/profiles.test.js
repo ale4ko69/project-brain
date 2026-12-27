@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {DatabaseSync}=require("node:sqlite");
-const {createDemoProfiles}=require("../demo/profiles");
+const {createDemoProfiles}=require("../runtime/profiles");
 const admin={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",email:"admin@example.invalid"};
 const guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"};
 test("profile preferences persist by verified subject; cannot mutate permissions, email or another subject",()=>{
@@ -33,7 +33,7 @@ test("protected profile HTTP routes enforce subject, expiry and immutable permis
  }finally{db.close();}
 });
 test("answer style is enforced from fixed prompt enum and cannot inject provider instructions",async()=>{
- const {createChatProvider}=require("../demo/ai-provider");let calls=0;
+ const {createChatProvider}=require("../runtime/ai-provider");let calls=0;
  const answer=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture-secret",request:async(url,opts)=>{calls++;assert.match(JSON.parse(opts.body).messages[0].content,/engineering details/i);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"fixture",citations:["alpha/a"]})}}]}));}});
  const params={question:"fixture",evidence:[{path:"alpha/a",content:"fixture"}],runner:{role:"chat",userId:"a",model:"fixture",secretRef:"secret://fixture"},reservation:{allowed:true,role:"chat",principal:"a"}};
  await assert.rejects(()=>answer({...params,responseDetailLevel:"arbitrary"}));assert.equal(calls,0);

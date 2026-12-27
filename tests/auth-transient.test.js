@@ -82,7 +82,7 @@ test("429 without Retry-After respects central fixed minute, shared negative coo
  f.advance(60000);await f.adapter.resume(second);assert.equal(f.calls(),before+2);await f.adapter.resume(f.args);assert.equal(f.calls(),before+3);
 });
 test("full HTTP + real chat + knowledge + actual SSE parser stays under central request cap for 300+ deltas",async t=>{
- const f=await fixture(),{DatabaseSync}=require("node:sqlite"),{createKnowledge}=require("../demo/knowledge"),{createDemoChat}=require("../demo/chat");
+ const f=await fixture(),{DatabaseSync}=require("node:sqlite"),{createKnowledge}=require("../runtime/knowledge"),{createDemoChat}=require("../demo/chat");
  const db=new DatabaseSync(":memory:");try{
  const k=createKnowledge(db,{vectorAdapter:{replace:async()=>{},search:async()=>["ai-agent-fabric/README.md"]}});await k.index("ai-agent-fabric",[{relativePath:"README.md",content:"Fixture durable state documented",hash:"fixture"}],ref);
  const path="ai-agent-fabric/README.md",a={text:"Fixture "+"a".repeat(500),citations:[path]},b={text:"Fixture "+"b".repeat(500),citations:[path]},parts=JSON.stringify({sections:[a,b],relatedQuestions:["What is documented?"]}).match(/.{1,3}/g);assert(parts.length>300);

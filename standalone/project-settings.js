@@ -3,7 +3,7 @@ const path=require("node:path"),fs=require("node:fs");
 const {createAuthHttp}=require("../demo/auth-http");
 const {createPublicInfo}=require("../runtime/public-info");
 const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
-const {containsCredential}=require("../demo/history");
+const {containsCredential}=require("../runtime/history");
 const html=fs.readFileSync(path.join(__dirname,"ui-settings.html"),"utf8");
 const script=fs.readFileSync(path.join(__dirname,"ui-settings.js"),"utf8");
 const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");

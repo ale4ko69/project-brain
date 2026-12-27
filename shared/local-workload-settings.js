@@ -1,8 +1,8 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),{createHash}=require("node:crypto");
 const {providerEndpoint}=require("./provider-endpoint");
-const {createChatProvider}=require("../demo/ai-provider");
-const {containsCredential}=require("../demo/history");
+const {createChatProvider}=require("../runtime/ai-provider");
+const {containsCredential}=require("../runtime/history");
 const leaks=(settings,credential)=>settings.enabled&&(settings.model===credential||settings.endpoint===credential||credential.length>=8&&(settings.model.includes(credential)||settings.endpoint.includes(credential)));
 const ROLES=["chat","researcher"],PROVIDERS=["openai","openai-compatible"];
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
@@ -85,15 +85,18 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
      if(dispatchedSecret.length>=8&&payload.includes(dispatchedSecret))throw deny();
      return dispatchedSecret;
     }});
-    // This generic foundation only returns complete grounded responses. Its
-    // streaming path must be integrated with the caller's release gate later.
     const allowed=async()=>await input.authorizeDispatch()===true&&stillCurrent();
-    const result=await call({...input,onSection:null,authorizeDispatch:allowed});
-    if(!await allowed()||!dispatchedSecret||JSON.stringify(result).includes(dispatchedSecret))throw Object.assign(deny(),{usage:result.usage});
+    const onSection=role==="chat"&&settings.provider==="openai"&&typeof input.onSection==="function"?async(section,index)=>{
+     const encoded=JSON.stringify(section);
+     if(!dispatchedSecret||encoded.includes(dispatchedSecret)||section.text.includes(dispatchedSecret)||containsCredential(section.text)||!await allowed())throw deny();
+     await input.onSection(section,index);
+    }:null;
+    const result=await call({...input,onSection,authorizeDispatch:allowed});
+    if(!await allowed()||!dispatchedSecret||JSON.stringify(result).includes(dispatchedSecret)||result.text.includes(dispatchedSecret)||containsCredential(result.text))throw Object.assign(deny(),{usage:result.usage});
     return result;
    }catch(e){const error=deny(),u=e?.usage;if(u&&range(u.input,0,100000000)&&range(u.output,0,100000000))error.usage={input:u.input,output:u.output,cachedInput:range(u.cachedInput,0,u.input)?u.cachedInput:null};throw error;}
   };
-  return Object.freeze({role,version,provider:settings.provider,model:settings.model,secretRef,limits:Object.freeze({...settings.budget,maxConcurrent:1,maxInputBytes:24000}),isCurrent:stillCurrent,answer});
+  return Object.freeze({role,version,provider:settings.provider,model:settings.model,secretRef,streaming:role==="chat"&&settings.provider==="openai"?"grounded-sections":"complete-only",limits:Object.freeze({...settings.budget,maxConcurrent:1,maxInputBytes:24000}),isCurrent:stillCurrent,answer});
  }
  return Object.freeze({inspect,configure,prepare});
 }

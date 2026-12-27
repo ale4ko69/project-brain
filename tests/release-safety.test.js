@@ -1,5 +1,5 @@
 "use strict";
-const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{createWorkloadLedger}=require("../shared/workload-ledger"),{createDemoChat}=require("../demo/chat"),{createHandler}=require("../demo"),{createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createBgeEmbedding}=require("../demo/semantic");
+const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{createWorkloadLedger}=require("../shared/workload-ledger"),{createDemoChat}=require("../demo/chat"),{createHandler}=require("../demo"),{createKnowledge}=require("../runtime/knowledge"),{createPrivateChroma}=require("../runtime/vector"),{createBgeEmbedding}=require("../runtime/semantic");
 const role={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",dailyLimit:null};
 const env={CHAT_AI_ENABLED:"true",CHAT_AI_PROVIDER:"openai",CHAT_AI_MODEL:"fixture",CHAT_AI_ENDPOINT:"https://api.openai.com/v1/chat/completions",CHAT_AI_API_KEY:"fixture",DEMO_AI_POLICY_ACK:"public-fabric-only",CHAT_AI_DAILY_REQUESTS:"1"};
 const ref="a".repeat(40),path="ai-agent-fabric/README.md";

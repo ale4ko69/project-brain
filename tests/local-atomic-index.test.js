@@ -1,12 +1,12 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{createHash}=require("node:crypto");
-const {createKnowledge}=require("../demo/knowledge");
+const {createKnowledge}=require("../runtime/knowledge");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
 const slug="atomic-project",oldRef="a".repeat(40),newRef="b".repeat(40),thirdRef="c".repeat(40);
 const file=(relativePath,content)=>({relativePath,content,hash:createHash("sha256").update(content).digest("hex")});
 const old=[file("keep.js",'const module=require("./changed"); function orchid(){return module();}'),file("changed.js","module.exports=function oldProcessor(){return 1}"),file("old-name.md","# Unique renamed document"),file("deleted.md","# Removed"),file("unchanged.md","# Unchanged")];
 const next=[old[0],file("changed.js","module.exports=function newProcessor(){return 2}"),file("new-name.md",old[2].content),file("added.md","# Added"),old[4]];
-const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats"];
+const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats"];
 function snapshot(db){return Object.fromEntries(tables.map(table=>[table,db.prepare("SELECT * FROM "+table).all()]));}
 test("atomic local SQLite publication preserves every prior store on real transaction failure; successful update records manifest and eagerly rebuilds graph",async()=>{
  const db=new DatabaseSync(":memory:");try{
@@ -182,5 +182,89 @@ test("local graph cache digest corruption or parser version mismatch reparses, n
   await knowledge.index(slug,files,newRef);assert.deepEqual({...knowledge.indexManifest(slug).graphParse},{parsed:2,reused:0,skipped:0});
   await knowledge.index("another-source",files,oldRef);assert.deepEqual({...knowledge.indexManifest("another-source").graphParse},{parsed:2,reused:0,skipped:0});
   assert((await knowledge.search("another-source","apple")).citations.every(c=>c.path.startsWith("another-source/")));
+ }finally{db.close();}
+});
+
+
+test("local Python static call and inheritance evidence resolves same-module and explicit relative alias only; coverage and ACL",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  const k=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});
+  const core=file("pkg/core.py",[
+   "from .helpers import remote as alias",
+   "from .helpers import Parent as ImportedParent",
+   "from .helpers import ambiguous",
+   "def localTarget():",
+   "    pass",
+   "def mainCaller():",
+   "    localTarget(); localTarget()",
+   "    alias()",
+   "    ambiguous()",
+   "    obj.anything()",
+   "def shadowed(localTarget):",
+   "    localTarget()",
+   "def shadowImport():",
+   "    alias = lambda: None",
+   "    alias()",
+   "def closure():",
+   "    localTarget = lambda: None",
+   "    def nested():",
+   "        localTarget()",
+   "class LocalParent:",
+   "    pass",
+   "class Child(LocalParent, ImportedParent):",
+   "    pass",
+   "class DynamicChild(make_base()):",
+   "    pass"
+  ].join("\n"));
+  const helpers=file("pkg/helpers.py","def remote():\n    pass\nclass Parent:\n    pass\ndef ambiguous():\n    pass\ndef ambiguous():\n    pass\n");
+  const files=[core,helpers];
+  await k.index(slug,files,oldRef);
+  const result=await k.search(slug,"mainCaller Child localTarget remote Parent");
+  const edges=result.symbolRelations;
+  assert.equal(edges.length,5);assert(edges.every(e=>result.citations.some(c=>c.path===e.source&&c.ref===oldRef)&&result.citations.some(c=>c.path===e.target&&c.ref===oldRef)));
+  assert.deepEqual(edges.filter(e=>e.kind==="python-static-call").map(e=>[e.sourceSymbol,e.targetSymbol,e.line,e.column]),[["mainCaller","localTarget",7,4],["mainCaller","localTarget",7,19],["mainCaller","remote",8,4]]);
+  assert.deepEqual(edges.filter(e=>e.kind==="python-static-inheritance").map(e=>[e.sourceSymbol,e.targetSymbol,e.targetLine]),[["Child","LocalParent",20],["Child","Parent",3]]);
+  assert.deepEqual({...result.symbolRelationCoverage},{calls:8,inheritance:3,dynamic:2,unresolved:4,resolved:5});
+  assert(result.graph.every(e=>["python-import","relative-js-import"].includes(e.kind)));
+  assert(!result.graphContext.symbolRelations,"static relation evidence is not yet provider input");
+  const denied=await k.search(slug,"mainCaller",{authorized:()=>false});assert.equal(denied.status,"unavailable");assert(!denied.symbolRelations?.length);
+  assert.equal((await k.search("other-source","mainCaller")).status,"unavailable");
+  // Hosted continues to expose only its original import/symbol evidence.
+  const hostedDb=new DatabaseSync(":memory:");try{const hosted=createKnowledge(hostedDb,{vectorDisabled:true});await hosted.index(slug,files,oldRef);const h=await hosted.search(slug,"mainCaller Child");assert.equal(h.symbolRelations,undefined);assert(!hostedDb.prepare("SELECT name FROM sqlite_master WHERE name='local_graph_symbol_relations'").get());}finally{hostedDb.close();}
+ }finally{db.close();}
+});
+
+test("local Python relation cache re-resolves exact moved modules, atomically rolls back and repairs tampered relation digest",async()=>{
+ const db=new DatabaseSync(":memory:"),cleanDb=new DatabaseSync(":memory:");try{
+  const k=createKnowledge(db,{atomicLocal:true,vectorDisabled:true}),clean=createKnowledge(cleanDb,{atomicLocal:true,vectorDisabled:true});
+  const caller=file("pkg/caller.py","from .dep import helper\ndef rootCaller():\n    helper()\n");
+  const dep=file("pkg/dep.py","def helper():\n    pass\n"),next=[caller,file("moved/dep.py",dep.content)];
+  await k.index(slug,[caller,dep],oldRef);const first=await k.search(slug,"rootCaller helper");assert.equal(first.symbolRelations.length,1);
+  const before=snapshot(db);db.exec(`CREATE TRIGGER relation_abort BEFORE UPDATE ON local_knowledge_checkpoint WHEN NEW.ref='${newRef}' BEGIN SELECT RAISE(ABORT,'synthetic relation failure'); END`);
+  await assert.rejects(()=>k.index(slug,next,newRef),/synthetic relation failure/);assert.deepEqual(snapshot(db),before);assert.deepEqual(await k.search(slug,"rootCaller helper"),first);
+  db.exec("DROP TRIGGER relation_abort");await k.index(slug,next,newRef);assert.deepEqual({...k.indexManifest(slug).graphParse},{parsed:0,reused:2,skipped:0});
+  const moved=await k.search(slug,"rootCaller helper");assert.equal(moved.symbolRelations.length,0);assert.equal(moved.symbolRelationCoverage.unresolved,1);
+  await clean.index(slug,next,newRef);assert.deepEqual(moved,await clean.search(slug,"rootCaller helper"));
+  // A valid repin of both exact bodies to the same package restores the edge.
+  const relocated=[file("moved/caller.py",caller.content),next[1]];await k.index(slug,relocated,thirdRef);
+  const repaired=await k.search(slug,"rootCaller helper");assert.equal(repaired.symbolRelations[0].target,slug+"/moved/dep.py");
+  db.prepare("UPDATE local_graph_symbol_relations SET target_symbol='forged' WHERE slug=?").run(slug);
+  await k.index(slug,relocated,thirdRef);assert.deepEqual(await k.search(slug,"rootCaller helper"),repaired);
+ }finally{db.close();cleanDb.close();}
+});
+
+test("new empty relation tables do not invalidate verified legacy digest on failed schema migration",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  const {storageDigest}=require("../shared/local-index-manifest"),files=[file("pkg/core.py","def target():\n    pass\ndef caller():\n    target()\n")];
+  const original=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});await original.index(slug,files,oldRef);
+  db.exec("DROP TABLE local_graph_symbol_relations; DROP TABLE local_graph_symbol_relation_stats");
+  const legacy=storageDigest(db,slug);db.prepare("UPDATE local_index_manifest SET storage_digest=? WHERE slug=?").run(legacy,slug);
+  const next=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});assert.equal(storageDigest(db,slug),legacy);
+  db.exec("CREATE TRIGGER relation_migration_abort BEFORE UPDATE ON local_knowledge_checkpoint BEGIN SELECT RAISE(ABORT,'synthetic relation migration failure'); END");
+  await assert.rejects(()=>next.index(slug,files,oldRef),/synthetic relation migration failure/);
+  assert.equal(storageDigest(db,slug),legacy);assert.equal(db.prepare("SELECT storage_digest FROM local_index_manifest WHERE slug=?").get(slug).storage_digest,legacy);
+  assert.equal(db.prepare("SELECT count(*) n FROM local_graph_symbol_relations").get().n,0);
+  db.exec("DROP TRIGGER relation_migration_abort");await next.index(slug,files,oldRef);
+  assert.notEqual(storageDigest(db,slug),legacy);assert.equal((await next.search(slug,"caller target")).symbolRelations.length,1);
  }finally{db.close();}
 });

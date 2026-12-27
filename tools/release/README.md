@@ -117,3 +117,15 @@ node --test tests/release-stage.test.js
 The tests use temporary local bare Git remotes and exercise both profile
 artifacts, default dry-run, branch/SHA/target mismatch, moved remote branch,
 dirty checkout, unsafe allowlist, target isolation and no activation.
+
+## Remote branch hygiene
+
+Keep the permanent `main` and `demo` branches and any genuinely active,
+unmerged work. After each reviewed group of merges, refresh remote refs and
+open pull requests. Delete only an exact immutable tip proven to be an ancestor
+of current main or demo, with no active pull request. Protect both permanent
+branches, recheck candidate refs just before deletion using exact expected-tip
+leases, and verify the resulting remote refs afterward. Never blanket-delete
+unknown or unmerged branches, enable automatic deletion as a substitute for
+review, rewrite a branch, or force-push. This is separate from staging or
+deploying releases.

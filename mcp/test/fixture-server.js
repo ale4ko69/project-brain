@@ -3,7 +3,7 @@
 // this process with actual Project Brain data or use it as a deployment.
 const { DatabaseSync } = require("node:sqlite");
 const { createHash } = require("node:crypto");
-const { createKnowledge } = require("../../demo/knowledge");
+const { createKnowledge } = require("../../runtime/knowledge");
 const { connectLocalStdio } = require("../server");
 
 const db = new DatabaseSync(":memory:");

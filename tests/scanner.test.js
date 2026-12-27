@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge}=require("../demo/knowledge"),{createPinnedScanner}=require("../demo/scanner");
+const {createKnowledge}=require("../runtime/knowledge"),{createPinnedScanner}=require("../demo/scanner");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={...owner,role:"demo"};
 const ref="a".repeat(40),slug="ai-agent-fabric";
 test("pinned manual scanner disabled by default and independently opt-in; real synthetic index and durable cycles",async()=>{

@@ -2,7 +2,7 @@
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http"),net=require("node:net"),{execFileSync}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto");
 const {startLocalWorkspace,initializeRuntime}=require("../standalone");
 const {validateLocalVector}=require("../standalone/vector-runtime");
-const {BGE_MODEL,BGE_DIMENSIONS,bgeArtifactIdentity}=require("../demo/semantic");
+const {BGE_MODEL,BGE_DIMENSIONS,bgeArtifactIdentity}=require("../runtime/semantic");
 const password="synthetic local semantic fixture password";
 async function listen(handler){
  const server=http.createServer(async(req,res)=>{try{let raw="";for await(const part of req)raw+=part;const answer=await handler(req,raw?JSON.parse(raw):null);res.writeHead(answer.status||200,{"Content-Type":"application/json"});res.end(JSON.stringify(answer.body??{}));}catch(error){res.writeHead(500,{"Content-Type":"application/json"});res.end(JSON.stringify({error:"Synthetic protocol assertion failed"}));server.failure=error;}});

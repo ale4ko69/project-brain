@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge,lexicalVector}=require("../demo/knowledge");
-const {createPrivateChroma}=require("../demo/vector");
+const {createKnowledge,lexicalVector}=require("../runtime/knowledge");
+const {createPrivateChroma}=require("../runtime/vector");
 const fs=require("node:fs");
 test("SQLite FTS and actual source graph reconciled through demo adapter; vector injected",async()=>{
  const db=new DatabaseSync(":memory:");
@@ -60,7 +60,7 @@ test("demo HTTP handler denies wrong token and exposes only retrieval route with
  assert.equal(queries,1);
 });
 test("BGE adapter rejects wrong model, restricts loopback and validates dimensions without network",async()=>{
- const {createBgeEmbedding,splitEmbeddingChunks}=require("../demo/semantic");
+ const {createBgeEmbedding,splitEmbeddingChunks}=require("../runtime/semantic");
  assert.throws(()=>createBgeEmbedding("http://example.invalid/"),/loopback/);
  const normalized=Array(384).fill(0);normalized[0]=1;
  const request=async(url,opts)=>{assert.equal(url,"http://127.0.0.1:8092/embed");assert.equal(opts.redirect,"error");return new Response(JSON.stringify({vectors:[normalized],dims:384,model:"Xenova/bge-small-en-v1.5"}));};
@@ -72,7 +72,7 @@ test("BGE adapter rejects wrong model, restricts loopback and validates dimensio
  await assert.rejects(()=>bad.embed(["test"]),/Invalid BGE/);
 });
 test("full measured Fabric BGE chunk count fits explicit cap; lexical unchanged",()=>{
- const {assertVectorBudget}=require("../demo/vector");
+ const {assertVectorBudget}=require("../runtime/vector");
  assert.doesNotThrow(()=>assertVectorBudget(2411,true));
  assert.doesNotThrow(()=>assertVectorBudget(2600,true));
  assert.throws(()=>assertVectorBudget(2601,true),/budget/);
@@ -125,4 +125,16 @@ test("explicit answer mode defaults to retrieval; no AI call unless selected and
  assert.equal((await request(make(false),"ai")).status,503);assert.equal(calls,0);
  assert.equal((await request(make(),"unknown")).status,400);assert.equal(calls,0);
  assert.equal((await request(make(),"ai")).result.status,"grounded-ai");assert.equal(calls,1);assert.equal(reads,2);
+});
+test("knowledge and semantic vector adapters are neutral runtime modules",()=>{
+ const fs=require("node:fs"),path=require("node:path"),root=path.resolve(__dirname,"..");
+ assert.equal(typeof require("../runtime/knowledge").createKnowledge,"function");
+ assert.equal(typeof require("../runtime/semantic").createBgeEmbedding,"function");
+ assert.equal(typeof require("../runtime/vector").createPrivateChroma,"function");
+ assert(fs.readFileSync(path.join(root,"runtime/bge-worker.mjs"),"utf8").includes('import semantic from "./semantic.js";'));
+ assert(fs.readFileSync(path.join(root,"demo/bge-worker.mjs"),"utf8").includes('from "../runtime/bge-worker.mjs";'));
+ for(const name of ["knowledge.js","semantic.js","vector.js"]){
+  assert(fs.statSync(path.join(root,"runtime",name)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",name)));
+ }
 });

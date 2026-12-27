@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
-const {createDemoHistory}=require("../demo/history");
+const {createDemoHistory}=require("../runtime/history");
 const {createHandler}=require("../demo");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222"};
 const ref="a".repeat(40);
@@ -84,4 +84,27 @@ test("legacy history is bound to its original Fabric scope, never repurposed for
   const history=createDemoHistory(db);assert.equal(history.list(owner).length,0);
   assert.throws(()=>createDemoHistory(db,{sourceSlug:"other-project"}),/scope mismatch/);
  }finally{db.close();}
+});
+
+
+test("local opt-in typed Python relation history only accepts current-scope cited endpoints; hosted strips fields",()=>{
+ const db=new DatabaseSync(":memory:"),hostedDb=new DatabaseSync(":memory:");try{
+  const local=createDemoHistory(db,{sourceSlug:"local-project",relationRef:"a".repeat(40)}),chat=local.create(owner),source="local-project/a.py",target="local-project/b.py",ref="a".repeat(40);
+  const fact={source,sourceSymbol:"caller",sourceLine:1,line:2,column:4,target,targetSymbol:"helper",targetLine:1,kind:"python-static-call"};
+  const result={status:"retrieval-only",citations:[{path:source,ref},{path:target,ref},{path:"local-project/old.py",ref:"b".repeat(40)}],symbolRelations:[fact,{...fact,target:"other/secret.py"},{...fact,target:"local-project/old.py"},{...fact,targetSymbol:"sk-abcdefghijklmnopqrs123"},{...fact,kind:"dynamic-call"},{...fact,column:-1}],symbolRelationCoverage:{calls:1,inheritance:0,dynamic:0,unresolved:0,resolved:1}};
+  const saved=local.append(owner,chat.id,randomUUID(),"q","retrieval",result);assert.deepEqual(saved.symbolRelations,[{...fact,ref}]);assert.deepEqual(saved.symbolRelationCoverage,result.symbolRelationCoverage);
+  const host=createDemoHistory(hostedDb),hostChat=host.create(owner),h=host.append(owner,hostChat.id,randomUUID(),"q","retrieval",result);assert.equal(h.symbolRelations,undefined);
+ }finally{db.close();hostedDb.close();}
+});
+
+test("shared history, profiles, private import and stream parser use neutral runtime paths",()=>{
+ const fs=require("node:fs"),path=require("node:path"),root=path.resolve(__dirname,"..");
+ assert.equal(typeof require("../runtime/history").createDemoHistory,"function");
+ assert.equal(typeof require("../runtime/profiles").createDemoProfiles,"function");
+ assert.equal(typeof require("../runtime/chat-import").parseChatImport,"function");
+ assert.equal(typeof require("../runtime/stream-protocol").readGroundedSse,"function");
+ for(const name of ["history.js","profiles.js","chat-import.js","stream-protocol.js"]){
+  assert(fs.statSync(path.join(root,"runtime",name)).isFile());
+  assert(!fs.existsSync(path.join(root,"demo",name)));
+ }
 });

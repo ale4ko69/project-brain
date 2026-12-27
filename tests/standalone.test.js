@@ -41,7 +41,7 @@ test("standalone clean local workspace starts real FTS/graph, private owner logi
  assert.equal((await client.get("/",{"X-Forwarded-For":"127.0.0.1"})).status,403);
  await client.finishSetup(accessKey);
  const chatPage=await client.get("/");const html=await chatPage.text();assert(html.includes('data-workspace="local"'));assert(html.includes("Local source: orchid-project"));assert(!html.includes("What is AI Agent Fabric architecture?"));assert(!html.includes("public AI Agent Fabric"));
- assert.equal((await client.get("/admin")).status,404);assert.equal((await client.get("/dashboard")).status,404);
+ assert.equal((await client.get("/admin")).status,404);assert.equal((await client.get("/dashboard")).status,200);
  const chat=(await (await client.post("/auth/chats/create")).json()).chat;
  const query={question:"orchidProcessor",mode:"retrieval",chatId:chat.id,requestId:randomUUID()};
  const result=await client.post("/search",query);assert.equal(result.status,200);const saved=await result.json();
@@ -77,21 +77,21 @@ test("standalone refuses unapproved source, dirty source, wrong ref, non-local o
 });
 test("explicit Chroma mode uses isolated namespaced protocol fixture, not live semantic retrieval",async t=>{
  const {config,accessKey}=await fixture(t,{mode:"lexical-chroma",url:"http://127.0.0.1:8000/"});
- let collection=null,stored=[],names=[];
+ let collection=null,stored=[],names=[],vectorDown=false;
  const transport=async(url,opts)=>{
   const route=new URL(url).pathname,body=opts.body?JSON.parse(opts.body):null,reply=(status,v)=>new Response(JSON.stringify(v),{status});
   if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
   if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/);assert.equal(body.metadata.state,"building");assert.equal(body.metadata.dimensions,256);collection={id:"fixture",name:body.name,metadata:body.metadata,dimension:null};return reply(200,collection);}
   if(route.endsWith("/upsert")){assert.equal(collection.metadata.state,"building");assert(body.embeddings.every(v=>v.length===256));stored.push(...body.metadatas);collection.dimension=256;return reply(200,{});}
   if(opts.method==="PUT"&&route.endsWith("/fixture")){assert.equal(stored.length,collection.metadata.expectedCount);assert.equal(body.new_metadata.state,"complete");collection.metadata=body.new_metadata;return reply(200,{});}
-  if(route.endsWith("/count"))return reply(200,stored.length);
+  if(route.endsWith("/count"))return vectorDown?reply(503,{}):reply(200,stored.length);
   if(route.endsWith("/query"))return reply(200,{metadatas:[stored]});
   throw Error("Unexpected Chroma fixture request");
  };
  const workspace=await startLocalWorkspace(config,{vectorRequest:transport});t.after(()=>workspace.close());
  const client=requests(config.origin);await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
  const result=await (await client.post("/search",{question:"orchid",chatId:chat.id,requestId:randomUUID()})).json();
- assert.equal(result.retrievalStatus.vector,"ready");assert.match(result.vectorMode,/lexical-hash \(not semantic AI\)/);assert(names.length>0);assert(stored.every(m=>m.path.startsWith("orchid-project/")));await workspace.close();
+ assert.equal(result.retrievalStatus.vector,"ready");assert.match(result.vectorMode,/lexical-hash \(not semantic AI\)/);assert(names.length>0);assert(stored.every(m=>m.path.startsWith("orchid-project/")));const health=async()=>(await (await client.post("/local/dashboard/status")).json()).vectors;assert.deepEqual(await health(),{status:"ready",mode:"lexical-chroma",count:stored.length});vectorDown=true;assert.deepEqual(await health(),{status:"unavailable",mode:"lexical-chroma",count:null});await workspace.close();
 });
 
 test("real standalone password transition keeps private workspace identity and history after restart",async t=>{
@@ -250,11 +250,12 @@ test("local Chat executes one explicitly configured complete grounded request wi
   assert.equal((await save("chat",0,model)).status,200);assert.equal(calls.length,0);
   const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,true);
   assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,true);
-  const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/json/);
-  const result=await response.json();assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
+  const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/x-ndjson/);
+  const events=(await response.text()).trim().split("\n").map(JSON.parse);assert.deepEqual(events.map(e=>e.type),["stage","stage","stage","stage","final"]);assert.deepEqual(events.slice(0,-1).map(e=>e.stage),["retrieving","generating","validating","saving"]);
+  const result=events.at(-1).result;assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
   assert.equal((await client.post("/search",aiQuery)).status,200);assert.equal(calls.length,1,"idempotent replay does not spend");
   assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1,"local admin is subject to configured principal budget");
-  const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");
+  const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");const dashboard=await (await client.post("/local/dashboard/status")).json();assert.equal(dashboard.workloads.chat.usage.attempts,1);assert.equal(dashboard.workloads.chat.usage.inputTokens,123);assert.equal(dashboard.workloads.chat.usage.outputTokens,12);assert.equal(dashboard.workloads.chat.usage.measuredRequests,1);assert.equal(dashboard.workloads.researcher.usage.attempts,0);assert.equal(calls.length,1);
   await workspace.close();const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,provider,model,status,actual_input_tokens,actual_output_tokens,input_token_bound,output_token_bound FROM local_workload_ledger").all();assert.equal(rows.length,1);assert.equal(rows[0].role,"chat");assert.equal(rows[0].model,model.model);assert.equal(rows[0].status,"complete");assert.equal(rows[0].actual_input_tokens,123);assert.equal(rows[0].output_token_bound,256);assert(rows[0].input_token_bound<=8192);}finally{db.close();}
   workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});await client.login(password,true);
   assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1);
@@ -305,4 +306,83 @@ test("local Chat refuses ungrounded provider citations and provider token cap vi
   for(let i=0;i<2;i++){const result=await client.post("/search",{question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()});assert.equal(result.status,503);assert(!JSON.stringify(await result.json()).includes("Not releasable"));}
   assert.equal(calls,2);assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
  }finally{await workspace.close();}
+});
+
+test("local official Chat streams only grounded sections before final, preserves JSON clients, cancels and rejects secret echoes",async t=>{
+ const {config,accessKey}=await fixture(t),secret="synthetic-local-stream-key",workloadEnv={CHAT_AI_API_KEY:secret};
+ const model={enabled:true,provider:"openai",model:"fixture",endpoint:"https://api.openai.com/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:10,perPrincipal:10,maxInputTokens:8192,maxOutputTokens:256,maxDailyTokens:100000}};
+ let calls=0,active=null,scenario="valid";
+ const request=async(url,opts)=>{
+  calls++;assert.equal(url,model.endpoint);assert.equal(opts.headers.Authorization,"Bearer "+secret);
+  const body=JSON.parse(opts.body),evidence=JSON.parse(body.messages[1].content).evidence,path=evidence[0].path;
+  if(!body.stream)return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Complete JSON",citations:[path]})}}],usage:{prompt_tokens:20,completion_tokens:5}}));
+  assert.deepEqual(body.stream_options,{include_usage:true});assert.equal(body.max_completion_tokens,256);
+  const enc=new TextEncoder();let controller,cancelled=false;
+  const stream=new ReadableStream({start(c){controller=c;},cancel(){cancelled=true;}});
+  const send=x=>controller.enqueue(enc.encode("data: "+JSON.stringify(x)+"\n\n"));
+  const section={text:scenario==="secret"?secret:"Grounded first section.",citations:[scenario==="foreign"?"other/source.md":path]};
+  active={finish(){send({choices:[{delta:{content:'],"relatedQuestions":[]}'},finish_reason:"stop"}]});send({choices:[],usage:{prompt_tokens:20,completion_tokens:5}});controller.enqueue(enc.encode("data: [DONE]\n\n"));controller.close();},get cancelled(){return cancelled;}};
+  send({choices:[{delta:{content:'{"sections":['+JSON.stringify(section)}}]});
+  return new Response(stream,{headers:{"Content-Type":"text/event-stream"}});
+ };
+ const workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});const client=requests(config.origin);
+ function streamEvents(response){const reader=response.body.getReader(),decoder=new TextDecoder();let pending="";return {async next(){while(!pending.includes("\n")){const {done,value}=await reader.read();if(done)return null;pending+=decoder.decode(value,{stream:true});}const i=pending.indexOf("\n"),line=pending.slice(0,i);pending=pending.slice(i+1);return JSON.parse(line);},cancel:()=>reader.cancel()};}
+ async function readSection(events){assert.equal((await events.next()).stage,"retrieving");assert.equal((await events.next()).stage,"generating");return events.next();}
+ try{
+  await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+  const save=(version,settings)=>client.post("/local/settings/save",{role:"chat",version,settings});
+  assert.equal((await save(0,model)).status,200);
+  const query={question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()};
+  const stream=streamEvents(await client.post("/search",query,{Accept:"application/x-ndjson"}));
+  const preview=await readSection(stream);assert.equal(preview.type,"section");assert.equal(preview.text,"Grounded first section.");assert(preview.citations.every(p=>p.startsWith(config.source.slug+"/")));
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
+  active.finish();assert.equal((await stream.next()).stage,"validating");assert.equal((await stream.next()).stage,"saving");const final=await stream.next();assert.equal(final.type,"final");assert.equal(final.result.answer,preview.text);assert.equal(await stream.next(),null);
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,1);
+  assert.equal((await client.post("/search",query)).status,200);assert.equal(calls,1);
+  const json=await client.post("/search",{...query,requestId:randomUUID()});assert.match(json.headers.get("content-type"),/application\/json/);assert.equal((await json.json()).answer,"Complete JSON");
+  for(const bad of ["secret","foreign"]){scenario=bad;const events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));const failed=await readSection(events);assert.equal(failed.type,"error");assert(!JSON.stringify(failed).includes(secret));assert.equal(await events.next(),null);}
+  scenario="valid";let events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));assert.equal((await readSection(events)).type,"section");assert.equal((await save(1,{enabled:false})).status,200);active.finish();assert.equal((await events.next()).type,"error");assert.equal(await events.next(),null);
+  assert.equal((await save(2,model)).status,200);
+  events=streamEvents(await client.post("/search",{...query,requestId:randomUUID()},{Accept:"application/x-ndjson"}));assert.equal((await readSection(events)).type,"section");await events.cancel();
+  for(let i=0;i<100&&!active.cancelled;i++)await new Promise(resolve=>setTimeout(resolve,20));assert(active.cancelled,"disconnect cancels stalled provider stream");
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,2);
+  assert.equal(calls,6);
+ }finally{await workspace.close();}
+ const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,status FROM local_workload_ledger ORDER BY rowid").all();assert.equal(rows.length,6);assert(rows.every(x=>x.role==="chat"));assert.deepEqual(rows.map(x=>x.status),["complete","complete","failed","failed","failed","failed"]);}finally{db.close();}
+});
+
+test("standalone owner retrieval HTTP exposes citation-scoped static Python relationships without provider calls",async t=>{
+ const {config,accessKey}=await fixture(t);const cwd=config.source.checkoutDir;
+ fs.mkdirSync(path.join(cwd,"pkg"));fs.writeFileSync(path.join(cwd,"pkg/core.py"),"from .helpers import target as alias\ndef orchidCaller():\n    alias()\n");
+ fs.writeFileSync(path.join(cwd,"pkg/helpers.py"),"def target():\n    pass\n");
+ git(cwd,"add",".");git(cwd,"commit","-qm","python relation fixture");config.source.ref=git(cwd,"rev-parse","HEAD");
+ const workspace=await startLocalWorkspace(config);t.after(()=>workspace.close());
+ const client=requests(config.origin);await client.finishSetup(accessKey);
+ const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+ const query={question:"orchidCaller target",mode:"retrieval",chatId:chat.id,requestId:randomUUID()};const result=await (await client.post("/search",query)).json();
+ assert.equal(result.status,"retrieval-only");assert.deepEqual(result.symbolRelations,[{source:"orchid-project/pkg/core.py",sourceSymbol:"orchidCaller",sourceLine:2,line:3,column:4,target:"orchid-project/pkg/helpers.py",targetSymbol:"target",targetLine:1,kind:"python-static-call",ref:config.source.ref}]);
+ assert(result.symbolRelations.every(r=>result.citations.some(c=>c.path===r.source&&c.ref===config.source.ref)&&result.citations.some(c=>c.path===r.target&&c.ref===config.source.ref)));
+ assert.deepEqual(result.symbolRelationCoverage,{calls:1,inheritance:0,dynamic:0,unresolved:0,resolved:1});assert.deepEqual(await (await client.post("/search",query)).json(),result);assert.deepEqual((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns[0].result.symbolRelations,result.symbolRelations);
+ await workspace.close();
+});
+
+
+test("local grounded Chat dispatch includes only bounded current-citation Python relation facts in mocked provider prompt",async t=>{
+ const {config,accessKey}=await fixture(t),cwd=config.source.checkoutDir;
+ fs.mkdirSync(path.join(cwd,"pkg"));fs.writeFileSync(path.join(cwd,"pkg/core.py"),"from .helpers import target as alias\ndef orchidCaller():\n    alias()\n");
+ fs.writeFileSync(path.join(cwd,"pkg/helpers.py"),"def target():\n    pass\n");
+ git(cwd,"add",".");git(cwd,"commit","-qm","python relation provider fixture");config.source.ref=git(cwd,"rev-parse","HEAD");
+ const a="orchid-project/pkg/core.py",b="orchid-project/pkg/helpers.py",secret="synthetic-relation-provider-key";let calls=0;
+ const model={enabled:true,provider:"openai-compatible",model:"fixture",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:5,perPrincipal:5,maxInputTokens:24000,maxOutputTokens:256,maxDailyTokens:100000}};
+ const workspace=await startLocalWorkspace(config,{workloadEnv:{CHAT_AI_API_KEY:secret},workloadRequest:async(url,opts)=>{
+  calls++;assert.equal(url,model.endpoint);assert.equal(opts.headers.Authorization,"Bearer "+secret);const messages=JSON.parse(opts.body).messages,prompt=JSON.parse(messages[1].content);
+  assert(prompt.evidence.some(e=>e.path===a)&&prompt.evidence.some(e=>e.path===b));assert.deepEqual(prompt.graphContext.symbolRelations,[{source:a,sourceSymbol:"orchidCaller",sourceLine:2,line:3,column:4,target:b,targetSymbol:"target",targetLine:1,kind:"python-static-call",ref:config.source.ref}]);assert(prompt.graphContext.relations.every(r=>r.kind==="python-import"||r.kind==="relative-js-import"));
+  assert.match(messages[0].content,/not verified runtime dispatch/);
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"A static named reference.",citations:calls===1?[a,b]:[a]})}}],usage:{prompt_tokens:20,completion_tokens:5}}));
+ }});t.after(()=>workspace.close());
+ const client=requests(config.origin);await client.finishSetup(accessKey);assert.equal((await client.post("/local/settings/save",{role:"chat",version:0,settings:model})).status,200);
+ const chat=(await (await client.post("/auth/chats/create")).json()).chat,query={question:"orchidCaller target",mode:"ai",chatId:chat.id,requestId:randomUUID()};
+ const first=await (await client.post("/search",query)).json();assert.equal(first.status,"grounded-ai");assert.equal(first.symbolRelations.length,1);
+ const second=await (await client.post("/search",{...query,requestId:randomUUID()})).json();assert.equal(second.status,"grounded-ai");assert.deepEqual(second.symbolRelations,[]);assert.equal(calls,2);
+ await workspace.close();
 });

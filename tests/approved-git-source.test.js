@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
-const {createKnowledge}=require("../demo/knowledge");
+const {createKnowledge}=require("../runtime/knowledge");
 const {runIndex}=require("../demo");
 function git(cwd,...args){return execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();}
 function setup(t){
@@ -89,7 +89,7 @@ test("approved arbitrary Git source flows through scoped history and display; fo
  const knowledge=createKnowledge(db,{vectorAdapter:{replace:async()=>{},search:async()=>["alpha-project/one.js","beta-project/one.js"]}});
  for(const src of [a,b]){const scan=await loadApprovedGitSource(src);await knowledge.index(scan.slug,scan.files,scan.ref);}
  const first=await knowledge.search(a.slug,"orchid"),second=await knowledge.search(b.slug,"cedar");
- const {createDemoHistory}=require("../demo/history"),{displayCitation}=require("../demo/ui-chat"),{randomUUID}=require("node:crypto");
+ const {createDemoHistory}=require("../runtime/history"),{displayCitation}=require("../demo/ui-chat"),{randomUUID}=require("node:crypto");
  const owner={verified:true,role:"admin",clientId:"ai-brain",subject:randomUUID()},other={...owner,subject:randomUUID()};
  const scoped=createDemoHistory(historyDb,{sourceSlug:a.slug}),chat=scoped.create(owner),req=randomUUID();
  const mixed={...first,citations:[...first.citations,...second.citations],graph:[...first.graph,...second.graph,{source:first.citations[0].path,target:second.citations[0].path}],retrievalSources:{fts:[...first.retrievalSources.fts,...second.retrievalSources.fts],vector:[...first.retrievalSources.vector,...second.retrievalSources.vector],graph:[...first.retrievalSources.graph,...second.retrievalSources.graph]}};
