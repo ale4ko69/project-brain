@@ -53,3 +53,19 @@ test("directory replaced by symlink during traversal cannot read outside; ambigu
  const snapshot=await loadApprovedFolderSource(source);assert.deepEqual(snapshot.files.map(v=>v.relativePath),["README.md"]);assert(!JSON.stringify(snapshot).includes("outside marker"));
  write(dir,"readme.md","ambiguous");await assert.rejects(()=>loadApprovedFolderSource(source),/case-colliding/);
 });
+
+test("canonical ancestor sibling churn does not invalidate approved folder; scanned directory metadata race still fails",options,async t=>{
+ const {root,folder}=fixture(t),source=folder("first","docs"),dir=source.folderDir;write(dir,"README.md","stable approved evidence");write(dir,"nested/Guide.md","nested evidence");
+ const original=fs.openSync;let ancestorChurn=0,sourceChurn=0;
+ try{
+  // Deterministically perform a real unrelated sibling creation between the
+  // ancestor's lstat and fstat. This reproduces concurrent /tmp churn without
+  // scheduling races or modifying anything outside the disposable fixture.
+  fs.openSync=function(file,flags,...rest){const fd=original.call(fs,file,flags,...rest);if(typeof file==="string"&&file.startsWith("/proc/self/fd/")&&path.basename(file)===path.basename(root)&&(flags&fs.constants.O_DIRECTORY)){const marker=path.join(root,`sibling-${++ancestorChurn}`);fs.writeFileSync(marker,"unrelated fixture");fs.utimesSync(root,1000+ancestorChurn,1000+ancestorChurn);}return fd;};
+  const first=await loadApprovedFolderSource(source),second=await loadApprovedFolderSource({...source,expectedBinding:first.binding});assert.equal(first.ref,second.ref);assert(ancestorChurn>=4);assert.equal(first.files.length,2);
+  // The same mutation inside a directory being enumerated is still a strict
+  // consistency failure, not mistaken for harmless ancestor churn.
+  fs.openSync=function(file,flags,...rest){const fd=original.call(fs,file,flags,...rest);if(typeof file==="string"&&file.startsWith("/proc/self/fd/")&&path.basename(file)==="nested"&&(flags&fs.constants.O_DIRECTORY)){fs.writeFileSync(path.join(dir,"nested",`changed-${++sourceChurn}.txt`),"changed during scan");fs.utimesSync(path.join(dir,"nested"),2000,2000);}return fd;};
+  await assert.rejects(()=>loadApprovedFolderSource(source),/changed during scan/);assert(sourceChurn>0);assert.equal(first.files.length,2);
+ }finally{fs.openSync=original;}
+});

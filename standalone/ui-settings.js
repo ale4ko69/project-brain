@@ -52,7 +52,7 @@
   }
  }
  function applySource(data){
-  setText("sourceSlug",data.source.slug);setText("sourceRef",data.source.ref);setText("sourceStatus",data.source.indexStatus);setText("vectorMode",data.source.vectorMode);const manifest=data.source.indexChanges;setText("indexChanges",manifest?(manifest.baselineAvailable?"Changes since previous published revision: ":"Initial manifest: ")+Object.entries(manifest.counts).map(([key,n])=>n+" "+key).join(", ")+". "+manifest.fileCount+" files.":"Unavailable");const health=data.source.vectorHealth;setText("vectorHealth",health?(health.status+(health.model?" · Expected "+health.model+" · "+health.dimensions+" dimensions":"")+(Number.isSafeInteger(health.count)?" · "+health.count+" indexed vectors":"")):"Unavailable");
+  setText("sourceSlug",data.source.slug);setText("sourceKind",data.source.kind==="local-folder"?"Local documentation folder":"Git commit");setText("sourceRef",data.source.ref);setText("sourceStatus",data.source.indexStatus);setText("vectorMode",data.source.vectorMode);const manifest=data.source.indexChanges;setText("indexChanges",manifest?(manifest.baselineAvailable?"Changes since previous published revision: ":"Initial manifest: ")+Object.entries(manifest.counts).map(([key,n])=>n+" "+key).join(", ")+". "+manifest.fileCount+" files.":"Unavailable");const health=data.source.vectorHealth;setText("vectorHealth",health?(health.status+(health.model?" · Expected "+health.model+" · "+health.dimensions+" dimensions":"")+(Number.isSafeInteger(health.count)?" · "+health.count+" indexed vectors":"")):"Unavailable");
   setText("authMethod",data.authentication.method==="local-owner-password"?"Local owner password":"Unavailable");
  }
  async function bootstrap(){

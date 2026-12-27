@@ -266,3 +266,6 @@
 
 !/shared/local-index-manifest.js
 !/tests/local-atomic-index.test.js
+
+!/standalone/local-source.js
+!/tests/standalone-folder.test.js
