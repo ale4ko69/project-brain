@@ -19,12 +19,16 @@ const {createHostedRetrievalAdmission}=require("./retrieval-admission");
 const {resolveHostedAsset}=require("./browser-assets");
 const {createHostedPageRenderer}=require("./browser-pages");
 const {createHostedAdmissionRoutes}=require("./admission-http");
+const {createHostedAdminRoutes}=require("./admin-http");
 const slug="ai-agent-fabric";
 // Hosted entrypoint owns the approved source and its admission policy. Neither
 // can be overridden through generic handler options.
 function createHandler(options){
  if(options?.localWorkspace!=null)throw Error("Hosted handler cannot use a local-only workspace");
- return createRuntimeHandler({...options,profile:"hosted",sourceSlug:slug,retrievalAdmission:createHostedRetrievalAdmission(),hostedAssetResolver:resolveHostedAsset,hostedPageRenderer:createHostedPageRenderer(options),hostedAdmissionRoutes:createHostedAdmissionRoutes({...options,sourceSlug:slug})});
+ const admission=createHostedAdmissionRoutes({...options,sourceSlug:slug}),admin=createHostedAdminRoutes(options);
+ const routeFor=url=>admission.matches(url)?admission:admin.matches(url)?admin:null;
+ const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});
+ return createRuntimeHandler({...options,profile:"hosted",sourceSlug:slug,retrievalAdmission:createHostedRetrievalAdmission(),hostedAssetResolver:resolveHostedAsset,hostedPageRenderer:createHostedPageRenderer(options),hostedAdmissionRoutes});
 }
 function config(env){
  env=normalizeConfigEnv(env);

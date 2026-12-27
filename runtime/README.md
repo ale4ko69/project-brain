@@ -161,3 +161,16 @@ unknown auth routes after checking local-origin authority. Hosted
 administrator routes, shared chat/profile authorization and OTP
 compatibility remain unchanged pending separate review. Include the new
 extension only in the hosted artifact allowlist.
+
+## Hosted administrator HTTP extension
+
+`demo/admin-http.js` owns the fixed administrator routes for dashboard,
+sources, source policy, teams, models and scanner control. The hosted
+entrypoint composes the administrator and admission route adapters. Both
+use the same authentication transport, including bounded JSON, cookie
+and CSRF enforcement, exact verified administrator role and fresh
+identity rechecks before mutations and before returning results. Local
+owner routes do not load either extension and unsupported administrator
+URLs remain inaccessible. No shared history, profile, local settings or
+provider selection logic has changed. Include this extension only in the
+hosted release allowlist.
