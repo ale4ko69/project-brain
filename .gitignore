@@ -285,3 +285,6 @@
 
 !/standalone/workspace-backup.js
 !/tests/standalone-backup.test.js
+
+!/standalone/source-registry.js
+!/tests/standalone-source-registry.test.js
