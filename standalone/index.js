@@ -1,0 +1,162 @@
+"use strict";
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),{randomBytes,createHash}=require("node:crypto"),{spawnSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
+const {inside}=require("../shared/project-layout");
+const {loadApprovedGitSource}=require("../shared/approved-git-source");
+const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
+const {createKnowledge}=require("../demo/knowledge"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../runtime/http-handler");
+const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
+const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
+const {createProjectSettings}=require("./project-settings");
+const {createLocalSmtpSettings}=require("../shared/local-smtp-settings"),{createSmtpSettingsHttp}=require("./smtp-settings-http");
+const {createLocalWorkloadSettings}=require("../shared/local-workload-settings");
+const {createLocalChat}=require("./local-chat");
+const {validateLocalVector,createLocalVector}=require("./vector-runtime");
+const project=fs.realpathSync(path.resolve(__dirname,".."));
+const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+function canonicalDirectory(dir){
+ if(typeof dir!=="string"||!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir||!fs.lstatSync(dir).isDirectory())throw Error("Canonical absolute directory required");
+ return dir;
+}
+function privateDirectory(raw){
+ if(process.platform==="win32"||typeof process.getuid!=="function")throw Error("Standalone initial runtime requires POSIX owner-only storage");
+ const dir=canonicalDirectory(raw),stat=fs.lstatSync(dir);
+ if(stat.uid!==process.getuid()||(stat.mode&0o077)!==0||inside(project,dir)||inside(dir,project))throw Error("Private runtime outside project required");
+ return dir;
+}
+function fixedFile(dir,name,{create=false}={}){
+ const file=path.join(dir,name);
+ if(create&&!fs.existsSync(file)){const fd=fs.openSync(file,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);fs.closeSync(fd);}
+ const stat=fs.lstatSync(file);
+ if(!stat.isFile()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)!==0||fs.realpathSync(file)!==file)throw Error("Private owner-only runtime file required");
+ return file;
+}
+function writeNew(dir,name,record){
+ const fd=fs.openSync(path.join(dir,name),fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(record)+"\n");fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+}
+function validateConfig(raw){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!=="origin,runtimeDir,source,vector")throw Error("Explicit standalone config requires runtimeDir, origin, source and vector");
+ const runtimeDir=privateDirectory(raw.runtimeDir),source=raw.source;
+ if(!source||Object.keys(source).sort().join(",")!=="approvedSource,checkoutDir,expectedOrigin,ref,slug,sourceRoot"||source.approvedSource!==true||typeof source.slug!=="string"||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(source.slug)||typeof source.ref!=="string"||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref))throw Error("Explicit approved Git source descriptor required");
+ const root=canonicalDirectory(source.sourceRoot),checkout=canonicalDirectory(source.checkoutDir);
+ if(!inside(root,checkout)||inside(root,runtimeDir)||inside(runtimeDir,root))throw Error("Separate approved source and runtime directories required");
+ if(source.expectedOrigin!==null&&(typeof source.expectedOrigin!=="string"||!source.expectedOrigin.startsWith("https://")||source.expectedOrigin.includes("@")||source.expectedOrigin.includes("?")||source.expectedOrigin.includes("#")))throw Error("Explicit local null origin or credential-free HTTPS origin required");
+ const vector=validateLocalVector(raw.vector,raw.origin);
+ return {runtimeDir,origin:raw.origin,source:{...source},vector:{...vector}};
+}
+function verifyVendor(){
+ const outcome=spawnSync(process.execPath,[path.join(project,"tools/vendor/vendor-install.mjs"),"--root",project,"--verify-only"],{encoding:"utf8",timeout:15000,maxBuffer:128*1024});
+ if(outcome.status!==0)throw Error("Pinned browser assets missing or invalid; run npm run vendor:install and npm run vendor:verify");
+}
+function bindWorkspace(config,ownerSubject){
+ const {runtimeDir,source,vector}=config,identity=hash([source.slug,source.sourceRoot,source.checkoutDir,source.expectedOrigin,ownerSubject,vector.mode,vector.url??null,...(vector.mode==="semantic-bge"?[vector.embeddingUrl]:[])]);
+ const filename=path.join(runtimeDir,"workspace.json");
+ if(!fs.existsSync(filename))writeNew(runtimeDir,"workspace.json",{version:1,identity,namespace:"pb-local-"+randomBytes(8).toString("hex")});
+ const file=fixedFile(runtimeDir,"workspace.json");if(fs.statSync(file).size>1024)throw Error("Invalid workspace binding");
+ const record=JSON.parse(fs.readFileSync(file,"utf8"));
+ if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
+ return record;
+}
+async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport}={}){
+ const config=validateConfig(raw),{runtimeDir,source,vector}=config;
+ let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
+ verifyVendor();
+ const lock=path.join(runtimeDir,".workspace.lock"),fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
+ let db,server,closed=false;
+ async function close(){
+  if(closed)return;closed=true;
+  try{if(server?.listening)await new Promise(resolve=>server.close(resolve));}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
+ }
+ try{
+  const snapshot=await loadApprovedGitSource(source);
+  const binding=bindWorkspace(config,auth.getAdminSubject());
+  const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});
+  const filename=fixedFile(runtimeDir,"workspace.sqlite",{create:true});
+  for(const suffix of ["-journal","-wal","-shm"])if(fs.existsSync(filename+suffix))fixedFile(runtimeDir,"workspace.sqlite"+suffix);
+  db=new DatabaseSync(filename);
+  let smtp=null;
+  try{
+   smtp=createLocalSmtpSettings(db,{ownerDirectory:runtimeDir,origin:config.origin,accessAuth:()=>auth,env:smtpEnv,credentialDirectory:path.join(runtimeDir,"credentials"),...(smtpCreateTransport?{createTransport:smtpCreateTransport}:{})});
+   const mailTransport=smtp.activeTransport();
+   if(mailTransport)auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin,mailTransport});
+  }catch{smtp=null;} // Optional email config must never prevent password startup.
+  const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
+  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter}:{vectorDisabled:true});
+  const history=createDemoHistory(db,{sourceSlug:source.slug}),profiles=createDemoProfiles(db);
+  const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
+  if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
+  const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
+  const chat=createLocalChat({db,auth,knowledge,source,workloads});
+  const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat});
+  const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
+  const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
+  server=http.createServer(async(req,res)=>{
+   if(await apiRoutes.machine(req,res))return;
+   try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
+   if(await apiRoutes.manage(req,res))return;
+   if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
+    res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
+   }
+   try{if(await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+  });
+  server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});
+  return {close,origin:config.origin,sourceSlug:source.slug,sourceRef:source.ref,vectorMode:vector.mode};
+ }catch(e){await close();throw e;}
+}
+function initializeRuntime(dir){
+ if(process.platform==="win32"||typeof process.getuid!=="function")throw Error("Standalone initial runtime requires POSIX owner-only storage");
+ if(typeof dir!=="string"||!path.isAbsolute(dir)||path.resolve(dir)!==dir||inside(project,dir)||inside(dir,project)||fs.realpathSync(path.dirname(dir))!==path.dirname(dir))throw Error("Canonical new runtime path outside the source required");
+ fs.mkdirSync(dir,{mode:0o700});
+ return initializeLocalOwner({directory:dir});
+}
+function readConfig(file){
+ if(typeof file!=="string"||!path.isAbsolute(file)||fs.realpathSync(file)!==file)throw Error("Explicit canonical config path required");
+ const stat=fs.statSync(file);if(!stat.isFile()||stat.size>8192||stat.uid!==process.getuid()||(stat.mode&0o022)!==0)throw Error("Explicit owner-controlled config required");
+ return JSON.parse(fs.readFileSync(file,"utf8"));
+}
+function privateTerminal(){
+ if(!process.stdout.isTTY||!process.stdin.isTTY)throw Error("Use an interactive private terminal; never redirect the owner key");
+ return require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout});
+}
+function showBootstrapKey(accessKey){
+ process.stdout.write("Temporary owner access key (shown once, copy privately): "+accessKey+"\n");
+}
+async function main(){
+ process.umask(0o077);
+ const [command,arg,...rest]=process.argv.slice(2);
+ if(rest.length||!["init","serve","setup","recover","bind-mailbox"].includes(command)||command==="setup"&&arg!==undefined||command!=="setup"&&!arg)throw Error("Usage: npm run setup:local OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
+ let config;
+ if(command==="setup"){
+  const readline=privateTerminal();let result;
+  try{result=await installLocalWorkspace({ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}
+  showBootstrapKey(result.accessKey);
+  process.stdout.write("Restart config: "+result.configFile+"\n");
+  config=result.config;
+ }else if(command==="recover"){
+  const readline=privateTerminal();
+  try{
+   if((await readline.question("Stop the workspace first. Reset owner credentials and revoke sessions? Type RESET: "))!=="RESET")throw Error("Recovery cancelled; credentials unchanged");
+   showBootstrapKey(recoverLocalOwner(arg).accessKey);
+  }finally{readline.close();}
+  return;
+ }else if(command==="bind-mailbox"){
+  const readline=privateTerminal();
+  try{
+   const address=(await readline.question("Stopped workspace owner mailbox (or REMOVE): ")).trim();
+   if((await readline.question("Replace owner mailbox and disable existing SMTP settings; password remains valid. Type BIND: "))!=="BIND")throw Error("Mailbox binding cancelled");
+   bindLocalOwnerMailbox(arg,address==="REMOVE"?null:address);
+   process.stdout.write("Owner mailbox updated. Start workspace, sign in with password, and verify candidate SMTP in Settings.\n");
+  }finally{readline.close();}
+  return;
+ }else if(command==="init"){
+  const readline=privateTerminal();readline.close();
+  showBootstrapKey(initializeRuntime(arg).accessKey);return;
+ }else config=readConfig(arg);
+ const workspace=await startLocalWorkspace(config);
+ console.log("Project Brain local retrieval workspace: "+workspace.origin+" (vector: "+workspace.vectorMode+")");
+ for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>void workspace.close().then(()=>process.exit(0)));
+}
+if(require.main===module)main().catch(error=>{if(error instanceof SetupError)console.error(error.message);if(error?.code==="LOCAL_SEMANTIC_INCOMPLETE")console.error("Incomplete semantic collection retained; explicit operator recovery is required.");if(error?.code==="LOCAL_SEMANTIC_INCOMPATIBLE")console.error("Incompatible semantic collection retained; no existing collection was changed.");console.error("Standalone setup/startup refused. Verify local owner, private runtime, approved pinned Git source, browser assets and loopback prerequisites. See standalone/README.md.");process.exitCode=1;});
+module.exports={startLocalWorkspace,initializeRuntime};

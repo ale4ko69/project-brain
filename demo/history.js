@@ -8,9 +8,11 @@ function safeText(value,max){if(typeof value!=="string")return "";return value.s
 function containsCredential(value){return typeof value==="string"&&safeText(value,value.length)!==value;}
 function own(identity){if(identity?.verified!==true||!["admin","demo"].includes(identity.role)||identity.clientId!=="ai-brain"||!uuid.test(identity.subject))throw Error("Verified account required");return identity.subject;}
 function validId(value){if(!uuid.test(value||""))throw Error("Invalid chat or request identifier");return value;}
-function permittedPath(value){return typeof value==="string"&&value.length<=512&&canonicalSourcePath(value)==="ai-agent-fabric";}
-function validateResult(result,mode){
+function validateResult(result,mode,permittedPath){
  if(!result||!["retrieval-only","grounded-ai","no-evidence"].includes(result.status)||mode==="retrieval"&&result.status==="grounded-ai")throw Error("Only completed authorized results may be stored");
+ // An AI answer may incorporate foreign evidence into free text; reject rather than
+ // merely removing foreign citations. Retrieval-only excerpts are filtered individually.
+ if(result.status==="grounded-ai"&&Array.isArray(result.citations)&&result.citations.some(c=>!c||!permittedPath(c.path)))throw Error("Conversation source scope mismatch");
  const citations=(Array.isArray(result.citations)?result.citations:[]).slice(0,8).filter(c=>c&&permittedPath(c.path)&&/^[a-f0-9]{40,64}$/.test(c.ref||"")).map(c=>({path:c.path,title:safeText(c.title,512),ref:c.ref,excerpt:safeText(c.excerpt,2000),...(Array.isArray(c.channels)?{channels:[...new Set(c.channels.filter(v=>["fts","vector","graph"].includes(v)))]}:{} )}));
  const graph=(Array.isArray(result.graph)?result.graph:[]).slice(0,30).filter(e=>e&&permittedPath(e.source)&&permittedPath(e.target)).map(e=>({source:e.source,target:e.target,...(["python-import","relative-js-import"].includes(e.kind)?{kind:e.kind}:{})}));
  const pathList=v=>Array.isArray(v)?v.filter(permittedPath).slice(0,20):[];
@@ -18,7 +20,20 @@ function validateResult(result,mode){
  if(["ai-unavailable","quota-exhausted","provider-unavailable","input-limit"].includes(result.fallbackReason))stored.fallbackReason=result.fallbackReason;if(result.status==="grounded-ai"){stored.provider=safeText(result.provider,120);stored.model=safeText(result.model,120);const questions=validSuggestions(result.relatedQuestions);if(questions.length)stored.relatedQuestions=questions;}
  const json=JSON.stringify(stored);if(Buffer.byteLength(json)>128*1024)throw Error("Conversation result exceeds storage bound");return json;
 }
-function createDemoHistory(db,{clock=()=>Date.now()}={}){
+// sourceSlug is an immutable deployment-side source assignment, never a request field.
+function createDemoHistory(db,{clock=()=>Date.now(),sourceSlug="ai-agent-fabric"}={}){
+ if(typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Invalid history source scope");
+ const permittedPath=value=>typeof value==="string"&&value.length<=512&&canonicalSourcePath(value)===sourceSlug;
+ // Bind a database to one source, preventing a configuration change from replaying
+ // previously stored answers under another source. Unbound legacy DBs are demo-only.
+ db.exec("BEGIN IMMEDIATE");try{
+  const legacy=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='demo_chats'").get());
+  db.exec("CREATE TABLE IF NOT EXISTS demo_history_source_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_slug TEXT NOT NULL)");
+  const binding=db.prepare("SELECT source_slug FROM demo_history_source_scope WHERE singleton=1").get();
+  if(binding?binding.source_slug!==sourceSlug:legacy&&sourceSlug!=="ai-agent-fabric")throw Error("History database source scope mismatch");
+  if(!binding)db.prepare("INSERT INTO demo_history_source_scope VALUES(1,?)").run(sourceSlug);
+  db.exec("COMMIT");
+ }catch(e){db.exec("ROLLBACK");throw e;}
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS demo_chats(id TEXT PRIMARY KEY,subject TEXT NOT NULL,title TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN(0,1)),created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(id,subject)); CREATE INDEX IF NOT EXISTS demo_chat_owner ON demo_chats(subject,pinned,updated_at); CREATE TABLE IF NOT EXISTS demo_chat_turns(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL,subject TEXT NOT NULL,request_id TEXT NOT NULL,question TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN('retrieval','ai')),result_json TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(chat_id,subject,request_id),FOREIGN KEY(chat_id,subject) REFERENCES demo_chats(id,subject) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS demo_turn_owner ON demo_chat_turns(chat_id,subject,created_at)");
  function row(identity,id){const subject=own(identity);validId(id);const v=db.prepare("SELECT id,title,pinned,created_at,updated_at FROM demo_chats WHERE id=? AND subject=?").get(id,subject);if(!v)throw Error("Chat unavailable");return {id:v.id,title:v.title,pinned:v.pinned===1,createdAt:v.created_at,updatedAt:v.updated_at};}
  function list(identity){const subject=own(identity);return db.prepare("SELECT id,title,pinned,created_at,updated_at FROM demo_chats WHERE subject=? ORDER BY pinned DESC,updated_at DESC,id LIMIT 100").all(subject).map(v=>({id:v.id,title:v.title,pinned:v.pinned===1,createdAt:v.created_at,updatedAt:v.updated_at}));}
@@ -40,7 +55,7 @@ function createDemoHistory(db,{clock=()=>Date.now()}={}){
  function ensureCapacity(identity,id){row(identity,id);if(db.prepare("SELECT count(*) n FROM demo_chat_turns WHERE chat_id=? AND subject=?").get(id,own(identity)).n>=500)throw Error("Chat message limit reached");}
  function append(identity,id,requestId,question,mode,result){
   const subject=own(identity);validId(requestId);if(typeof question!=="string"||!question.trim()||question.length>1000||!["retrieval","ai"].includes(mode))throw Error("Invalid conversation turn");
-  const redacted=safeText(question,1000),serialized=validateResult(result,mode);
+  const redacted=safeText(question,1000),serialized=validateResult(result,mode,permittedPath);
   db.exec("BEGIN IMMEDIATE");
   try{
    const existing=completed(identity,id,requestId);

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Project Brain Knowledge",
+  "version": "0.1.0",
+  "description": "Read indexed evidence from your explicitly configured Project Brain host.",
+  "action": {"default_title": "Project Brain", "default_popup": "popup.html", "default_icon": {"64": "icon.png"}},
+  "icons": {"64": "icon.png"},
+  "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*"],
+  "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'"}
+}

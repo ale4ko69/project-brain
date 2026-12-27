@@ -64,8 +64,13 @@ node tools/release/publish-production.mjs --repo . --config /outside/production.
   --target public-release --commit <full-reviewed-main-sha> --output /outside/artifacts --stage
 ```
 
+The reserved target ID `hosted-demo` is accepted only for the demo profile.
 Never reuse a demo target config or assume that a production runtime host exists.
 Do not stage from a detached, stale, dirty, or wrong-branch checkout.
+
+## Branch-specific startup
+
+The public `main` checkout defaults to the standalone entrypoint: `npm run setup:local` for first setup, then `npm start -- /absolute/private/config.json`. No demo indexing or hosted authentication starts through these commands. Hosted operators use the dedicated `demo` branch and its explicit demo runtime command (the existing service invokes `node demo/index.js serve` directly). Keep that branch-specific command separate when reconciling shared source changes. Release staging commands are independent of the runtime startup command and never start a service.
 
 ## Runtime build and activation
 

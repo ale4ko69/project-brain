@@ -133,3 +133,10 @@ test("bad allowlist, wrong origin and output inside checkout fail closed", (t) =
   refused(f.run("demo", { output: f.repo }), /outside the checkout/);
   assert.deepEqual(fs.readdirSync(f.output), []);
 });
+
+test("production cannot stage to the reserved hosted demo target", (t) => {
+  const f = fixture(t);
+  git(f.repo, "checkout", "main");
+  refused(f.run("production", {config: f.configuration("production", {targetId: "hosted-demo"}), target: "hosted-demo", stage: true}), /Reserved hosted-demo target/);
+  assert.deepEqual(fs.readdirSync(f.output), []);
+});
