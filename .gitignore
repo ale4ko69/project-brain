@@ -187,3 +187,14 @@
 !/shared/provider-endpoint.js
 !/shared/local-workload-settings.js
 !/tests/local-workload-settings.test.js
+
+!/chrome-extension/
+!/chrome-extension/manifest.json
+!/chrome-extension/connection.mjs
+!/chrome-extension/popup.html
+!/chrome-extension/popup.css
+!/chrome-extension/popup.mjs
+!/chrome-extension/build.mjs
+!/chrome-extension/README.md
+!/chrome-extension/test/
+!/chrome-extension/test/extension.test.js
