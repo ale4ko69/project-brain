@@ -1,5 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
+const {createLocalOwnerOtp,normalizeOwnerEmail}=require("./local-owner-otp");
 const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto");
 const METHOD="local-owner-key",COOKIE="pb-local-session";
 const TOKEN=/^[A-Za-z0-9_-]{43}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,HASH=/^[a-f0-9]{64}$/;
@@ -27,7 +28,7 @@ function readOwner(directory){
   if(!stat.isFile()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)!==0||stat.size<1||stat.size>1024)
    throw Error("Private local owner record required");
   const record=JSON.parse(fs.readFileSync(fd,"utf8"));
-  if(!record||typeof record!=="object"||Object.keys(record).sort().join(",")!=="generation,keyHash,subject,version"||record.version!==1||
+  if(!record||typeof record!=="object"||!((record.version===1&&Object.keys(record).sort().join(",")==="generation,keyHash,subject,version")||(record.version===2&&Object.keys(record).sort().join(",")==="email,generation,keyHash,subject,version"&&typeof record.email==="string"&&normalizeOwnerEmail(record.email)===record.email))||
      typeof record.subject!=="string"||!UUID.test(record.subject)||typeof record.generation!=="string"||!TOKEN.test(record.generation)||typeof record.keyHash!=="string"||!HASH.test(record.keyHash))
    throw Error("Invalid local owner record");
   return record;
@@ -58,12 +59,27 @@ function initializeLocalOwner({directory}={}){
   return {subject:record.subject,accessKey};
  });
 }
+function replaceOwner(dir,record){
+ const tmp=path.join(dir,".owner-"+randomUUID()+".tmp");
+ let written=false;
+ try{writeNewFile(tmp,record);written=true;fs.renameSync(tmp,path.join(dir,STATE));written=false;syncDir(dir);}
+ finally{if(written)fs.unlinkSync(tmp);}
+}
+// Trusted operator only. Explicit binding revokes previous sessions/challenges;
+// an already configured address can never be changed by a browser request.
+function configureLocalOwnerEmail({directory,email}={}){
+ const normalized=email===null?null:normalizeOwnerEmail(email);
+ if(email!==null&&!normalized)throw Error("Explicit valid owner email required");
+ return withOwnerLock(directory,dir=>{
+  const current=readOwner(dir),record={version:normalized?2:1,subject:current.subject,generation:token(),keyHash:current.keyHash,...(normalized?{email:normalized}:{})};
+  replaceOwner(dir,record);return {subject:record.subject,email:normalized};
+ });
+}
 function rotateLocalOwnerKey({directory}={}){
  return withOwnerLock(directory,dir=>{
-  const current=readOwner(dir),{accessKey,record}=makeOwner(current.subject),tmp=path.join(dir,".owner-"+randomUUID()+".tmp");
-  let written=false;
-  try{writeNewFile(tmp,record);written=true;fs.renameSync(tmp,path.join(dir,STATE));written=false;syncDir(dir);}
-  finally{if(written)fs.unlinkSync(tmp);}
+  const current=readOwner(dir),{accessKey,record}=makeOwner(current.subject);
+  if(current.email){record.version=2;record.email=current.email;}
+  replaceOwner(dir,record);
   return {subject:record.subject,accessKey};
  });
 }
@@ -76,11 +92,12 @@ function loopbackOrigin(raw){
 // The distinct cookie deliberately lacks Secure only for exact HTTP loopback.
 // Hosted HTTPS must keep its existing __Host-* secure cookies and adapter.
 const cookie=(name,value,maxAge)=>name+"="+value+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+maxAge;
-function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now()}={}){
+function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now(),mailTransport=null}={}){
  const dir=privateDirectory(directory),{origin,host,port}=loopbackOrigin(rawOrigin);
  const cookieName=COOKIE+"-"+port;
  // Startup never creates, repairs or replaces the identity.
- readOwner(dir);
+ const initialState=readOwner(dir);
+ if(mailTransport!==null&&(!initialState.email||typeof mailTransport.sendCode!=="function"))throw Error("Explicit owner email and mail transport required");
  const sessions=new Map(),attempts=[];
  const SESSION_MS=2*60*60*1000,MAX_SESSIONS=16,WINDOW_MS=60*1000,MAX_ATTEMPTS=8;
  function checkRequest(req){
@@ -104,25 +121,30 @@ function createLocalOwnerAuth({directory,origin:rawOrigin,clock=()=>Date.now()}=
   if(!session||(csrfRequired&&(typeof csrf!=="string"||!TOKEN.test(csrf)||!equal(csrf,session.csrf))))throw deny();
   let state;try{state=readOwner(dir);}catch{sessions.delete(id);throw deny();}
   if(state.subject!==session.subject||state.generation!==session.generation){sessions.delete(id);throw deny();}
-  return {id,identity:Object.freeze({subject:state.subject,role:"admin",verified:true,clientId:"ai-brain",identityProvider:"local-owner",displayName:"Local owner",email:null,dailyLimit:null,invitationExpiresAt:null}),csrf:session.csrf};
+  return {id,identity:Object.freeze({subject:state.subject,role:"admin",verified:true,clientId:"ai-brain",identityProvider:"local-owner",displayName:"Local owner",email:session.verifiedEmail||null,dailyLimit:null,invitationExpiresAt:null}),csrf:session.csrf};
  }
  async function login({accessKey,requestOrigin,sessionId}={}){
   sameOrigin(requestOrigin);rate();
   if(typeof accessKey!=="string"||!TOKEN.test(accessKey))throw deny();
   let state;try{state=readOwner(dir);}catch{throw deny();}
   if(!equal(hash("owner-key",accessKey),state.keyHash))throw deny();
+  return issueSession(state,sessionId);
+ }
+ function issueSession(state,sessionId,verifiedEmail=null){
+  prune();
   // An explicit credential rotation invalidates all older sessions, including
   // those not yet used again; do not let stale entries prevent recovery.
   for(const [id,session] of sessions)if(session.subject!==state.subject||session.generation!==state.generation)sessions.delete(id);
   if(typeof sessionId==="string"&&TOKEN.test(sessionId))sessions.delete(hash("session",sessionId));
   if(sessions.size>=MAX_SESSIONS)throw deny();
   const id=token(),csrf=token(),expires=clock()+SESSION_MS;
-  sessions.set(hash("session",id),{subject:state.subject,generation:state.generation,csrf,expires});
+  sessions.set(hash("session",id),{subject:state.subject,generation:state.generation,csrf,expires,verifiedEmail});
   return {cookie:cookie(cookieName,id,SESSION_MS/1000),csrf,role:"admin",expiresAt:expires};
  }
  async function resume({sessionId}={}){const result=verifiedSession(sessionId);return {identity:result.identity,csrf:result.csrf};}
  async function authenticate({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);return verifiedSession(sessionId,true,csrf).identity;}
  async function logout({sessionId,csrf,requestOrigin}={}){sameOrigin(requestOrigin);const {id}=verifiedSession(sessionId,true,csrf);sessions.delete(id);return {cookie:cookie(cookieName,"",0)};}
- return Object.freeze({method:METHOD,cookieName,checkRequest,login,resume,authenticate,logout,getAdminSubject:()=>readOwner(dir).subject});
+ const otp=mailTransport===null?null:createLocalOwnerOtp({mailTransport,clock,sameOrigin,cookieName:COOKIE+"-otp-"+port,readOwner:()=>readOwner(dir),issueSession});
+ return Object.freeze({method:METHOD,cookieName,checkRequest,login,resume,authenticate,logout,getAdminSubject:()=>readOwner(dir).subject,...(otp?{otp}: {})});
 }
-module.exports={initializeLocalOwner,rotateLocalOwnerKey,createLocalOwnerAuth,LOCAL_OWNER_METHOD:METHOD,LOCAL_OWNER_COOKIE:COOKIE};
+module.exports={initializeLocalOwner,rotateLocalOwnerKey,configureLocalOwnerEmail,createLocalOwnerAuth,LOCAL_OWNER_METHOD:METHOD,LOCAL_OWNER_COOKIE:COOKIE};

@@ -95,6 +95,7 @@
 !/shared/approved-git-source.js
 !/shared/source-file-policy.js
 !/shared/local-owner-auth.js
+!/shared/local-owner-otp.js
 !/shared/knowledge-checkpoint.js
 !/shared/project-layout.js
 !/shared/role-assignments.js
@@ -102,6 +103,7 @@
 !/shared/workload-ledger.js
 !/tests/approved-git-source.test.js
 !/tests/local-owner-auth.test.js
+!/tests/local-owner-otp.test.js
 !/tests/admin-observability.test.js
 !/tests/auth-adapter.test.js
 !/tests/auth-transient.test.js
