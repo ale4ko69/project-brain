@@ -14,7 +14,7 @@ function validateLocalVector(vector,origin){
 }
 async function createLocalVector({vector,namespace,request=fetch,embeddingRequest=fetch}={}){
  if(vector.mode==="disabled")return {adapter:null,health:async()=>({status:"disabled",mode:"disabled"})};
- const embedding=vector.mode==="semantic-bge"?createBgeEmbedding(vector.embeddingUrl,{request:embeddingRequest}):null;
+ const embedding=vector.mode==="semantic-bge"?createBgeEmbedding(vector.embeddingUrl,{request:embeddingRequest,strictArtifact:true}):null;
  if(embedding)await embedding.health();
  const adapter=createPrivateChroma(vector.url,{request,embedding,namespace});
  async function health(slug,ref){
@@ -23,7 +23,7 @@ async function createLocalVector({vector,namespace,request=fetch,embeddingReques
    if(embedding)await embedding.health();
    const index=await adapter.describe(slug,ref,{signal:AbortSignal.timeout(3000)});
    if(index.status!=="ready")return {status:"unavailable",mode,...meta};
-   return {status:"ready",mode,...meta,count:index.count};
+   return {status:"ready",mode,...meta,count:index.count,...(index.indexChanges?{indexChanges:index.indexChanges}:{})};
   }catch{return {status:"unavailable",mode,...meta};}
  }
  return {adapter,health};

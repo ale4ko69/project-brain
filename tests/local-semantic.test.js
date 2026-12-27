@@ -1,8 +1,8 @@
 "use strict";
-const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http"),net=require("node:net"),{execFileSync}=require("node:child_process"),{randomUUID}=require("node:crypto");
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http"),net=require("node:net"),{execFileSync}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto");
 const {startLocalWorkspace,initializeRuntime}=require("../standalone");
 const {validateLocalVector}=require("../standalone/vector-runtime");
-const {BGE_MODEL,BGE_DIMENSIONS}=require("../demo/semantic");
+const {BGE_MODEL,BGE_DIMENSIONS,bgeArtifactIdentity}=require("../demo/semantic");
 const password="synthetic local semantic fixture password";
 async function listen(handler){
  const server=http.createServer(async(req,res)=>{try{let raw="";for await(const part of req)raw+=part;const answer=await handler(req,raw?JSON.parse(raw):null);res.writeHead(answer.status||200,{"Content-Type":"application/json"});res.end(JSON.stringify(answer.body??{}));}catch(error){res.writeHead(500,{"Content-Type":"application/json"});res.end(JSON.stringify({error:"Synthetic protocol assertion failed"}));server.failure=error;}});
@@ -10,6 +10,7 @@ async function listen(handler){
  return {server,url:"http://127.0.0.1:"+server.address().port+"/",close:()=>new Promise(resolve=>server.close(resolve))};
 }
 async function port(){const server=net.createServer();await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));const value=server.address().port;await new Promise(resolve=>server.close(resolve));return value;}
+const artifactDigest="a".repeat(64),hash=value=>createHash("sha256").update(value).digest("hex");
 const unit=index=>Array.from({length:BGE_DIMENSIONS},(_,i)=>i===index?1:0);
 async function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"pb-local-semantic-")),checkout=path.join(root,"source"),runtimeDir=path.join(root,"runtime");fs.mkdirSync(checkout);
@@ -20,19 +21,19 @@ async function fixture(t){
  fs.writeFileSync(path.join(checkout,"botanical.md"),"# Petal morphology\n"+("petal structure and stem. ".repeat(95)));
  git("add",".");git("commit","-qm","fixture");
  const accessKey=initializeRuntime(runtimeDir).accessKey;
- const embeds=[],collections=new Map(),deletions=[],queries=[],promotions=[],upserts=[];
- let wrongHealth=false,wrongEmbedding=false,wrongDimension=false,includeStale=true,failAt=null;
+ const embeds=[],collections=new Map(),deletions=[],queries=[],promotions=[],upserts=[],gets=[];
+ let wrongHealth=false,wrongEmbedding=false,wrongDimension=false,includeStale=true,failAt=null,workerArtifact=artifactDigest,badGet=false;
  const embedding=await listen((req,body)=>{
-  if(req.method==="GET"&&req.url==="/health")return {body:{ready:true,model:wrongHealth?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS}};
+  if(req.method==="GET"&&req.url==="/health")return {body:{ready:true,model:wrongHealth?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest:workerArtifact}};
   assert.equal(req.method,"POST");assert.equal(req.url,"/embed");assert(Array.isArray(body.texts)&&body.texts.length>0&&body.texts.length<=4);assert(body.texts.every(text=>text.length<=1500));embeds.push(body.texts);
-  return {body:{model:wrongEmbedding||embeds.length===failAt?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,vectors:body.texts.map(text=>{const v=unit(/petal|flower/i.test(text)?0:1);return wrongDimension?v.slice(0,256):v;})}};
+  return {body:{model:wrongEmbedding||embeds.length===failAt?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest:workerArtifact,vectors:body.texts.map(text=>{const v=unit(/petal|flower/i.test(text)?0:1);return wrongDimension?v.slice(0,256):v;})}};
  });
  const prefix="/api/v2/tenants/default_tenant/databases/default_database/collections";
  const chroma=await listen((req,body)=>{
   const url=req.url;assert(url.startsWith(prefix));const parts=url.slice(prefix.length).split("/").filter(Boolean).map(decodeURIComponent);
   if(req.method==="POST"&&parts.length===0){
    assert.match(body.name,/^pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/);assert.equal(body.get_or_create,false);
-   const meta=body.metadata;assert.equal(meta.model,BGE_MODEL);assert.equal(meta.dimensions,384);assert.equal(meta.chunkSize,1200);assert.equal(meta.chunkStride,1000);assert.equal(meta.sourceSlug,"orchid-project");assert.match(meta.namespace,/^pb-local-[a-f0-9]{16}$/);assert(body.name.startsWith(meta.namespace+"-v-"));assert.equal(meta.state,"building");assert.match(meta.snapshotDigest,/^[a-f0-9]{64}$/);assert(Number.isSafeInteger(meta.expectedCount));assert(!collections.has(body.name));
+   const meta=body.metadata;assert.equal(meta.model,BGE_MODEL);assert.equal(meta.dimensions,384);assert.equal(meta.chunkSize,1200);assert.equal(meta.chunkStride,1000);assert.equal(meta.bodyContract,"semantic-body-v2");assert.equal(meta.artifactDigest,workerArtifact);assert.equal(meta.embeddedCount+meta.reusedCount,meta.expectedCount);assert.equal(meta.sourceSlug,"orchid-project");assert.match(meta.namespace,/^pb-local-[a-f0-9]{16}$/);assert(body.name.startsWith(meta.namespace+"-v-"));assert.equal(meta.state,"building");assert.match(meta.snapshotDigest,/^[a-f0-9]{64}$/);assert(Number.isSafeInteger(meta.expectedCount));assert(!collections.has(body.name));
    const col={id:randomUUID(),name:body.name,metadata:meta,dimension:null,rows:[]};collections.set(body.name,col);return {body:{id:col.id,name:col.name,metadata:col.metadata,dimension:col.dimension}};
   }
   if(req.method==="GET"&&parts.length===1){const col=collections.get(parts[0]);return col?{body:{id:col.id,name:col.name,metadata:col.metadata,dimension:col.dimension}}:{status:404};}
@@ -44,7 +45,12 @@ async function fixture(t){
   }
   if(req.method==="POST"&&parts[1]==="upsert"){
    assert.equal(col.metadata.state,"building");upserts.push(col.name);assert(body.ids.length<=4);assert(body.embeddings.every(v=>v.length===384&&Math.abs(Math.hypot(...v)-1)<0.01));assert(body.ids.every(id=>/^[a-f0-9]{64}$/.test(id)));
-   for(let i=0;i<body.ids.length;i++){const meta=body.metadatas[i];assert(meta.path.startsWith("orchid-project/"));assert.equal(meta.ref,col.metadata.ref);assert(Number.isSafeInteger(meta.chunk));col.rows.push({id:body.ids[i],meta,vector:body.embeddings[i]});}col.dimension=384;return {body:{}};
+   for(let i=0;i<body.ids.length;i++){const meta=body.metadatas[i];assert(meta.path.startsWith("orchid-project/"));assert.equal(meta.ref,col.metadata.ref);assert(Number.isSafeInteger(meta.chunk));assert.match(meta.chunkHash,/^[a-f0-9]{64}$/);assert.equal(meta.vectorDigest,hash(JSON.stringify(body.embeddings[i].map(Math.fround))));col.rows.push({id:body.ids[i],meta,vector:body.embeddings[i]});}col.dimension=384;return {body:{}};
+  }
+  if(req.method==="POST"&&parts[1]==="get"){
+   assert(body.ids.length<=16);assert.deepEqual(body.include,["embeddings","metadatas"]);gets.push({name:col.name,state:col.metadata.state,ids:body.ids});
+   const ordered=col.rows.filter(row=>body.ids.includes(row.id)).reverse();
+   return {body:{ids:ordered.map(r=>r.id),embeddings:ordered.map(r=>r.vector),metadatas:ordered.map((r,i)=>badGet&&i===0?{...r.meta,chunkHash:"e".repeat(64)}:r.meta)}};
   }
   if(req.method==="GET"&&parts[1]==="count")return {body:col.rows.length};
   if(req.method==="POST"&&parts[1]==="query"){
@@ -56,7 +62,7 @@ async function fixture(t){
  });
  const config={runtimeDir,origin:"http://127.0.0.1:"+await port(),source:{approvedSource:true,slug:"orchid-project",sourceRoot:checkout,checkoutDir:checkout,ref:git("rev-parse","HEAD"),expectedOrigin:null},vector:{mode:"semantic-bge",url:chroma.url,embeddingUrl:embedding.url}};
  t.after(async()=>{await embedding.close();await chroma.close();fs.rmSync(root,{recursive:true,force:true});});
- return {config,accessKey,root,checkout,git,embeds,queries,collections,deletions,promotions,upserts,embedding,chroma,setFailAt:v=>failAt=v,setWrongHealth:v=>wrongHealth=v,setWrongEmbedding:v=>wrongEmbedding=v,setWrongDimension:v=>wrongDimension=v,setIncludeStale:v=>includeStale=v};
+ return {config,accessKey,root,checkout,git,embeds,queries,collections,deletions,promotions,upserts,gets,embedding,chroma,setArtifact:v=>workerArtifact=v,setBadGet:v=>badGet=v,setFailAt:v=>failAt=v,setWrongHealth:v=>wrongHealth=v,setWrongEmbedding:v=>wrongEmbedding=v,setWrongDimension:v=>wrongDimension=v,setIncludeStale:v=>includeStale=v};
 }
 function requests(origin){
  let cookie="",csrf="";
@@ -72,7 +78,7 @@ test("standalone BGE semantic configuration uses actual loopback HTTP protocols,
  try{
   await client.setup(f.accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
   assert.equal(f.collections.size,1);const first=[...f.collections.values()][0],name=first.name;
-  assert.equal(first.metadata.state,"complete");assert.equal(first.rows.length,first.metadata.expectedCount);assert(first.rows.filter(r=>r.meta.path.endsWith("botanical.md")).length>=3);assert(f.embeds.every(batch=>batch.every(text=>text.length<=1200)));
+  assert.equal(first.metadata.state,"complete");assert.equal(first.rows.length,first.metadata.expectedCount);assert(first.rows.filter(r=>r.meta.path.endsWith("botanical.md")).length>=3);assert(f.embeds.flat().every(text=>!text.startsWith("Source ref: ")));assert(f.embeds.every(batch=>batch.every(text=>text.length<=1200)));
   const settings=await (await client.post("/local/settings/get")).json();assert.equal(settings.source.vectorHealth.status,"ready");assert.equal(settings.source.vectorHealth.model,BGE_MODEL);assert.equal(settings.source.vectorHealth.dimensions,384);assert.equal(settings.source.vectorHealth.count,first.rows.length);assert(!JSON.stringify(settings).includes(f.embedding.url));
   const query={question:"orchidProcessor flower",chatId:chat.id,requestId:randomUUID()};
   const response=await client.post("/search",query);assert.equal(response.status,200);const result=await response.json();
@@ -91,11 +97,19 @@ test("standalone BGE semantic configuration uses actual loopback HTTP protocols,
   const other=await startLocalWorkspace({...f.config,runtimeDir:otherDir,origin:"http://127.0.0.1:"+await port()});await other.close();
   assert.equal(f.collections.size,2);const otherName=[...f.collections.keys()].find(c=>c!==name);assert(otherName);
   await workspace.close();
-  fs.appendFileSync(path.join(f.checkout,"processor.js"),"\n// second revision");f.git("add",".");f.git("commit","-qm","updated");const ref=f.git("rev-parse","HEAD"),next={...f.config,source:{...f.config.source,ref}};
-  workspace=await startLocalWorkspace(next);await client.signin(password,true);
-  assert.deepEqual(f.deletions,[]);assert.equal(f.collections.size,3);assert.equal(f.collections.get(name).metadata.ref,f.config.source.ref);assert.equal(f.collections.get(name).metadata.state,"complete");assert.equal(f.collections.get(otherName).metadata.ref,f.config.source.ref);const nextCollection=[...f.collections.values()].find(c=>c.metadata.ref===ref);assert(nextCollection&&nextCollection.name!==name);assert.equal(nextCollection.metadata.state,"complete");
+  fs.appendFileSync(path.join(f.checkout,"processor.js"),"\n// second revision");fs.renameSync(path.join(f.checkout,"botanical.md"),path.join(f.checkout,"moved-botanical.md"));f.git("add",".");f.git("commit","-qm","updated");const ref=f.git("rev-parse","HEAD"),next={...f.config,source:{...f.config.source,ref}};
+  const newEmbedStart=f.embeds.length;workspace=await startLocalWorkspace(next);await client.signin(password,true);
+  assert.equal(f.embeds.slice(newEmbedStart).flat().length,1);assert(f.embeds.at(-1)[0].includes("second revision"));
+  assert.deepEqual(f.deletions,[]);assert.equal(f.collections.size,3);assert.equal(f.collections.get(name).metadata.ref,f.config.source.ref);assert.equal(f.collections.get(name).metadata.state,"complete");assert.equal(f.collections.get(otherName).metadata.ref,f.config.source.ref);const nextCollection=[...f.collections.values()].find(c=>c.metadata.ref===ref);assert(nextCollection&&nextCollection.name!==name);assert.equal(nextCollection.metadata.state,"complete");assert.equal(nextCollection.metadata.embeddedCount,1);assert.equal(nextCollection.metadata.reusedCount,nextCollection.rows.length-1);assert(f.gets.some(g=>g.name===name&&g.state==="complete"));assert.deepEqual((await (await client.post("/local/settings/get")).json()).source.vectorHealth.indexChanges,{embedded:1,reused:nextCollection.rows.length-1});
   assert.notEqual((await client.post("/source/read",{path:"orchid-project/processor.js",ref:f.config.source.ref})).status,200);
-  const current=await (await client.post("/search",{...query,requestId:randomUUID()})).json();assert.equal(current.retrievalStatus.vector,"ready");assert(current.citations.every(c=>c.ref===ref));assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);
+  const current=await (await client.post("/search",{...query,requestId:randomUUID()})).json();assert.equal(current.retrievalStatus.vector,"ready");assert(current.citations.every(c=>c.ref===ref));assert(current.retrievalSources.vector.includes("orchid-project/moved-botanical.md"));assert(!current.retrievalSources.vector.includes("orchid-project/botanical.md"));
+  const moved=nextCollection.rows.filter(r=>r.meta.path.endsWith("moved-botanical.md")),oldMoved=first.rows.filter(r=>r.meta.path.endsWith("/botanical.md"));assert.deepEqual(moved.map(r=>[r.meta.chunkHash,r.vector]),oldMoved.map(r=>[r.meta.chunkHash,r.vector]));assert(moved.every(r=>r.meta.ref===ref&&oldMoved.every(o=>o.id!==r.id)));
+  const cleanDir=path.join(f.root,"clean-runtime");initializeRuntime(cleanDir);const cleanEmbeds=f.embeds.length;
+  const clean=await startLocalWorkspace({...next,runtimeDir:cleanDir,origin:"http://127.0.0.1:"+await port()});await clean.close();
+  const cleanCollection=[...f.collections.values()].find(c=>c.metadata.ref===ref&&c.id!==nextCollection.id);
+  assert(cleanCollection);assert.equal(cleanCollection.metadata.reusedCount,0);assert.equal(f.embeds.slice(cleanEmbeds).flat().length,cleanCollection.rows.length);
+  assert.deepEqual(nextCollection.rows,cleanCollection.rows,"incremental rows and vectors equal clean body-only rebuild");
+  assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);
  }finally{await workspace.close();}
 });
 
@@ -116,6 +130,10 @@ test("failed new semantic revision preserves previous complete collection; parti
  await workspace.close();
  fs.appendFileSync(path.join(f.checkout,"processor.js"),"\n// candidate revision");f.git("add",".");f.git("commit","-qm","candidate");
  const ref=f.git("rev-parse","HEAD"),next={...f.config,source:{...f.config.source,ref}};
+ // More than one new embedding batch, so partial candidate exists on failure.
+ fs.writeFileSync(path.join(f.checkout,"added-long.md"),Array.from({length:9},(_,i)=>((i+" unique new material ").repeat(55))).join("\n"));
+ f.git("add",".");f.git("commit","-qm","long candidate");
+ next.source.ref=f.git("rev-parse","HEAD");const candidateRef=next.source.ref;
  f.setFailAt(f.embeds.length+2);
  await assert.rejects(()=>startLocalWorkspace(next),/Invalid BGE vectors\/model/);
  const {DatabaseSync}=require("node:sqlite"),priorDb=new DatabaseSync(path.join(f.config.runtimeDir,"workspace.sqlite"),{readOnly:true});
@@ -127,7 +145,7 @@ test("failed new semantic revision preserves previous complete collection; parti
   const persisted=priorDb.prepare("SELECT content FROM wiki_search WHERE path=?").get(f.config.source.slug+"/processor.js").content;assert(!persisted.startsWith("Source ref: "));assert(persisted.includes("orchidProcessor"));
  }finally{priorDb.close();}
  assert.equal(f.collections.size,2);assert.equal(original.id,originalId);assert.equal(JSON.stringify(original.metadata),originalMetadata);assert.equal(JSON.stringify(original.rows),originalRows);assert.equal(original.metadata.state,"complete");
- const candidate=[...f.collections.values()].find(c=>c.metadata.ref===ref);assert(candidate);assert.equal(candidate.metadata.state,"building");assert(candidate.rows.length>0&&candidate.rows.length<candidate.metadata.expectedCount);
+ const candidate=[...f.collections.values()].find(c=>c.metadata.ref===candidateRef);assert(candidate);assert.equal(candidate.metadata.state,"building");assert(candidate.rows.length>0&&candidate.rows.length<candidate.metadata.expectedCount);
  const partialRows=JSON.stringify(candidate.rows),writes=f.upserts.length,promotions=f.promotions.length,embedCount=f.embeds.length;
  f.setFailAt(null);await assert.rejects(()=>startLocalWorkspace(next),/collection incomplete; explicit recovery required/);
  assert.equal(JSON.stringify(candidate.rows),partialRows);assert.equal(f.upserts.length,writes);assert.equal(f.promotions.length,promotions);assert.equal(f.embeds.length,embedCount);assert.deepEqual(f.deletions,[]);
@@ -139,6 +157,45 @@ test("failed new semantic revision preserves previous complete collection; parti
   assert.equal(f.embeds.length,embedCount);assert.equal(f.upserts.length,writes);assert.equal(f.promotions.length,promotions);assert.equal(JSON.stringify(original.rows),originalRows);
   await client.setup(f.accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
   const result=await (await client.post("/search",{question:"orchidProcessor flower",chatId:chat.id,requestId:randomUUID()})).json();assert.equal(result.retrievalStatus.vector,"ready");assert(result.citations.every(c=>c.ref===f.config.source.ref));
-  assert.notEqual((await client.post("/source/read",{path:"orchid-project/processor.js",ref})).status,200);assert.deepEqual(f.deletions,[]);
+  assert.notEqual((await client.post("/source/read",{path:"orchid-project/processor.js",ref:candidateRef})).status,200);assert.deepEqual(f.deletions,[]);
  }finally{await workspace.close();}
+});
+
+
+test("legacy local semantic collection stays untouched during same-ref body contract migration; different artifact rebuilds, missing identity fails",async t=>{
+ const f=await fixture(t);f.setArtifact(null);await assert.rejects(()=>startLocalWorkspace(f.config),/artifact identity/);assert.equal(f.collections.size,0);f.setArtifact(artifactDigest);
+ let workspace=await startLocalWorkspace(f.config);await workspace.close();
+ const first=[...f.collections.values()][0],legacyName=first.metadata.namespace+"-v-"+hash(f.config.source.slug+"\0"+f.config.source.ref).slice(0,32);
+ // Fixture-only reconstruction of old contract. The real application must
+ // never DELETE/rename the old collection; new name belongs to body-v2.
+ f.collections.delete(first.name);first.name=legacyName;for(const k of ["artifactDigest","bodyContract","embeddedCount","reusedCount"])delete first.metadata[k];f.collections.set(legacyName,first);
+ const legacy=JSON.stringify(first),start=f.embeds.length;
+ workspace=await startLocalWorkspace(f.config);await workspace.close();
+ assert.equal(f.collections.size,2);assert.equal(JSON.stringify(f.collections.get(legacyName)),legacy);
+ const current=[...f.collections.values()].find(c=>c.name!==legacyName);assert.equal(current.metadata.reusedCount,0);assert.equal(f.embeds.slice(start).flat().length,current.rows.length);
+ const verified=JSON.stringify(current),nextArtifact="b".repeat(64);f.setArtifact(nextArtifact);const changedStart=f.embeds.length;
+ workspace=await startLocalWorkspace(f.config);await workspace.close();
+ const next=[...f.collections.values()].find(c=>c.metadata.artifactDigest===nextArtifact);assert(next&&next.name!==current.name);assert.equal(next.metadata.reusedCount,0);assert.equal(f.embeds.slice(changedStart).flat().length,next.rows.length);assert.equal(JSON.stringify(current),verified);assert.equal(JSON.stringify(first),legacy);assert.deepEqual(f.deletions,[]);
+});
+
+test("prior chunk integrity mismatch fails before candidate creation, retaining prior source checkpoint and collection",async t=>{
+ const f=await fixture(t);const workspace=await startLocalWorkspace(f.config);await workspace.close();
+ const prior=[...f.collections.values()][0],saved=JSON.stringify(prior);
+ fs.appendFileSync(path.join(f.checkout,"processor.js"),"\n// candidate");f.git("add",".");f.git("commit","-qm","candidate");
+ const next={...f.config,source:{...f.config.source,ref:f.git("rev-parse","HEAD")}};
+ f.setBadGet(true);await assert.rejects(()=>startLocalWorkspace(next),/chunk integrity mismatch/);
+ assert.equal(f.collections.size,1);assert.equal(JSON.stringify(prior),saved);assert.deepEqual(f.deletions,[]);
+ const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(f.config.runtimeDir,"workspace.sqlite"),{readOnly:true});
+ try{assert.equal(db.prepare("SELECT ref FROM local_knowledge_checkpoint WHERE slug=?").get(f.config.source.slug).ref,f.config.source.ref);}finally{db.close();}
+ f.setBadGet(false);const retried=await startLocalWorkspace(next);await retried.close();assert.equal(f.collections.size,2);
+});
+
+
+test("local BGE artifact identity uses exact sorted bytes and approved dependency contract, rejects symlinks",t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"pb-bge-fingerprint-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.mkdirSync(path.join(root,"onnx"));fs.writeFileSync(path.join(root,"onnx/model_quantized.onnx"),"synthetic model bytes");fs.writeFileSync(path.join(root,"config.json"),"synthetic config");
+ const first=bgeArtifactIdentity(root,"3.8.1");assert.match(first,/^[a-f0-9]{64}$/);assert.equal(first,bgeArtifactIdentity(root,"3.8.1"));
+ fs.writeFileSync(path.join(root,"onnx/model_quantized.onnx"),"synthetic model edit!");assert.notEqual(first,bgeArtifactIdentity(root,"3.8.1"));
+ assert.throws(()=>bgeArtifactIdentity(root,"unknown"),/approved transformers/i);
+ fs.symlinkSync(path.join(root,"config.json"),path.join(root,"alias"));assert.throws(()=>bgeArtifactIdentity(root,"3.8.1"),/invalid artifact/i);
 });

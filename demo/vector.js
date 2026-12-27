@@ -8,16 +8,26 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
  if(namespace!==null&&(typeof namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(namespace)))throw Error("Invalid vector namespace");
  const strictLocal=Boolean(namespace),strictSemantic=Boolean(namespace&&embedding);
  if(strictSemantic&&(embedding.model!==BGE_MODEL||embedding.dimensions!==BGE_DIMENSIONS||embedding.mode!=="semantic-bge-small-en-v1.5"))throw Error("Invalid local BGE adapter contract");
+ const bodyContract="semantic-body-v2",artifactDigest=strictSemantic?embedding.artifactDigest:null;
+ if(strictSemantic&&(typeof artifactDigest!=="string"||! /^[a-f0-9]{64}$/.test(artifactDigest)))throw Error("Verified local BGE artifact identity required");
+ const hash=value=>createHash("sha256").update(value).digest("hex");
+ const vectorId=p=>hash(p.path+":"+p.chunk);
+ const vectorDigest=v=>hash(JSON.stringify(v.map(Math.fround)));
+ const validVector=v=>Array.isArray(v)&&v.length===BGE_DIMENSIONS&&v.every(x=>typeof x==="number"&&Number.isFinite(x))&&Math.abs(Math.hypot(...v)-1)<=0.05;
  const localModel=embedding?embedding.model:"lexical-hash-v1",localDimensions=embedding?embedding.dimensions:256,localMode=embedding?embedding.mode:"lexical-hash-v1";
  const url=new URL(base);
  if(url.protocol!=="http:"||!["127.0.0.1","localhost","[::1]"].includes(url.hostname)||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw Error("Chroma must be explicit VM loopback HTTP");
  const prefix="/api/v2/tenants/default_tenant/databases/default_database/collections";
- async function call(method,p,body,allow404=false,signal=null){
+ async function call(method,p,body,allow404=false,signal=null,maxBytes=null){
   if(signal?.aborted)throw Error("Knowledge retrieval cancelled");
   const res=await request(url.origin+p,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
   if(allow404&&res.status===404)return null;
   if(!res.ok)throw Error("Private Chroma request failed: "+res.status);
-  const text=await res.text();if(signal?.aborted)throw Error("Knowledge retrieval cancelled");return text?JSON.parse(text):null;
+  let text;
+  if(maxBytes!==null){const reader=res.body?.getReader();if(!reader)throw Error("Private Chroma response unavailable");const parts=[];let size=0;
+   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes)throw Error("Private Chroma response exceeds bound");parts.push(Buffer.from(value));}text=Buffer.concat(parts).toString("utf8");}finally{await reader.cancel().catch(()=>{});}
+  }else text=await res.text();
+  if(signal?.aborted)throw Error("Knowledge retrieval cancelled");return text?JSON.parse(text):null;
  }
  const incomplete=()=>Object.assign(Error("Local vector collection incomplete; explicit recovery required"),{code:"LOCAL_SEMANTIC_INCOMPLETE"});
  const incompatible=()=>Object.assign(Error("Refusing to replace foreign or incompatible vector collection"),{code:"LOCAL_SEMANTIC_INCOMPATIBLE"});
@@ -28,18 +38,19 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
    if(!fullRef(ref))throw Error("Explicit current local vector source revision required");
    // Fixed length (60 chars), safe URL/collection alphabet. Full slug and ref
    // also live in metadata, so even a hash collision cannot reuse another snapshot.
-   return namespace+"-v-"+createHash("sha256").update(slug+"\0"+ref).digest("hex").slice(0,32);
+   return namespace+"-v-"+createHash("sha256").update(slug+"\0"+ref+(strictSemantic?"\0"+bodyContract+"\0"+artifactDigest:"")).digest("hex").slice(0,32);
   }
   return (namespace?namespace+"-":embedding?"ai-brain-bge-":"ai-brain-demo-")+slug;
  }
- function contract(slug,ref,count,digest,state){return {ref,mode:localMode,model:localModel,dimensions:localDimensions,chunkSize:embedding?CHUNK_SIZE:0,chunkStride:embedding?CHUNK_STRIDE:0,namespace,sourceSlug:slug,expectedCount:count,snapshotDigest:digest,state};}
+ function contract(slug,ref,count,digest,state,delta=null){return {ref,mode:localMode,model:localModel,dimensions:localDimensions,chunkSize:embedding?CHUNK_SIZE:0,chunkStride:embedding?CHUNK_STRIDE:0,namespace,sourceSlug:slug,expectedCount:count,snapshotDigest:digest,state,...(strictSemantic?{bodyContract,artifactDigest,embeddedCount:delta?.embeddedCount,reusedCount:delta?.reusedCount}:{})};}
  function validCollection(col,slug,ref,count=null,digest=null,state="complete"){
   if(!strictLocal)return Boolean(col);
   if(!col?.metadata||!fullRef(ref))return false;
   const metadata=col.metadata;
-  const expected=contract(slug,ref,metadata.expectedCount,metadata.snapshotDigest,state);
+  const expected=contract(slug,ref,metadata.expectedCount,metadata.snapshotDigest,state,metadata);
   return Boolean(col.name===name(slug,ref)&&typeof col.id==="string"&&col.id&&
    Number.isSafeInteger(metadata.expectedCount)&&metadata.expectedCount>0&&metadata.expectedCount<=(embedding?2600:2000)&&
+   (!strictSemantic||Number.isSafeInteger(metadata.embeddedCount)&&metadata.embeddedCount>=0&&Number.isSafeInteger(metadata.reusedCount)&&metadata.reusedCount>=0&&metadata.embeddedCount+metadata.reusedCount===metadata.expectedCount)&&
    typeof metadata.snapshotDigest==="string"&&/^[a-f0-9]{64}$/.test(metadata.snapshotDigest)&&
    (count===null||metadata.expectedCount===count)&&(digest===null||metadata.snapshotDigest===digest)&&
    Object.entries(expected).every(([key,value])=>metadata[key]===value)&&
@@ -47,16 +58,39 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
  }
  async function collection(slug,ref=null,signal=null){return call("GET",prefix+"/"+encodeURIComponent(name(slug,ref)),undefined,true,signal); }
  function location(col){if(!col||typeof col.id!=="string"||!col.id)throw Error("Invalid Chroma collection");return prefix+"/"+encodeURIComponent(col.id);}
- async function replace(slug,ref,pages){
+ function chunksFor(slug,ref,pages){
+  if(!Array.isArray(pages))throw Error("Invalid local vector source snapshot");
   const chunks=embedding?pages.flatMap(p=>splitEmbeddingChunks(p.content).map((content,i)=>({path:p.path,content,chunk:i}))):pages.map(p=>({...p,chunk:0}));
   assertVectorBudget(chunks.length,Boolean(embedding));
-  const hash=value=>createHash("sha256").update(value).digest("hex");
-  const vectorId=p=>hash(p.path+":"+p.chunk);
   let snapshotDigest=null;
   if(strictLocal){
    if(!chunks.length||!fullRef(ref)||chunks.some(c=>canonicalSourcePath(c.path)!==slug)||new Set(chunks.map(vectorId)).size!==chunks.length)throw Error("Invalid local vector source snapshot");
    snapshotDigest=hash(JSON.stringify(chunks.map(p=>JSON.stringify([p.path,p.chunk,hash(p.content)])).sort()));
   }
+  return {chunks,snapshotDigest};
+ }
+ // Chroma v2 get is POST with exact known IDs. Verify all requested rows,
+ // without depending on response ordering or trusting arbitrary metadata.
+ async function readVerifiedChunks(col,slug,ref,chunks,snapshotDigest,state="complete"){
+  if(!validCollection(col,slug,ref,chunks.length,snapshotDigest,state)||col.dimension!==localDimensions||await call("GET",location(col)+"/count")!==chunks.length)throw Error("Prior local vector collection contract mismatch");
+  const reusable=new Map();
+  for(let i=0;i<chunks.length;i+=16){
+   const batch=chunks.slice(i,i+16),expected=new Map(batch.map(p=>[vectorId(p),p]));
+   const result=await call("POST",location(col)+"/get",{ids:[...expected.keys()],include:["embeddings","metadatas"]},false,null,512*1024);
+   if(!Array.isArray(result?.ids)||!Array.isArray(result.embeddings)||!Array.isArray(result.metadatas)||result.ids.length!==batch.length||result.embeddings.length!==batch.length||result.metadatas.length!==batch.length)throw Error("Local vector chunk read invalid");
+   for(let j=0;j<result.ids.length;j++){
+    const p=expected.get(result.ids[j]),meta=result.metadatas[j],vector=result.embeddings[j];
+    if(!p||!meta||meta.path!==p.path||meta.ref!==ref||meta.chunk!==p.chunk||meta.chunkHash!==hash(p.content)||!validVector(vector)||meta.vectorDigest!==vectorDigest(vector))throw Error("Local vector chunk integrity mismatch");
+    expected.delete(result.ids[j]);reusable.set(meta.chunkHash,vector.map(Math.fround));
+   }
+   if(expected.size)throw Error("Local vector chunk read incomplete");
+  }
+  const current=await collection(slug,ref);
+  if(!validCollection(current,slug,ref,chunks.length,snapshotDigest,state)||current.dimension!==localDimensions||current.id!==col.id||await call("GET",location(current)+"/count")!==chunks.length)throw Error("Local vector collection changed during chunk verification");
+  return reusable;
+ }
+ async function replace(slug,ref,pages,{previousRef=null,previousPages=null}={}){
+  const {chunks,snapshotDigest}=chunksFor(slug,ref,pages);
   const old=await collection(slug,ref);
   if(old){
    if(strictLocal){
@@ -68,25 +102,41 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
     if(count!==chunks.length)throw incomplete();
     const confirmed=await collection(slug,ref);
     if(!validCollection(confirmed,slug,ref,count,snapshotDigest)||confirmed.id!==old.id)throw Error("Local vector collection changed during verification");
+    if(strictSemantic)await readVerifiedChunks(confirmed,slug,ref,chunks,snapshotDigest);
     return;
    }
    await call("DELETE",prefix+"/"+encodeURIComponent(name(slug)));
   }
-  const col=await call("POST",prefix,{name:name(slug,ref),metadata:strictLocal?contract(slug,ref,chunks.length,snapshotDigest,"building"):{ref,mode:embedding?embedding.mode:"lexical-hash-v1"},get_or_create:false});
+  let priorVectors=new Map();
+  if(strictSemantic&&previousRef!==null){
+   if(!fullRef(previousRef)||previousRef===ref||!Array.isArray(previousPages))throw Error("Invalid approved prior vector snapshot");
+   const prior=await collection(slug,previousRef);
+   // Legacy headered or other-artifact collections have different names.
+   // Never modify them, never assume they contain body-compatible embeddings.
+   if(prior){const previous=chunksFor(slug,previousRef,previousPages);priorVectors=await readVerifiedChunks(prior,slug,previousRef,previous.chunks,previous.snapshotDigest);}
+  }
+  const reusedCount=strictSemantic?chunks.filter(p=>priorVectors.has(hash(p.content))).length:0,delta={reusedCount,embeddedCount:chunks.length-reusedCount};
+  const col=await call("POST",prefix,{name:name(slug,ref),metadata:strictLocal?contract(slug,ref,chunks.length,snapshotDigest,"building",delta):{ref,mode:embedding?embedding.mode:"lexical-hash-v1"},get_or_create:false});
   if(strictLocal&&(!validCollection(col,slug,ref,chunks.length,snapshotDigest,"building")||await call("GET",location(col)+"/count")!==0))throw Error("Invalid or nonempty local vector collection");
   const batchSize=embedding?4:16;
   for(let i=0;i<chunks.length;i+=batchSize){
-   const batch=chunks.slice(i,i+batchSize);
-   await call("POST",location(col)+"/upsert",{ids:batch.map(vectorId),embeddings:embedding?await embedding.embed(batch.map(p=>p.content)):batch.map(p=>lexicalVector(p.content)),metadatas:batch.map(p=>({path:p.path,ref,chunk:p.chunk}))});
+   const batch=chunks.slice(i,i+batchSize);let vectors;
+   if(strictSemantic){
+    const missing=batch.filter(p=>!priorVectors.has(hash(p.content))),generated=missing.length?await embedding.embed(missing.map(p=>p.content)):[];
+    let cursor=0;vectors=batch.map(p=>(priorVectors.get(hash(p.content))||generated[cursor++]).map(Math.fround));
+    if(vectors.some(v=>!validVector(v)))throw Error("Invalid local vector batch");
+   }else vectors=embedding?await embedding.embed(batch.map(p=>p.content)):batch.map(p=>lexicalVector(p.content));
+   await call("POST",location(col)+"/upsert",{ids:batch.map(vectorId),embeddings:vectors,metadatas:batch.map((p,j)=>({path:p.path,ref,chunk:p.chunk,...(strictSemantic?{chunkHash:hash(p.content),vectorDigest:vectorDigest(vectors[j])}:{})}))});
   }
   const count=await call("GET",location(col)+"/count");
   if(count!==chunks.length)throw Error("Chroma count mismatch");
   if(strictLocal){
    const candidate=await collection(slug,ref);
    if(!validCollection(candidate,slug,ref,count,snapshotDigest,"building")||candidate.id!==col.id||candidate.dimension!==localDimensions)throw Error("Local vector collection contract changed during indexing");
+   if(strictSemantic)await readVerifiedChunks(candidate,slug,ref,chunks,snapshotDigest,"building");
    // Only promote a complete, verified candidate. Never delete or rename any
    // prior revision. If promotion itself fails, leave the candidate for recovery.
-   await call("PUT",location(candidate),{new_metadata:contract(slug,ref,count,snapshotDigest,"complete")});
+   await call("PUT",location(candidate),{new_metadata:contract(slug,ref,count,snapshotDigest,"complete",delta)});
    const complete=await collection(slug,ref);
    if(!validCollection(complete,slug,ref,count,snapshotDigest)||complete.id!==col.id||await call("GET",location(complete)+"/count")!==count)throw Error("Local vector collection completion could not be verified");
   }
@@ -106,8 +156,8 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(!col||col.metadata?.ref!==expectedRef||strictLocal&&!validCollection(col,slug,expectedRef))return {status:"unavailable",count:null,ref:null,mode:null};
   const count=await call("GET",location(col)+"/count",undefined,false,signal);
   if(!Number.isSafeInteger(count)||count<0||strictLocal&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
-  return {status:"ready",count,ref:expectedRef,mode:col.metadata.mode||null};
+  return {status:"ready",count,ref:expectedRef,mode:col.metadata.mode||null,...(strictSemantic?{indexChanges:{embedded:col.metadata.embeddedCount,reused:col.metadata.reusedCount}}:{})};
  }
- return {replace,search,describe,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)",versionedSnapshot:strictLocal};
+ return {replace,search,describe,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)",versionedSnapshot:strictLocal,bodyOnlySemantic:strictSemantic};
 }
 module.exports={createPrivateChroma,assertVectorBudget};
