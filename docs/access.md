@@ -38,3 +38,51 @@ This is a tested credential and HTTP-session foundation. The standalone entry po
 key delivery, local login UI, generic source registration/authorization and installer still
 need integration. The hosted demo remains on its existing verified email-OTP flow and does
 not expose the local key route.
+
+## Optional local-owner email OTP transport contract
+
+The local owner must already be initialized. A trusted operator can explicitly
+bind or remove the sole mailbox using `configureLocalOwnerEmail({directory, email})`
+(pass null to remove it). This operation is not a browser route. It preserves the
+owner UUID and recovery-key hash while replacing the credential generation,
+revoking earlier sessions and OTP challenges. The address resides in the same
+private owner record, not in public config. A key-authenticated session does not
+claim that mailbox was verified; an OTP-authenticated session does.
+
+A local runtime can opt in by passing
+`createLocalOwnerAuth({directory, origin, mailTransport})`, where the trusted
+operator-provided mailTransport implements an asynchronous
+`sendCode({to, code, expiresInSeconds})`. Resolve only when the configured mail
+transport accepts the message; reject on failure. Only the bound mailbox is
+eligible. The transport must not log codes, expose them in URLs, or retain them
+beyond the delivery requirement. It must enforce its own network timeout,
+verified TLS and secret configuration. No mail provider is selected by default,
+and no transport is opened by this library. This contract is exercised by a
+fake mail transport in tests, not a real SMTP send.
+
+When configured, /auth/status advertises local-owner-key and email-otp.
+POST /auth/start (email), /auth/resend and /auth/verify (code) use a separate
+per-port HttpOnly, SameSite=Strict challenge cookie and the same direct-loopback
+origin checks. They issue the existing owner-bound CSRF/session on success.
+Start returns a uniform pending response, including for unknown mailboxes.
+Only one active challenge is retained in RAM, with a 5-minute expiry,
+random six-digit code protected by an ephemeral HMAC key, five attempts per
+challenge, twenty verification requests per hour, sixty seconds between sends,
+and a five-send hourly limit. Resend replaces the code after the cooldown. A repeated start during cooldown
+keeps the current usable challenge only for the same mailbox and matching cookie.
+Transport failure or timeout fails closed; no retry mail is sent automatically.
+Each successful challenge is consumed before issuing a session. Restart drops
+all challenge/session memory and process-local rate counters; this is a
+single-process loopback foundation, not a multi-worker or internet-facing
+admission system. End-to-end installed login, private transport setup, persistent
+rate controls for hosted use, and an ordinary user-chosen password credential
+remain separate work.
+
+Native SMTP and a compatible external Auth Center are different deployments:
+a future native SMTP adapter must be explicitly configured with the operator's
+own server, TLS and private credentials and implement the above mail transport
+contract. A compatible Auth Center must instead implement the verified existing
+identity-provider protocol; a generic SMTP service cannot substitute for it.
+The current hosted demonstration continues using its existing Auth Center
+adapter, unchanged. Neither a hosted service nor SMTP is required to use the
+local recovery-key mode.
