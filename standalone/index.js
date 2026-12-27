@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),
 const {inside}=require("../shared/project-layout");
 const {validateLocalSource,loadPinnedLocalSource,workspaceBindingIdentity,sourceKind}=require("./local-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
-const {createKnowledge}=require("../demo/knowledge"),{createDemoHistory}=require("../runtime/history"),{createDemoProfiles}=require("../runtime/profiles"),{createHandler}=require("../runtime/http-handler");
+const {createKnowledge}=require("../runtime/knowledge"),{createDemoHistory}=require("../runtime/history"),{createDemoProfiles}=require("../runtime/profiles"),{createHandler}=require("../runtime/http-handler");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
 const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");

@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{createHash}=require("node:crypto");
-const {createKnowledge}=require("../demo/knowledge");
+const {createKnowledge}=require("../runtime/knowledge");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
 const slug="atomic-project",oldRef="a".repeat(40),newRef="b".repeat(40),thirdRef="c".repeat(40);
 const file=(relativePath,content)=>({relativePath,content,hash:createHash("sha256").update(content).digest("hex")});

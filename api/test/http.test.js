@@ -5,7 +5,7 @@ const { createServer } = require("node:http");
 const { once } = require("node:events");
 const { DatabaseSync } = require("node:sqlite");
 const { createHash } = require("node:crypto");
-const { createKnowledge } = require("../../demo/knowledge");
+const { createKnowledge } = require("../../runtime/knowledge");
 const { createKnowledgeHttpHandler, PREFIX } = require("../handler");
 const revision = "a".repeat(40);
 const file = (relativePath, content) => ({relativePath, content, hash: createHash("sha256").update(content).digest("hex")});

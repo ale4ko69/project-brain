@@ -68,3 +68,14 @@ and instruction limits for both runtime profiles, with the same explicit
 provider endpoint validation. Hosted-specific provider settings, admission,
 workload policy and fixed-source orchestration remain separate. Replace the two
 historical demo paths in explicit release allowlists; there is no duplicate copy.
+
+
+The shared knowledge coordinator, semantic embedding client and vector adapter
+now live in `runtime/knowledge.js`, `runtime/semantic.js` and
+`runtime/vector.js`. The coordinator uses sibling FTS/graph modules and the same
+shared manifest, checkpoint and source-access policy; the vector adapter uses the
+same sibling semantic and knowledge helpers. Both profiles retain their existing
+SQLite, Chroma and BGE contracts, incremental index behavior and source
+authorization. The hosted BGE worker command and legacy environment compatibility
+remain unchanged pending the separate worker-config extraction. Replace these
+three historical demo paths in each release allowlist.

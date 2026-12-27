@@ -52,7 +52,7 @@ test("benchmark bounded 20 once, checkpoints cumulative 10/15/20 and stops on fi
  let n=0;const stopped=await measure({count:20,rates,usage:()=>row,answer:async()=>{n++;return {status:"retrieval-only"};}});assert.equal(n,1);assert.equal(stopped.final.measuredRequests,0);assert.equal(stopped.final.calculatedUsd,null);
 });
 test("manual changed-file enrichment skips unchanged hashes, writes separate grounded notes, no raw index changes",async()=>{
- const {createKnowledge}=require("../demo/knowledge"),{createDemoResearcher}=require("../demo/researcher"),{createManualEnrichment}=require("../demo/researcher-enrichment"),{createHash}=require("node:crypto");
+ const {createKnowledge}=require("../runtime/knowledge"),{createDemoResearcher}=require("../demo/researcher"),{createManualEnrichment}=require("../demo/researcher-enrichment"),{createHash}=require("node:crypto");
  const db=new DatabaseSync(":memory:");try{
  const vector={replace:async()=>{},search:async()=>[]},k=createKnowledge(db,{vectorAdapter:vector});
  const hash=text=>createHash("sha256").update(text).digest("hex"),file=(relativePath,content)=>({relativePath,content,hash:hash(content)});

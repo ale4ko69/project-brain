@@ -31,14 +31,12 @@
 !/demo/guest-observability.js
 !/demo/index.js
 !/demo/invitations.js
-!/demo/knowledge.js
 !/demo/notifications.js
 !/demo/provider-budget.js
 !/demo/provider-settings.js
 !/demo/researcher-enrichment.js
 !/demo/researcher.js
 !/demo/scanner.js
-!/demo/semantic.js
 !/demo/shoelace-assets.json
 !/demo/source-policy.js
 !/demo/ui-admin-observability.js
@@ -63,7 +61,6 @@
 !/demo/ui-researcher.html
 !/demo/ui-shell.css
 !/demo/user-credential-store.js
-!/demo/vector.js
 !/docs/README.md
 !/docs/access.md
 !/docs/administration.md
@@ -232,6 +229,9 @@
 
 !/runtime/
 !/runtime/http-handler.js
+!/runtime/knowledge.js
+!/runtime/semantic.js
+!/runtime/vector.js
 !/runtime/ai-provider.js
 !/runtime/instructions-policy.js
 !/runtime/history.js

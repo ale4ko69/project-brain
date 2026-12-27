@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
-const {createKnowledge}=require("../demo/knowledge");
+const {createKnowledge}=require("../runtime/knowledge");
 const {runIndex}=require("../demo");
 function git(cwd,...args){return execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();}
 function setup(t){
