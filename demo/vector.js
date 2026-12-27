@@ -6,8 +6,9 @@ const {canonicalSourcePath}=require("../shared/source-access-policy");
 function assertVectorBudget(count,semantic){if(!Number.isSafeInteger(count)||count<0||count>(semantic?2600:2000))throw Error("Demo vector chunk budget exceeded");}
 function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}={}){
  if(namespace!==null&&(typeof namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(namespace)))throw Error("Invalid vector namespace");
- const strictSemantic=Boolean(namespace&&embedding);
+ const strictLocal=Boolean(namespace),strictSemantic=Boolean(namespace&&embedding);
  if(strictSemantic&&(embedding.model!==BGE_MODEL||embedding.dimensions!==BGE_DIMENSIONS||embedding.mode!=="semantic-bge-small-en-v1.5"))throw Error("Invalid local BGE adapter contract");
+ const localModel=embedding?embedding.model:"lexical-hash-v1",localDimensions=embedding?embedding.dimensions:256,localMode=embedding?embedding.mode:"lexical-hash-v1";
  const url=new URL(base);
  if(url.protocol!=="http:"||!["127.0.0.1","localhost","[::1]"].includes(url.hostname)||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw Error("Chroma must be explicit VM loopback HTTP");
  const prefix="/api/v2/tenants/default_tenant/databases/default_database/collections";
@@ -18,31 +19,31 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(!res.ok)throw Error("Private Chroma request failed: "+res.status);
   const text=await res.text();if(signal?.aborted)throw Error("Knowledge retrieval cancelled");return text?JSON.parse(text):null;
  }
- const incomplete=()=>Object.assign(Error("Local semantic collection incomplete; explicit recovery required"),{code:"LOCAL_SEMANTIC_INCOMPLETE"});
- const incompatible=()=>Object.assign(Error("Refusing to replace foreign or incompatible semantic collection"),{code:"LOCAL_SEMANTIC_INCOMPATIBLE"});
+ const incomplete=()=>Object.assign(Error("Local vector collection incomplete; explicit recovery required"),{code:"LOCAL_SEMANTIC_INCOMPLETE"});
+ const incompatible=()=>Object.assign(Error("Refusing to replace foreign or incompatible vector collection"),{code:"LOCAL_SEMANTIC_INCOMPATIBLE"});
  const fullRef=ref=>typeof ref==="string"&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref);
  function name(slug,ref=null){
   if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug))throw Error("Invalid slug");
-  if(strictSemantic){
-   if(!fullRef(ref))throw Error("Explicit current semantic source revision required");
+  if(strictLocal){
+   if(!fullRef(ref))throw Error("Explicit current local vector source revision required");
    // Fixed length (60 chars), safe URL/collection alphabet. Full slug and ref
    // also live in metadata, so even a hash collision cannot reuse another snapshot.
    return namespace+"-v-"+createHash("sha256").update(slug+"\0"+ref).digest("hex").slice(0,32);
   }
   return (namespace?namespace+"-":embedding?"ai-brain-bge-":"ai-brain-demo-")+slug;
  }
- function contract(slug,ref,count,digest,state){return {ref,mode:embedding.mode,model:embedding.model,dimensions:embedding.dimensions,chunkSize:CHUNK_SIZE,chunkStride:CHUNK_STRIDE,namespace,sourceSlug:slug,expectedCount:count,snapshotDigest:digest,state};}
+ function contract(slug,ref,count,digest,state){return {ref,mode:localMode,model:localModel,dimensions:localDimensions,chunkSize:embedding?CHUNK_SIZE:0,chunkStride:embedding?CHUNK_STRIDE:0,namespace,sourceSlug:slug,expectedCount:count,snapshotDigest:digest,state};}
  function validCollection(col,slug,ref,count=null,digest=null,state="complete"){
-  if(!strictSemantic)return Boolean(col);
+  if(!strictLocal)return Boolean(col);
   if(!col?.metadata||!fullRef(ref))return false;
   const metadata=col.metadata;
   const expected=contract(slug,ref,metadata.expectedCount,metadata.snapshotDigest,state);
   return Boolean(col.name===name(slug,ref)&&typeof col.id==="string"&&col.id&&
-   Number.isSafeInteger(metadata.expectedCount)&&metadata.expectedCount>0&&metadata.expectedCount<=2600&&
+   Number.isSafeInteger(metadata.expectedCount)&&metadata.expectedCount>0&&metadata.expectedCount<=(embedding?2600:2000)&&
    typeof metadata.snapshotDigest==="string"&&/^[a-f0-9]{64}$/.test(metadata.snapshotDigest)&&
    (count===null||metadata.expectedCount===count)&&(digest===null||metadata.snapshotDigest===digest)&&
    Object.entries(expected).every(([key,value])=>metadata[key]===value)&&
-   (state==="complete"?col.dimension===BGE_DIMENSIONS:col.dimension==null||col.dimension===BGE_DIMENSIONS));
+   (state==="complete"?col.dimension===localDimensions:col.dimension==null||col.dimension===localDimensions));
  }
  async function collection(slug,ref=null,signal=null){return call("GET",prefix+"/"+encodeURIComponent(name(slug,ref)),undefined,true,signal); }
  function location(col){if(!col||typeof col.id!=="string"||!col.id)throw Error("Invalid Chroma collection");return prefix+"/"+encodeURIComponent(col.id);}
@@ -52,13 +53,13 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   const hash=value=>createHash("sha256").update(value).digest("hex");
   const vectorId=p=>hash(p.path+":"+p.chunk);
   let snapshotDigest=null;
-  if(strictSemantic){
-   if(!chunks.length||!fullRef(ref)||chunks.some(c=>canonicalSourcePath(c.path)!==slug)||new Set(chunks.map(vectorId)).size!==chunks.length)throw Error("Invalid local semantic source snapshot");
+  if(strictLocal){
+   if(!chunks.length||!fullRef(ref)||chunks.some(c=>canonicalSourcePath(c.path)!==slug)||new Set(chunks.map(vectorId)).size!==chunks.length)throw Error("Invalid local vector source snapshot");
    snapshotDigest=hash(JSON.stringify(chunks.map(p=>JSON.stringify([p.path,p.chunk,hash(p.content)])).sort()));
   }
   const old=await collection(slug,ref);
   if(old){
-   if(strictSemantic){
+   if(strictLocal){
     // A completed immutable revision is reused, not rebuilt. A partial or
     // incompatible collection is left intact, even after a failed restart.
     if(validCollection(old,slug,ref,chunks.length,snapshotDigest,"building"))throw incomplete();
@@ -66,13 +67,13 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
     const count=await call("GET",location(old)+"/count");
     if(count!==chunks.length)throw incomplete();
     const confirmed=await collection(slug,ref);
-    if(!validCollection(confirmed,slug,ref,count,snapshotDigest)||confirmed.id!==old.id)throw Error("Local semantic collection changed during verification");
+    if(!validCollection(confirmed,slug,ref,count,snapshotDigest)||confirmed.id!==old.id)throw Error("Local vector collection changed during verification");
     return;
    }
    await call("DELETE",prefix+"/"+encodeURIComponent(name(slug)));
   }
-  const col=await call("POST",prefix,{name:name(slug,ref),metadata:strictSemantic?contract(slug,ref,chunks.length,snapshotDigest,"building"):{ref,mode:embedding?embedding.mode:"lexical-hash-v1"},get_or_create:false});
-  if(strictSemantic&&(!validCollection(col,slug,ref,chunks.length,snapshotDigest,"building")||await call("GET",location(col)+"/count")!==0))throw Error("Invalid or nonempty local semantic collection");
+  const col=await call("POST",prefix,{name:name(slug,ref),metadata:strictLocal?contract(slug,ref,chunks.length,snapshotDigest,"building"):{ref,mode:embedding?embedding.mode:"lexical-hash-v1"},get_or_create:false});
+  if(strictLocal&&(!validCollection(col,slug,ref,chunks.length,snapshotDigest,"building")||await call("GET",location(col)+"/count")!==0))throw Error("Invalid or nonempty local vector collection");
   const batchSize=embedding?4:16;
   for(let i=0;i<chunks.length;i+=batchSize){
    const batch=chunks.slice(i,i+batchSize);
@@ -80,33 +81,33 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   }
   const count=await call("GET",location(col)+"/count");
   if(count!==chunks.length)throw Error("Chroma count mismatch");
-  if(strictSemantic){
+  if(strictLocal){
    const candidate=await collection(slug,ref);
-   if(!validCollection(candidate,slug,ref,count,snapshotDigest,"building")||candidate.id!==col.id||candidate.dimension!==BGE_DIMENSIONS)throw Error("Local semantic collection contract changed during indexing");
+   if(!validCollection(candidate,slug,ref,count,snapshotDigest,"building")||candidate.id!==col.id||candidate.dimension!==localDimensions)throw Error("Local vector collection contract changed during indexing");
    // Only promote a complete, verified candidate. Never delete or rename any
    // prior revision. If promotion itself fails, leave the candidate for recovery.
    await call("PUT",location(candidate),{new_metadata:contract(slug,ref,count,snapshotDigest,"complete")});
    const complete=await collection(slug,ref);
-   if(!validCollection(complete,slug,ref,count,snapshotDigest)||complete.id!==col.id||await call("GET",location(complete)+"/count")!==count)throw Error("Local semantic collection completion could not be verified");
+   if(!validCollection(complete,slug,ref,count,snapshotDigest)||complete.id!==col.id||await call("GET",location(complete)+"/count")!==count)throw Error("Local vector collection completion could not be verified");
   }
  }
  async function search(slug,question,expectedRef,{signal=null}={}){
-  if(strictSemantic&&!fullRef(expectedRef))throw Error("Explicit current semantic source revision required");
-  const col=await collection(slug,expectedRef,signal);if(!col||expectedRef&&col.metadata?.ref!==expectedRef||strictSemantic&&!validCollection(col,slug,expectedRef))throw Error("Chroma collection unavailable or ref mismatch");
-  const count=await call("GET",location(col)+"/count",undefined,false,signal);if(!Number.isInteger(count)||count<0||strictSemantic&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
+  if(strictLocal&&!fullRef(expectedRef))throw Error("Explicit current local vector source revision required");
+  const col=await collection(slug,expectedRef,signal);if(!col||expectedRef&&col.metadata?.ref!==expectedRef||strictLocal&&!validCollection(col,slug,expectedRef))throw Error("Chroma collection unavailable or ref mismatch");
+  const count=await call("GET",location(col)+"/count",undefined,false,signal);if(!Number.isInteger(count)||count<0||strictLocal&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
   if(!count)return [];
   const result=await call("POST",location(col)+"/query",{query_embeddings:embedding?await embedding.embed([question],{query:true,signal}):[lexicalVector(question)],n_results:Math.min(count,15),include:["metadatas"]},false,signal);
   if(!Array.isArray(result?.metadatas?.[0]))throw Error("Chroma response invalid");
-  if(strictSemantic){const current=await collection(slug,expectedRef,signal);if(!validCollection(current,slug,expectedRef,count)||current.id!==col.id)throw Error("Semantic collection changed during retrieval");}
-  return [...new Set(result.metadatas[0].filter(x=>(!expectedRef||x?.ref===expectedRef)&&(!strictSemantic||canonicalSourcePath(x?.path)===slug&&Number.isSafeInteger(x.chunk)&&x.chunk>=0&&x.chunk<count)).map(x=>x?.path).filter(x=>typeof x==="string"))].slice(0,8);
+  if(strictLocal){const current=await collection(slug,expectedRef,signal);if(!validCollection(current,slug,expectedRef,count)||current.id!==col.id)throw Error("Local vector collection changed during retrieval");}
+  return [...new Set(result.metadatas[0].filter(x=>(!expectedRef||x?.ref===expectedRef)&&(!strictLocal||canonicalSourcePath(x?.path)===slug&&Number.isSafeInteger(x.chunk)&&x.chunk>=0&&x.chunk<count)).map(x=>x?.path).filter(x=>typeof x==="string"))].slice(0,8);
  }
  async function describe(slug,expectedRef,{signal=null}={}){
   const col=await collection(slug,expectedRef,signal);
-  if(!col||col.metadata?.ref!==expectedRef||strictSemantic&&!validCollection(col,slug,expectedRef))return {status:"unavailable",count:null,ref:null,mode:null};
+  if(!col||col.metadata?.ref!==expectedRef||strictLocal&&!validCollection(col,slug,expectedRef))return {status:"unavailable",count:null,ref:null,mode:null};
   const count=await call("GET",location(col)+"/count",undefined,false,signal);
-  if(!Number.isSafeInteger(count)||count<0||strictSemantic&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
+  if(!Number.isSafeInteger(count)||count<0||strictLocal&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
   return {status:"ready",count,ref:expectedRef,mode:col.metadata.mode||null};
  }
- return {replace,search,describe,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)"};
+ return {replace,search,describe,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)",versionedSnapshot:strictLocal};
 }
 module.exports={createPrivateChroma,assertVectorBudget};

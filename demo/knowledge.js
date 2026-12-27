@@ -5,6 +5,7 @@ const path=require("node:path");
 const {updateWikiIndex}=require("../researcher/src/pipeline/incremental-wiki-index");
 const {retrieveAuthorizedWiki}=require("./fts");const {createGraphSearch,body,excerpt}=require("./graph-search");
 const {createKnowledgeCheckpoint}=require("../shared/knowledge-checkpoint");
+const {sourceManifest,createLocalIndexManifest}=require("../shared/local-index-manifest");
 const {createSourceAccessPolicy}=require("../shared/source-access-policy");
 // Dedicated demo database, never the original production schema or baseline DB.
 // Module graph: relative JS/TS import/require relationships only; not a call graph.
@@ -35,25 +36,46 @@ function prepareSnapshot(slug,files,ref){
  const pages=files.map(f=>({path:slug+"/"+f.relativePath,title:f.relativePath,category:slug,teams:",demo,",content:"Source ref: "+ref+"\nSHA256: "+f.hash+"\n\n"+f.content}));
  return {pages,nodes,edges};
 }
-function createKnowledge(db,{vectorAdapter,vectorDisabled=false}={}){
- if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter)throw Error("Invalid vector configuration");
+function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=false}={}){
+ if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter||typeof atomicLocal!=="boolean"||atomicLocal&&!vectorDisabled&&vectorAdapter?.versionedSnapshot!==true)throw Error("Local atomic indexing requires an immutable versioned vector adapter or disabled vectors");
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
- const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db);
+ const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db),manifestStore=atomicLocal?createLocalIndexManifest(db):null;
  function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
+ function replaceGraph(slug,snapshot,{transactionManaged=false}={}){
+  if(transactionManaged&&!db.isTransaction)throw Error("Explicit caller transaction required");
+  if(!transactionManaged)db.exec("BEGIN IMMEDIATE");
+  try{
+   db.prepare("DELETE FROM demo_graph_search_state WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_nodes WHERE slug=?").run(slug);
+   for(const n of snapshot.nodes)db.prepare("INSERT INTO demo_graph_nodes VALUES(?,?,?)").run(n.id,slug,n.file_path);
+   for(const e of snapshot.edges)db.prepare("INSERT OR IGNORE INTO demo_graph_edges VALUES(?,?,?)").run(slug,e.source,e.target);
+   if(!transactionManaged)db.exec("COMMIT");
+  }catch(e){if(!transactionManaged)db.exec("ROLLBACK");throw e;}
+ }
  async function index(slug,files,ref){
   const snapshot=prepareSnapshot(slug,files,ref);
   if(!vectorAdapter&&!vectorDisabled)throw Error("Private Chroma adapter required");
+  if(atomicLocal){
+   const manifest=sourceManifest(slug,files);
+   return checkpoint.publishLocal({slug,ref,
+    stage:async()=>{manifestStore.assertSameRef(slug,ref,manifest);if(!vectorDisabled)await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};},
+    publish:({previous})=>{
+     // Reuse a verified identical SQLite snapshot; vector stage has independently
+     // verified or rebuilt the exact immutable collection for this source/ref.
+     if(previous?.ref===ref&&manifestStore.canReuse(slug,ref,manifest))return {ref,complete:true};
+     updateWikiIndex(db,slug,snapshot.pages,{complete:true,transactionManaged:true,verifyExisting:true});
+     replaceGraph(slug,snapshot,{transactionManaged:true});
+     // Candidate scope comes from the explicit approved source, not from the
+     // still-current old checkpoint. It is used only inside the publication tx.
+     const candidateScope=createSourceAccessPolicy({principalId:"local-owner",teamKeys:["demo"],sources:[{slug,enabled:true,teamKeys:["demo"]}]});
+     graphSearch.reconcile(slug,ref,candidateScope,{transactionManaged:true});
+     manifestStore.publish(slug,ref,manifest,previous?.ref);
+     return {ref,complete:true};
+    }
+   });
+  }
   return checkpoint.reconcile({slug,ref,snapshot:[snapshot],vectorDisabled,stores:{
    wiki:async()=>{updateWikiIndex(db,slug,snapshot.pages,{complete:true});return {ref,complete:true};},
-   graph:async()=>{
-    db.exec("BEGIN IMMEDIATE");
-    try{
-     db.prepare("DELETE FROM demo_graph_search_state WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_search_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_edges WHERE slug=?").run(slug);db.prepare("DELETE FROM demo_graph_nodes WHERE slug=?").run(slug);
-     for(const n of snapshot.nodes)db.prepare("INSERT INTO demo_graph_nodes VALUES(?,?,?)").run(n.id,slug,n.file_path);
-     for(const e of snapshot.edges)db.prepare("INSERT OR IGNORE INTO demo_graph_edges VALUES(?,?,?)").run(slug,e.source,e.target);
-     db.exec("COMMIT");return {ref,complete:true};
-    }catch(e){db.exec("ROLLBACK");throw e;}
-   },
+   graph:async()=>{replaceGraph(slug,snapshot);return {ref,complete:true};},
    ...(vectorDisabled?{}:{vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}})
   }});
  }
@@ -98,6 +120,6 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false}={}){
   if(Buffer.byteLength(text,"utf8")>cap){let end=Math.min(text.length,cap);while(Buffer.byteLength(text.slice(0,end),"utf8")>cap)end=Math.floor(end*.9);text=text.slice(0,end);}
   return {path:row.path,title:row.title,ref,text,truncated:text.length!==row.content.length,snapshotLineStart:1,snapshotLineEnd:text.split("\n").length,kind:"indexed-snapshot"};
  }
- return {index,search,checkpoint,readIndexedFile};
+ return {index,search,checkpoint,readIndexedFile,...(atomicLocal?{indexManifest:slug=>manifestStore.status(slug)}:{})};
 }
 module.exports={createKnowledge,prepareSnapshot,lexicalVector};

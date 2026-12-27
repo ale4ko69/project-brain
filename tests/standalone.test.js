@@ -80,9 +80,10 @@ test("explicit Chroma mode uses isolated namespaced protocol fixture, not live s
  let collection=null,stored=[],names=[];
  const transport=async(url,opts)=>{
   const route=new URL(url).pathname,body=opts.body?JSON.parse(opts.body):null,reply=(status,v)=>new Response(JSON.stringify(v),{status});
-  if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-orchid-project$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
-  if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-orchid-project$/);collection={id:"fixture",metadata:body.metadata};return reply(200,collection);}
-  if(route.endsWith("/upsert")){stored.push(...body.metadatas);return reply(200,{});}
+  if(opts.method==="GET"&&/\/pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/.test(route)){names.push(route);return collection?reply(200,collection):reply(404,{});}
+  if(opts.method==="POST"&&route.endsWith("/collections")){assert.match(body.name,/^pb-local-[a-f0-9]{16}-v-[a-f0-9]{32}$/);assert.equal(body.metadata.state,"building");assert.equal(body.metadata.dimensions,256);collection={id:"fixture",name:body.name,metadata:body.metadata,dimension:null};return reply(200,collection);}
+  if(route.endsWith("/upsert")){assert.equal(collection.metadata.state,"building");assert(body.embeddings.every(v=>v.length===256));stored.push(...body.metadatas);collection.dimension=256;return reply(200,{});}
+  if(opts.method==="PUT"&&route.endsWith("/fixture")){assert.equal(stored.length,collection.metadata.expectedCount);assert.equal(body.new_metadata.state,"complete");collection.metadata=body.new_metadata;return reply(200,{});}
   if(route.endsWith("/count"))return reply(200,stored.length);
   if(route.endsWith("/query"))return reply(200,{metadatas:[stored]});
   throw Error("Unexpected Chroma fixture request");
