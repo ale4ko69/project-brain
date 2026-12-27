@@ -11,7 +11,7 @@ An intelligent assistant that understands software projects through their source
 
 ## Run a private local workspace
 
-A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports an explicitly approved local Git checkout, private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication or paid AI requests.
+A first working self-hosted entrypoint is available for Node.js 24 on POSIX systems. It supports an explicitly approved local Git checkout, private owner sign-in, full-text and CodeGraph retrieval, citations and persistent chat history, without hosted demo authentication; retrieval requires no paid AI requests.
 
 From the Project Brain checkout, run this interactive setup command in a private terminal:
 
@@ -21,7 +21,7 @@ npm run setup:local
 
 It verifies the approved source, installs the pinned browser assets with your permission if needed, creates private owner credentials and configuration, and starts the loopback workspace. Open the printed address, enter the one-time bootstrap key, and choose your own password. Later launches use the saved private config. See the [local workspace setup and recovery guide](standalone/README.md).
 
-This is an initial retrieval-only installation, not full hosted feature parity. Semantic embeddings, Researcher, multi-source administration and Windows ACL support are still being restored.
+This is an initial retrieval-first installation with optional, explicitly configured grounded Chat AI, not full hosted feature parity. Semantic embeddings, Researcher, multi-source administration and Windows ACL support are still being restored.
 
 ## What is Project Brain?
 

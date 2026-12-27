@@ -175,7 +175,7 @@ test("password setup browser controller requires matching password and CSRF and 
 test("local Project Settings requires durable owner, saves independent workloads, rejects raw/missing credentials and persists safely",async t=>{
  const {config,accessKey}=await fixture(t);
  const secret="synthetic-private-chat-credential",researchSecret="synthetic-private-research-credential",workloadEnv={CHAT_AI_API_KEY:secret};
- let workspace=await startLocalWorkspace(config,{workloadEnv});const client=requests(config.origin);
+ let workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:async()=>{throw Error("No provider call in settings test");}});const client=requests(config.origin);
  const model=(overrides={})=>({enabled:true,provider:"openai-compatible",model:"fixture-model",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:10000,budget:{perDeployment:20,perPrincipal:10,maxInputTokens:8192,maxOutputTokens:1024,maxDailyTokens:24000},...overrides});
  try{
   assert.equal((await client.get("/settings")).status,302);
@@ -187,7 +187,7 @@ test("local Project Settings requires durable owner, saves independent workloads
   assert.equal((await client.post("/local/settings/get",{},{"X-AI-Brain-CSRF":"wrong"})).status,401);
   assert.equal((await client.post("/local/settings/get",{},{Origin:"https://other.invalid"})).status,403);
   assert.equal((await client.get("/settings",{"X-Forwarded-For":"127.0.0.1"})).status,403);
-  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Chat and Researcher execution are not enabled"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
+  const page=await (await client.get("/settings")).text();assert(page.includes("Project Settings"));assert(page.includes("Researcher execution is not enabled"));assert(page.includes('id="passwordChange"'));assert(page.includes("About &amp; notices"));assert(!page.includes(secret));
   const chatPage=await (await client.get("/")).text();assert(chatPage.includes('id="localSettingsNav" href="/settings"'));
   const base=await (await client.post("/local/settings/get")).json();
   assert.equal(base.source.slug,config.source.slug);assert.equal(base.source.ref,config.source.ref);assert.equal(base.source.indexStatus,"ready");
@@ -197,14 +197,13 @@ test("local Project Settings requires durable owner, saves independent workloads
   assert.equal((await save("chat",0,model({model:secret}))).status,422);
   assert.equal((await save("chat",0,model({apiKey:secret}))).status,422);
   assert.equal((await save("chat",0,model({endpoint:"https://fixture.example.invalid/v1/"+secret+"/chat/completions"}))).status,422);
-  const chatSaved=await save("chat",0,model()),chatBody=await chatSaved.json();assert.equal(chatSaved.status,200);assert.equal(chatBody.workloads.chat.configurationComplete,true);assert.equal(chatBody.workloads.chat.runtimeEnabled,false);assert.equal(chatBody.workloads.researcher.enabled,false);assert(!JSON.stringify(chatBody).includes(secret));
+  const chatSaved=await save("chat",0,model()),chatBody=await chatSaved.json();assert.equal(chatSaved.status,200);assert.equal(chatBody.workloads.chat.configurationComplete,true);assert.equal(chatBody.workloads.chat.runtimeEnabled,true);assert.equal(chatBody.workloads.researcher.enabled,false);assert(!JSON.stringify(chatBody).includes(secret));
   assert.equal((await save("chat",0,model({model:"stale"}))).status,409);
   const credentialDir=path.join(config.runtimeDir,"credentials");fs.mkdirSync(credentialDir,{mode:0o700});const researcherFile=path.join(credentialDir,"researcher.credential");fs.writeFileSync(researcherFile,researchSecret,{mode:0o600});
   const researchSaved=await save("researcher",0,model({credential:"private-file",model:"research-model",endpoint:"https://research.example.invalid/v1/chat/completions",budget:{...model().budget,perDeployment:5,perPrincipal:5}}));assert.equal(researchSaved.status,200);
   const saved=await researchSaved.json();assert.equal(saved.workloads.researcher.configurationComplete,true);assert.equal(saved.workloads.researcher.model,"research-model");assert(!JSON.stringify(saved).includes(researchSecret));
   assert.equal(saved.workloads.chat.model,"fixture-model");
   fs.chmodSync(researcherFile,0o644);assert.equal((await (await client.post("/local/settings/get")).json()).workloads.researcher.credentialConfigured,false);fs.chmodSync(researcherFile,0o600);
-  const chat=(await (await client.post("/auth/chats/create")).json()).chat;assert.notEqual((await client.post("/search",{mode:"ai",question:"orchid",chatId:chat.id,requestId:randomUUID()})).status,200);
   await workspace.close();workspace=await startLocalWorkspace(config,{workloadEnv:{}});await client.login(password,true);
   const persisted=await (await client.post("/local/settings/get")).json();assert.equal(persisted.workloads.chat.model,"fixture-model");assert.equal(persisted.workloads.chat.credentialConfigured,false);assert.equal(persisted.workloads.researcher.credentialConfigured,true);
   const disabled=await (await save("chat",1,{enabled:false})).json();assert.equal(disabled.workloads.chat.enabled,false);assert.equal(disabled.workloads.researcher.enabled,true);
@@ -222,4 +221,81 @@ test("settings route denies wrong principal and non-admin identity, even if an a
   async function get(){let status;await route.handle({method:"POST",url:"/local/settings/get",headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield "{}";}},{setHeader(){},writeHead(code){status=code;},end(){}});return status;}
   assert.equal(await get(),403);identity={...identity,role:"admin",subject:"other"};assert.equal(await get(),403);identity={...identity,subject:"owner",identityProvider:"hosted"};assert.equal(await get(),403);identity={...identity,identityProvider:"local-owner",verified:false};assert.equal(await get(),403);
  }finally{db.close();}
+});
+
+test("local Chat executes one explicitly configured complete grounded request with owner budgets, persistent quota and no fallback",async t=>{
+ const {config,accessKey}=await fixture(t),secret="synthetic-local-chat-key",researchSecret="synthetic-research-only-key",calls=[];
+ const workloadEnv={CHAT_AI_API_KEY:secret,RESEARCHER_AI_API_KEY:researchSecret};
+ const model={enabled:true,provider:"openai-compatible",model:"fixture-chat-model",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:4,perPrincipal:1,maxInputTokens:8192,maxOutputTokens:256,maxDailyTokens:100000}};
+ const request=async(url,options)=>{
+  const body=JSON.parse(options.body),evidence=JSON.parse(body.messages[1].content).evidence;
+  calls.push({url,body});assert.equal(url,model.endpoint);assert.equal(options.headers.Authorization,"Bearer "+secret);assert.equal(body.model,model.model);assert.equal(body.max_tokens,256);assert.equal(body.stream,undefined);assert(options.signal instanceof AbortSignal);assert(evidence.every(e=>e.path.startsWith(config.source.slug+"/")));assert(!JSON.stringify(body).includes(secret)&&!JSON.stringify(body).includes(researchSecret));
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"The orchid processor imports the helper.",citations:[evidence[0].path]})}}],usage:{prompt_tokens:123,completion_tokens:12}}));
+ };
+ let workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});const client=requests(config.origin);
+ try{
+  await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat,query={question:"orchidProcessor",chatId:chat.id,requestId:randomUUID()};
+  assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,false);
+  assert.notEqual((await client.post("/search",{...query,mode:"ai"})).status,200);assert.equal(calls.length,0);
+  assert.equal((await client.post("/search",query)).status,200);assert.equal(calls.length,0);
+  const save=(role,version,settings)=>client.post("/local/settings/save",{role,version,settings});
+  assert.equal((await save("researcher",0,{...model,model:"research-only",endpoint:"https://research.example.invalid/v1/chat/completions"})).status,200);
+  assert.equal((await save("chat",0,model)).status,200);assert.equal(calls.length,0);
+  const status=await (await client.post("/local/settings/get")).json();assert.equal(status.workloads.chat.runtimeEnabled,true);assert.equal(status.workloads.chat.externallyVerified,false);assert.equal(status.workloads.researcher.runtimeEnabled,false);
+  assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,true);
+  const aiQuery={...query,mode:"ai",requestId:randomUUID()},response=await client.post("/search",aiQuery,{Accept:"application/x-ndjson"});assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/application\/json/);
+  const result=await response.json();assert.equal(result.status,"grounded-ai");assert.equal(result.answer,"The orchid processor imports the helper.");assert.equal(result.citations.length,1);assert.equal(result.citations[0].ref,config.source.ref);assert.equal(calls.length,1);
+  assert.equal((await client.post("/search",aiQuery)).status,200);assert.equal(calls.length,1,"idempotent replay does not spend");
+  assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1,"local admin is subject to configured principal budget");
+  const history=await (await client.post("/auth/chats/get",{id:chat.id})).json();assert.equal(history.turns.length,2);assert.equal(history.turns[1].result.status,"grounded-ai");
+  await workspace.close();const {DatabaseSync}=require("node:sqlite"),db=new DatabaseSync(path.join(config.runtimeDir,"workspace.sqlite"));try{const rows=db.prepare("SELECT role,provider,model,status,actual_input_tokens,actual_output_tokens,input_token_bound,output_token_bound FROM local_workload_ledger").all();assert.equal(rows.length,1);assert.equal(rows[0].role,"chat");assert.equal(rows[0].model,model.model);assert.equal(rows[0].status,"complete");assert.equal(rows[0].actual_input_tokens,123);assert.equal(rows[0].output_token_bound,256);assert(rows[0].input_token_bound<=8192);}finally{db.close();}
+  workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});await client.login(password,true);
+  assert.equal((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,429);assert.equal(calls.length,1);
+  assert.equal((await save("chat",1,{enabled:false})).status,200);
+  assert.notEqual((await client.post("/search",{...aiQuery,requestId:randomUUID()})).status,200);assert.equal(calls.length,1);
+ }finally{await workspace.close();}
+});
+
+test("local Chat withholds an in-flight response after settings or credential revocation and never stores a partial answer",async t=>{
+ const {config,accessKey}=await fixture(t),workloadEnv={CHAT_AI_API_KEY:"synthetic-local-chat-key"};
+ let notify,release,calls=0;function gate(){return {started:new Promise(resolve=>notify=resolve),released:new Promise(resolve=>release=resolve)};}
+ let active=gate();
+ const request=async(_url,options)=>{
+  calls++;const evidence=JSON.parse(JSON.parse(options.body).messages[1].content).evidence;notify();await active.released;
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"A complete answer",citations:[evidence[0].path]})}}]}));
+ };
+ const workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});const client=requests(config.origin);
+ const model={enabled:true,provider:"openai-compatible",model:"fixture",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:10,perPrincipal:10,maxInputTokens:8192,maxOutputTokens:256,maxDailyTokens:100000}};
+ try{
+  await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+  const save=(version,settings)=>client.post("/local/settings/save",{role:"chat",version,settings});
+  assert.equal((await save(0,model)).status,200);
+  const query={question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()};
+  const pending=client.post("/search",query);await active.started;assert.equal((await save(1,{enabled:false})).status,200);release();
+  assert.equal((await pending).status,503);assert.equal(calls,1);
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
+  assert.equal((await save(2,model)).status,200);
+  active=gate();const next=client.post("/search",{...query,requestId:randomUUID()});await active.started;delete workloadEnv.CHAT_AI_API_KEY;release();
+  assert.equal((await next).status,503);assert.equal(calls,2);
+  assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
+  assert.equal((await (await client.get("/auth/session")).json()).answerModes.aiAnswerAvailable,false);
+  assert.notEqual((await client.post("/search",{...query,requestId:randomUUID()})).status,200);assert.equal(calls,2);
+ }finally{release?.();await workspace.close();}
+});
+
+test("local Chat refuses ungrounded provider citations and provider token cap violations without fallback or history writes",async t=>{
+ const {config,accessKey}=await fixture(t),workloadEnv={CHAT_AI_API_KEY:"synthetic-local-chat-key"};
+ let calls=0;
+ const request=async(_url,options)=>{
+  calls++;const evidence=JSON.parse(JSON.parse(options.body).messages[1].content).evidence;
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Not releasable",citations:[calls===1?"other-project/private.txt":evidence[0].path]})}}],usage:{prompt_tokens:12,completion_tokens:calls===1?12:257}}));
+ };
+ const workspace=await startLocalWorkspace(config,{workloadEnv,workloadRequest:request});const client=requests(config.origin);
+ try{
+  await client.finishSetup(accessKey);const chat=(await (await client.post("/auth/chats/create")).json()).chat;
+  const settings={enabled:true,provider:"openai-compatible",model:"fixture",endpoint:"https://fixture.example.invalid/v1/chat/completions",credential:"environment",allowHttpLoopback:false,timeoutMs:5000,budget:{perDeployment:5,perPrincipal:5,maxInputTokens:8192,maxOutputTokens:256,maxDailyTokens:100000}};
+  assert.equal((await client.post("/local/settings/save",{role:"chat",version:0,settings})).status,200);
+  for(let i=0;i<2;i++){const result=await client.post("/search",{question:"orchid",mode:"ai",chatId:chat.id,requestId:randomUUID()});assert.equal(result.status,503);assert(!JSON.stringify(await result.json()).includes("Not releasable"));}
+  assert.equal(calls,2);assert.equal((await (await client.post("/auth/chats/get",{id:chat.id})).json()).turns.length,0);
+ }finally{await workspace.close();}
 });

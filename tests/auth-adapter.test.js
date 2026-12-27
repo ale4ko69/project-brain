@@ -289,8 +289,8 @@ test("resend switches remote challenge, refreshes cookie TTL, and verifies only 
 
 test("AI answer defaults when available; explicit retrieval choice remains and fallback is labeled",()=>{
  const js=require("node:fs").readFileSync(require("node:path").join(__dirname,"../demo/ui-chat.js"),"utf8");
- const match=js.match(/try\{const saved=sessionStorage\.getItem\("ai-brain\.answer-mode"\);answerMode=aiAvailable&&saved!=="retrieval"\?"ai":"retrieval";\}catch\{answerMode=aiAvailable\?"ai":"retrieval";\}/);
- assert(match);const choose=(aiAvailable,saved)=>{let answerMode="retrieval";const sessionStorage={getItem:()=>saved};eval(match[0]);return answerMode;};
- assert.equal(choose(true,null),"ai");assert.equal(choose(true,"retrieval"),"retrieval");assert.equal(choose(false,"ai"),"retrieval");assert(js.includes("AI provider unavailable. Showing knowledge retrieval instead."));assert(js.includes("AI allowance exhausted. Showing knowledge retrieval instead."));
+ const match=js.match(/try\{const saved=sessionStorage\.getItem\("ai-brain\.answer-mode"\);answerMode=aiAvailable&&\(localWorkspace\?saved==="ai":saved!=="retrieval"\)\?"ai":"retrieval";\}catch\{answerMode=aiAvailable&&!localWorkspace\?"ai":"retrieval";\}/);
+ assert(match);const choose=(aiAvailable,saved,localWorkspace=false)=>{let answerMode="retrieval";const sessionStorage={getItem:()=>saved};eval(match[0]);return answerMode;};
+ assert.equal(choose(true,null),"ai");assert.equal(choose(true,"retrieval"),"retrieval");assert.equal(choose(false,"ai"),"retrieval");assert.equal(choose(true,null,true),"retrieval");assert.equal(choose(true,"ai",true),"ai");assert.equal(choose(true,"retrieval",true),"retrieval");assert.equal(choose(false,"ai",true),"retrieval");assert(js.includes("AI provider unavailable. Showing knowledge retrieval instead."));assert(js.includes("AI allowance exhausted. Showing knowledge retrieval instead."));
 });
 test("current-chat Markdown download preserves raw safe answer and citation paths",()=>{const {chatMarkdown}=require("../demo/ui-chat");const markdown=chatMarkdown({chat:{title:"Fixture"},turns:[{question:"How?",result:{answer:"**Grounded**",citations:[{path:"ai-agent-fabric/README.md"}]}}]});assert.match(markdown,/## Question\n\nHow\?/);assert(markdown.includes("**Grounded**"));assert(markdown.includes("- ai-agent-fabric/README.md"));});

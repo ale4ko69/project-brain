@@ -10,22 +10,22 @@ const css=fs.readFileSync(path.join(__dirname,"ui-settings.css"),"utf8");
 const PATHS=new Set(["/settings","/local/settings/get","/local/settings/save","/local-assets/settings.js","/local-assets/settings.css"]);
 const publicInfo=createPublicInfo();
 const roleLabels={chat:"Chat",researcher:"Researcher"};
-function safeSettings(all){
+function safeSettings(all,chatCapability=null){
  const out={};
  for(const role of Object.keys(roleLabels)){
   const {available,...details}=all[role];
-  out[role]={...details,configurationComplete:available===true,runtimeEnabled:false,externallyVerified:false};
+  out[role]={...details,configurationComplete:available===true,runtimeEnabled:role==="chat"&&chatCapability?.available===true,externallyVerified:false,...(role==="chat"&&chatCapability?.available===true?{remainingRequests:chatCapability.remainingRequests,tokenBudgetAvailable:chatCapability.tokenBudgetAvailable}:{})};
  }
  return out;
 }
-function createProjectSettings({db,auth,knowledge,source,vectorMode,runtimeDir,env=process.env}={}){
+function createProjectSettings({db,auth,knowledge,source,vectorMode,runtimeDir,env=process.env,workloads=null,chat=null}={}){
  const security=createAuthHttp({adapter:auth});
- const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
+ workloads=workloads||createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env,credentialDirectory:path.join(runtimeDir,"credentials"),request:async()=>{throw Error("Workload runtime not enabled");}});
  function durableOwner(identity){return auth.status().passwordSetupRequired===false&&identity?.verified===true&&identity.role==="admin"&&identity.clientId==="ai-brain"&&identity.identityProvider==="local-owner"&&identity.subject===auth.getAdminSubject();}
  function view(identity){
   if(!durableOwner(identity))throw Error("Administrator required");
   const state=knowledge.checkpoint.get(source.slug);
-  return {workloads:safeSettings(workloads.inspect(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode},authentication:{method:"local-owner-password",smtpConfigured:false,otpEnabled:false}};
+  return {workloads:safeSettings(workloads.inspect(identity),chat?.capability(identity)),source:{slug:source.slug,ref:source.ref,indexStatus:state?.ref===source.ref&&state.state==="ready"?"ready":"unavailable",vectorMode},authentication:{method:"local-owner-password",smtpConfigured:false,otpEnabled:false}};
  }
  async function readJson(req){
   if(req.headers["content-type"]!=="application/json")throw Error("JSON required");

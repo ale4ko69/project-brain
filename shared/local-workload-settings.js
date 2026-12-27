@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),{createHash}=require("node:crypto");
 const {providerEndpoint}=require("./provider-endpoint");
 const {createChatProvider}=require("../demo/ai-provider");
 const {containsCredential}=require("../demo/history");
@@ -66,9 +66,10 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
  }
  function prepare(role){
   validateRole(role);const {version,settings}=current(role);if(!settings.enabled)throw deny();
-  secret(role,settings.credential);
+  const initial=secret(role,settings.credential);if(leaks(settings,initial))throw deny();
+  const fingerprint=value=>createHash("sha256").update(value).digest("hex"),credentialFingerprint=fingerprint(initial);
   const secretRef="local-workload:"+role+":"+settings.credential;
-  function stillCurrent(){try{const fresh=current(role);return fresh.version===version&&fresh.settings.enabled;}catch{return false;}}
+  function stillCurrent(){try{const fresh=current(role);return fresh.version===version&&fresh.settings.enabled&&fingerprint(secret(role,settings.credential))===credentialFingerprint;}catch{return false;}}
   const answer=async input=>{
    const r=input?.reservation;
    if(!stillCurrent()||typeof input?.authorizeDispatch!=="function"||!range(r?.inputTokenBound,1,settings.budget.maxInputTokens)||!range(r?.outputTokenBound,1,settings.budget.maxOutputTokens)||r.inputTokenBound+r.outputTokenBound>settings.budget.maxDailyTokens)throw deny();
@@ -78,7 +79,11 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
    try{
     const call=createChatProvider({role,providerName:settings.provider,model:settings.model,endpoint:settings.endpoint,allowHttpLoopback:settings.allowHttpLoopback,timeoutMs:settings.timeoutMs,request,resolveSecret:(ref,runner)=>{
      if(!stillCurrent()||ref!==secretRef||runner.role!==role||runner.model!==settings.model||runner.provider!==settings.provider)throw deny();
-     dispatchedSecret=secret(role,settings.credential);return dispatchedSecret;
+     dispatchedSecret=secret(role,settings.credential);
+     if(fingerprint(dispatchedSecret)!==credentialFingerprint)throw deny();
+     const payload=JSON.stringify({question:input.question,evidence:input.evidence,context:input.context,graphContext:input.graphContext,personalInstructions:input.personalInstructions});
+     if(dispatchedSecret.length>=8&&payload.includes(dispatchedSecret))throw deny();
+     return dispatchedSecret;
     }});
     // This generic foundation only returns complete grounded responses. Its
     // streaming path must be integrated with the caller's release gate later.
@@ -88,7 +93,7 @@ function createLocalWorkloadSettings(db,{getAdminSubject,env={},credentialDirect
     return result;
    }catch(e){const error=deny(),u=e?.usage;if(u&&range(u.input,0,100000000)&&range(u.output,0,100000000))error.usage={input:u.input,output:u.output,cachedInput:range(u.cachedInput,0,u.input)?u.cachedInput:null};throw error;}
   };
-  return Object.freeze({role,version,provider:settings.provider,model:settings.model,secretRef,limits:Object.freeze({...settings.budget,maxConcurrent:1,maxInputBytes:24000}),answer});
+  return Object.freeze({role,version,provider:settings.provider,model:settings.model,secretRef,limits:Object.freeze({...settings.budget,maxConcurrent:1,maxInputBytes:24000}),isCurrent:stillCurrent,answer});
  }
  return Object.freeze({inspect,configure,prepare});
 }
