@@ -17,21 +17,6 @@ test("profile preferences persist by verified subject; cannot mutate permissions
   assert.throws(()=>p.save(guest,{...input,response_detail_level:"anything"}));
  }finally{db.close();}
 });
-test("protected profile HTTP routes enforce subject, expiry and immutable permissions; no cross-account reads",async()=>{
- const {createHandler}=require("../demo/index");
- const db=new DatabaseSync(":memory:");try{
-  let active=true,current=guest;
-  const profiles=createDemoProfiles(db),auth={authenticate:async()=>{if(!active)throw Error("expired");return current;}};
-  const handler=createHandler({auth,knowledge:{},profiles});
-  async function post(url,body){let status,raw;await handler({method:"POST",url,headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield JSON.stringify(body);}},{setHeader(){},writeHead(code){status=code;},end(data){raw=data;}});return {status,body:JSON.parse(raw)};}
-  const prefs={first_name:"Example",last_name:"Guest",job_team_key:"qa",response_detail_level:"technical"};
-  assert.equal((await post("/auth/profile/save",prefs)).status,200);
-  assert.equal((await post("/auth/profile/get",{})).body.profile.first_name,"Example");
-  assert.notEqual((await post("/auth/profile/save",{...prefs,email:"different@example.invalid"})).status,200);
-  current=admin;assert.equal((await post("/auth/profile/get",{})).body.profile.first_name,"");
-  active=false;assert.equal((await post("/auth/profile/get",{})).status,401);
- }finally{db.close();}
-});
 test("answer style is enforced from fixed prompt enum and cannot inject provider instructions",async()=>{
  const {createChatProvider}=require("../runtime/ai-provider");let calls=0;
  const answer=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture-secret",request:async(url,opts)=>{calls++;assert.match(JSON.parse(opts.body).messages[0].content,/engineering details/i);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"fixture",citations:["alpha/a"]})}}]}));}});

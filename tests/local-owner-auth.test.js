@@ -74,7 +74,7 @@ test("real direct loopback HTTP login/session/logout, owner-scoped history/profi
  let auth;const server=http.createServer(async(req,res)=>{try{if(!await auth.handle(req,res)){res.writeHead(404);res.end();}}catch{res.writeHead(500);res.end();}});
  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});t.after(()=>new Promise(resolve=>server.close(resolve)));
  const port=server.address().port,localOrigin="http://127.0.0.1:"+port,adapter=createLocalOwnerAuth({directory,origin:localOrigin});
- auth=createAuthHttp({adapter,history:createDemoHistory(db),profiles:createDemoProfiles(db)});
+ auth=createAuthHttp({adapter,history:createDemoHistory(db,{sourceSlug:"local-project"}),profiles:createDemoProfiles(db)});
  const get=(route,headers={})=>request("GET",route,null,headers);
  const post=(route,body={},headers={})=>request("POST",route,body,{origin:localOrigin,"content-type":"application/json",...headers});
  function request(method,route,body,headers){

@@ -71,7 +71,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   try{await Promise.all([worker?.stop(),server?.listening?new Promise(resolve=>server.close(resolve)):null]);}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
  }
  try{
-  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});
+  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});require("./source-registry").assertBoundPrimaryGit(config);
   const snapshot=await loadPinnedLocalSource(source);
   const binding=bindWorkspace(config,auth.getAdminSubject());
   const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});

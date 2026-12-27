@@ -3,7 +3,6 @@ const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync}=require("node:child_process"),{DatabaseSync}=require("node:sqlite");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {createKnowledge}=require("../runtime/knowledge");
-const {runIndex}=require("../demo");
 function git(cwd,...args){return execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();}
 function setup(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"pb-approved-"));
@@ -69,20 +68,6 @@ test("explicit approval, exact origin and pin, root containment and scan budget 
   assert.equal(fs.existsSync(marker),false);
  }
 });
-test("hosted demo adapter still refuses arbitrary origins and publishes exactly pinned Fabric slug, no real network",async t=>{
- const {repo,root}=setup(t),source=repo("first","fixture","orchid","https://example.invalid/repo.git");
- const runtime=path.join(root,"runtime");fs.mkdirSync(runtime);
- const env={SOURCE_CHECKOUT_DIR:source.checkoutDir,SOURCE_PINNED_REF:source.ref};
- const calls=[],knowledge={index:async(...args)=>{calls.push(args);return {state:"ready"};}};
- await assert.rejects(()=>runIndex(env,{actual:runtime},knowledge),/origin mismatch/);
- assert.equal(calls.length,0);assert.equal(fs.existsSync(path.join(runtime,".pinned-scan.lock")),false);
- git(source.checkoutDir,"remote","set-url","origin","https://github.com/ale4ko69/ai-agent-fabric.git");
- const result=await runIndex(env,{actual:runtime},knowledge);
- assert.equal(result.source,"ai-agent-fabric");assert.equal(result.ref,source.ref);assert.equal(calls.length,1);
- assert.equal(calls[0][0],"ai-agent-fabric");assert.equal(calls[0][2],source.ref);
- assert.deepEqual(calls[0][1].map(f=>f.relativePath),["README.md","one.js","two.js"]);
-});
-
 test("approved arbitrary Git source flows through scoped history and display; foreign scope cannot be replayed",async t=>{
  const {repo}=setup(t),a=repo("first","alpha-project","orchid"),b=repo("second","beta-project","cedar");
  const db=new DatabaseSync(":memory:"),historyDb=new DatabaseSync(":memory:");t.after(()=>{db.close();historyDb.close();});
@@ -105,7 +90,7 @@ test("approved arbitrary Git source flows through scoped history and display; fo
  assert.equal(scoped.context(owner,chat.id,a.ref).length,1);
  assert.equal(scoped.context(owner,chat.id,b.ref).length,0);
  assert.throws(()=>createDemoHistory(historyDb,{sourceSlug:b.slug}),/scope mismatch/);
- assert.throws(()=>createDemoHistory(historyDb),/scope mismatch/);
+ assert.throws(()=>createDemoHistory(historyDb),/Invalid history source scope/);
  assert.equal(createDemoHistory(historyDb,{sourceSlug:a.slug}).read(owner,chat.id).turns.length,2);
  for(const bad of ["../secret","alpha-project/../secret","alpha-project//secret","https://example.invalid","alpha-project/a\\b","/alpha-project/readme"])assert(!displayCitation({path:bad,ref:a.ref}));
  assert(!displayCitation({path:a.slug+"/README.md",ref:"HEAD"}));

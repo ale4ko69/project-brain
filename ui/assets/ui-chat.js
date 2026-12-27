@@ -9,6 +9,23 @@ function deriveInitials(value){
  return chars.join("").toLocaleUpperCase();
 }
 function chatMarkdown(value){const output=["# "+value.chat.title];for(const turn of value.turns||[]){output.push("## Question",turn.question,"## Answer",turn.result.answer||"Knowledge retrieval");if(turn.result.citations?.length)output.push("### Sources",...turn.result.citations.map(c=>"- "+c.path));}return output.join("\n\n");}
+// Portable transcript only. Do not serialize the history response itself: it
+// contains source bindings, citations, internal IDs and provider metadata.
+function chatJson(value){
+ const fail=()=>{throw Object.assign(Error("Transcript exceeds the portable import bounds"),{code:"TRANSCRIPT_BOUNDS"});};
+ const clean=text=>typeof text==="string"?text.replace(/<!--[\s\S]*?-->/g,"").replace(/\bhttps?:\/\/[^\s<>"')]+/gi,"[link omitted]").trim():"";
+ if(!Array.isArray(value?.turns)||value.turns.length<1||value.turns.length>50)fail();
+ const messages=[];for(const turn of value.turns){
+  const result=turn?.result,question=clean(turn?.question);
+  if(!["grounded-ai","imported-transcript","retrieval-only","no-evidence"].includes(result?.status))fail();
+  const answer=clean(result.status==="retrieval-only"?"Knowledge retrieval (source citations omitted from portable transcript).":result.status==="no-evidence"?"No matching evidence found.":result.answer);
+  if(!question||question.length>1000||!answer||answer.length>16000)fail();
+  messages.push({role:"user",content:question},{role:"assistant",content:answer});
+ }
+ const output=JSON.stringify({format:"project-brain-transcript",version:1,title:clean(value.chat?.title).slice(0,80)||"Imported chat",messages},null,2);
+ if(new TextEncoder().encode(output).length>65536)fail();return output;
+}
+
 // The authenticated server decides source access. The browser only validates
 // citation shape for display, never grants access or derives an external URL.
 function displayCitation(c){const value=c?.path;if(typeof value!=="string"||!value||value.length>512||value.includes("\\")||value.includes("\0")||value.startsWith("/")||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(c.ref||""))return false;const parts=value.split("/");return parts.length>=2&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(parts[0])&&parts.every(p=>p&&p!=="."&&p!==".."&&!p.includes(":"));}
@@ -88,12 +105,12 @@ async function readChatResponse(response,{signal,source=null,onStage=()=>{},onSe
   throw Error("Incomplete stream");
  }finally{signal?.removeEventListener("abort",cancel);cancel();}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult};
+if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,chatJson,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult};
 if(typeof document!=="undefined")(()=>{
  const localWorkspace=document.body?.dataset?.workspace==="local";
  const el=id=>document.getElementById(id),messages=el("chatMessages"),input=el("chatInput"),button=el("btnSend");
  let csrf=null,busy=false,controller=null,generation=0,answerMode="retrieval",aiAvailable=false,verifiedProfile=null,activeChatId=null,chats=[],historyReady=false,selectionBusy=false;
- let selectedMode=false,sourceScope=null,sourceOptions=[];const scopeCurrent=scope=>!selectedMode||scope!==null&&sourceScope===scope;const staleSource=()=>Object.assign(Error("Source selection changed"),{code:"STALE_SOURCE"});const showScopedError=(scope,text)=>{if(scopeCurrent(scope))append("error",text);};
+ let selectedMode=false,sourceScope=null,sourceOptions=[],loadedHistory=null,historyVersion=0;const scopeCurrent=scope=>!selectedMode||scope!==null&&sourceScope===scope;const staleSource=()=>Object.assign(Error("Source selection changed"),{code:"STALE_SOURCE"});const showScopedError=(scope,text)=>{if(scopeCurrent(scope))append("error",text);};
  if(button)button.disabled=true;
  const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
  const mode=(label,vectorMode="",vectorStatus="")=>{const e=el("responseDetailCurrent");e.hidden=false;e.querySelector(".response-detail-current-label").textContent=label;const description=label==="Knowledge retrieval"?(String(vectorMode).startsWith("disabled")?"Knowledge retrieval uses full-text and available code relationships. Vector search is disabled.":vectorStatus==="unavailable"?"Knowledge retrieval uses full-text and available code relationships. The vector service is unavailable for this result.":"Knowledge retrieval searches indexed files using full-text and "+(String(vectorMode).startsWith("semantic")?"semantic retrieval":"configured vector retrieval")+", with available code relationships when relevant.")+" It returns evidence and sources without generating an AI-written answer.":(label==="AI answer"||label==="AI answer selected")?"AI answer uses the configured language model to generate a response grounded in authorized indexed sources and citations.":"Answer mode: "+label;e.title=description;e.setAttribute("aria-label",description);e.setAttribute("tabindex","0");};
@@ -246,20 +263,23 @@ if(typeof document!=="undefined")(()=>{
   instructionsDialog.addEventListener("sl-after-hide",()=>{requestVersion++;readyInstructions=false;field.value="";refreshInstructions();showError("");});
   save.addEventListener("click",async()=>{if(save.disabled||!readyInstructions)return;const version=requestVersion,text=field.value||"";readyInstructions=false;refreshInstructions();showError("");try{await instructionsPost("save",{instructions:text});if(version===requestVersion)instructionsDialog.hide();}catch{if(version===requestVersion){readyInstructions=true;refreshInstructions();showError("Unable to save instructions. Check length and remove credentials, then retry.");}}});
  }
+ function invalidateHistory(){loadedHistory=null;historyVersion++;}
+ function rememberHistory(value,scope,version=historyVersion){if(version===historyVersion&&localWorkspace&&scopeCurrent(scope)&&value?.chat?.id===activeChatId&&Array.isArray(value.turns))loadedHistory={value,scope,generation,version:historyVersion};}
  async function historyPost(path,body={},scope=sourceScope){
   if(!csrf)throw Error("Sign in required");
   if(selectedMode&&!scopeCurrent(scope))throw staleSource();
+  const mutating=!["get","list"].includes(path);if(mutating)invalidateHistory();
   const response=await fetch(selectedMode?"/local/sources/chats/"+path:"/auth/chats/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(selectedMode?{...body,sourceId:scope.sourceId,ref:scope.ref}:body)});
   if(!scopeCurrent(scope))throw staleSource();
-  if(response.status===401){location.replace("/login");throw Error("Sign in required");}
-  if(!response.ok)throw Error("Chat unavailable");const value=await response.json();
+  if(response.status===401){invalidateHistory();csrf=null;location.replace("/login");throw Error("Sign in required");}
+  if(!response.ok){invalidateHistory();throw Error("Chat unavailable");}const value=await response.json();
   if(!scopeCurrent(scope))throw staleSource();
   if(selectedMode){
    const validChat=c=>c?.sourceId===scope.sourceId&&c.sourceSlug===scope.slug&&sourceUuid.test(c.id||"");
    if(!sameSource(value.source,scope)||value.chat&&!validChat(value.chat)||value.chats&&(!Array.isArray(value.chats)||value.chats.some(c=>!validChat(c))))throw Error("Source history mismatch");
    if(value.turns&&(!Array.isArray(value.turns)||value.turns.some(t=>!Array.isArray(t.result?.citations)||t.result.citations.some(c=>!displayCitation(c)||!c.path.startsWith(scope.slug+"/")||t.sourceRef!==c.ref))))throw Error("Source turn mismatch");
   }
-  return value;
+  if(mutating)invalidateHistory();return value;
  }
  function icon(id){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS("http://www.w3.org/2000/svg","use");svg.setAttribute("class","db-ico chat-list-icon");svg.setAttribute("aria-hidden","true");use.setAttribute("href","#"+id);svg.append(use);return svg;}
  function renderChatList(){
@@ -275,14 +295,14 @@ if(typeof document!=="undefined")(()=>{
   }
  }
  async function refreshChats(scope=sourceScope){const result=await historyPost("list",{},scope);if(!scopeCurrent(scope))throw staleSource();chats=Array.isArray(result.chats)?result.chats:[];renderChatList();}
- function clearConversation(){clearDiagram();clearSelection();searchInput.value="";clearSearch();messages.replaceChildren();const welcome=node("div","welcome-message");welcome.append(node("h2",null,"Welcome to Project Brain"),node("p",null,sourceScope?"Ask about "+sourceLabel(sourceScope)+".":"Ask me anything about Project knowledge & code."),node("p","hint","Open Help from the top-right menu to find example questions and learn how Project Brain works."));messages.append(welcome);el("chatHeaderTitle").textContent="Chat";mode("Ready");}
+ function clearConversation(){invalidateHistory();clearDiagram();clearSelection();searchInput.value="";clearSearch();messages.replaceChildren();const welcome=node("div","welcome-message");welcome.append(node("h2",null,"Welcome to Project Brain"),node("p",null,sourceScope?"Ask about "+sourceLabel(sourceScope)+".":"Ask me anything about Project knowledge & code."),node("p","hint","Open Help from the top-right menu to find example questions and learn how Project Brain works."));messages.append(welcome);el("chatHeaderTitle").textContent="Chat";mode("Ready");}
  let selectionGeneration=0;
  async function selectChat(id,scope=sourceScope){
-  if(!scopeCurrent(scope))throw staleSource();generation++;controller?.abort();const selection=++selectionGeneration;selectionBusy=true;button.disabled=true;
+  if(!scopeCurrent(scope))throw staleSource();invalidateHistory();generation++;controller?.abort();const selection=++selectionGeneration,readVersion=historyVersion;selectionBusy=true;button.disabled=true;
   let result;try{result=await historyPost("get",{id},scope);}catch(e){if(scopeCurrent(scope)&&selection===selectionGeneration){selectionBusy=false;button.disabled=!historyReady||busy;}throw e;}if(!scopeCurrent(scope)||selection!==selectionGeneration)return;
   activeChatId=result.chat.id;clearDiagram();clearSelection();searchInput.value="";clearSearch();messages.replaceChildren();if(!result.turns.length)clearConversation();
   for(const turn of result.turns){append("user",turn.question);render(turn.result,result.chat.id,turn.requestId,turn.sourceRef);}
-  el("chatHeaderTitle").textContent=result.chat.title;renderChatList();messages.scrollTop=messages.scrollHeight;selectionBusy=false;if(historyReady&&!busy)button.disabled=false;
+  el("chatHeaderTitle").textContent=result.chat.title;rememberHistory(result,scope,readVersion);renderChatList();messages.scrollTop=messages.scrollHeight;selectionBusy=false;if(historyReady&&!busy)button.disabled=false;
  }
  async function createNewChat(){
   if(!csrf||!historyReady)return;const scope=sourceScope;const result=await historyPost("create",{},scope);await refreshChats(scope);if(scopeCurrent(scope))await selectChat(result.chat.id,scope);input.focus();
@@ -297,7 +317,7 @@ if(typeof document!=="undefined")(()=>{
  const sourcePicker=el("localSourcePicker"),sourceNote=el("localSourceRef"),sourceWrap=el("localSourcePickerWrap"),collapsedSource=el("collapsedSourceButton"),sourceKey="pb.local-source-selection";
  async function switchSource(option,{persist=true}={}){
   if(!selectedMode||!option||!sourceOptions.includes(option)||sameSource(sourceScope,option))return;
-  generation++;selectionGeneration++;viewerGeneration++;controller?.abort();
+  invalidateHistory();generation++;selectionGeneration++;viewerGeneration++;controller?.abort();
   sourceScope=Object.freeze({...option});const scope=sourceScope;
   historyReady=false;selectionBusy=false;button.disabled=true;activeChatId=null;chats=[];renameTarget=deleteTarget=null;latestRequest=null;previousRecovery?.();previousRecovery=null;
   for(const id of ["renameChatDialog","deleteChatDialog","sourceViewer"]){const dialog=el(id);if(dialog?.open)dialog.hide();}
@@ -360,8 +380,20 @@ if(typeof document!=="undefined")(()=>{
  function updateSelection(){if(!multiSelect)return;if(!deleteBar){deleteBar=node("div","delete-bar");const count=node("span","delete-bar-count"),remove=node("button","delete-bar-btn delete-bar-confirm","Delete"),cancel=node("button","delete-bar-btn delete-bar-cancel","Cancel");remove.type=cancel.type="button";remove.addEventListener("click",async()=>{const id=activeChatId,ids=[...selectedTurns],scope=sourceScope;if(!id||!ids.length||busy||selectionBusy)return;if(!await confirmDialog("Delete selected question/answer pairs","Remove "+ids.length+" selected conversation turns from this chat?",{danger:true}))return;if(!scopeCurrent(scope)||activeChatId!==id||busy||selectionBusy)return;try{await historyPost("delete-turns",{id,requestIds:ids},scope);if(scopeCurrent(scope)){clearSelection();await selectChat(id,scope);}}catch{showScopedError(scope,"Unable to delete selected conversation turns.");}});cancel.addEventListener("click",clearSelection);deleteBar.append(count,remove,cancel);el("chatComposerForm").parentElement.append(deleteBar);}
  deleteBar.querySelector(".delete-bar-count").textContent=selectedTurns.size+" selected (max 40)";deleteBar.querySelector(".delete-bar-confirm").disabled=selectedTurns.size===0;}
  function startMultiSelection(){if(!activeChatId||busy||selectionBusy)return;multiSelect=true;selectedTurns.clear();for(const check of messages.querySelectorAll(".turn-select-check")){check.hidden=false;check.checked=false;}updateSelection();}
- async function exportChat(){if(!activeChatId||busy||selectionBusy)return;const id=activeChatId,scope=sourceScope;try{const value=await historyPost("get",{id},scope);if(!scopeCurrent(scope)||activeChatId!==id||!value.turns)return;const url=URL.createObjectURL(new Blob([chatMarkdown(value)],{type:"text/markdown;charset=utf-8"})),a=node("a");a.href=url;a.download="project-brain-chat.md";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch{showScopedError(scope,"Unable to download current chat.");}}
- if(menu){const selectItem=node("li"),selectButton=actionButton("i-trash-2","Select conversation turns",()=>{menu.classList.remove("is-open");startMultiSelection();},"");selectButton.append(node("span",null,"Select conversation turns"));selectItem.append(selectButton);menu.append(selectItem);const item=node("li"),download=actionButton("i-download","Download current chat",()=>{menu.classList.remove("is-open");void exportChat();},"");download.append(node("span",null,"Download current chat"));item.append(download);menu.append(item);
+ async function exportChat(format="markdown"){
+  if(!activeChatId||!csrf||!historyReady||busy||selectionBusy)return;
+  const id=activeChatId,scope=sourceScope,current=generation,version=historyVersion;
+  const stillCurrent=()=>Boolean(csrf&&historyReady&&!busy&&!selectionBusy&&scopeCurrent(scope)&&activeChatId===id&&current===generation&&version===historyVersion);
+  try{
+   // Local data already fetched under the exact current owner/source/chat
+   // proof may be exported directly; hosted keeps its fresh invitation/ACL check.
+   const cached=format==="json"&&localWorkspace&&loadedHistory?.scope===scope&&loadedHistory.generation===current&&loadedHistory.version===version&&loadedHistory.value.chat.id===id?loadedHistory.value:null;
+   const value=cached||await historyPost("get",{id},scope);if(!stillCurrent()||value?.chat?.id!==id||!Array.isArray(value.turns))return;
+   const json=format==="json",content=json?chatJson(value):chatMarkdown(value);if(json&&!cached)rememberHistory(value,scope,version);
+   const url=URL.createObjectURL(new Blob([content],{type:json?"application/json;charset=utf-8":"text/markdown;charset=utf-8"})),a=node("a");a.href=url;a.download=json?"project-brain-chat.json":"project-brain-chat.md";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(e){if(csrf&&scopeCurrent(scope)&&activeChatId===id&&current===generation&&!busy&&!selectionBusy)showScopedError(scope,e?.code==="TRANSCRIPT_BOUNDS"?"JSON needs 1–50 complete turns within 64 KiB for re-import. Download Markdown for larger chats.":"Unable to download current chat.");}
+ }
+ if(menu){const selectItem=node("li"),selectButton=actionButton("i-trash-2","Select conversation turns",()=>{menu.classList.remove("is-open");startMultiSelection();},"");selectButton.append(node("span",null,"Select conversation turns"));selectItem.append(selectButton);menu.append(selectItem);const item=node("li"),download=actionButton("i-download","Download current chat",()=>{menu.classList.remove("is-open");void exportChat();},"");download.append(node("span",null,"Download current chat (Markdown)"));item.append(download);menu.append(item);const jsonItem=node("li"),jsonDownload=actionButton("i-download","Download current chat (JSON)",()=>{menu.classList.remove("is-open");void exportChat("json");},"");jsonDownload.append(node("span",null,"Download current chat (JSON)"));jsonItem.append(jsonDownload);menu.append(jsonItem);
  const importer=node("li"),importButton=actionButton("i-upload","Import chat",()=>{menu.classList.remove("is-open");el("importChatInput").click();},"");importButton.append(node("span",null,"Import chat"));importer.append(importButton);menu.append(importer);}
  el("importChatInput").addEventListener("change",async event=>{const file=event.target.files?.[0],scope=sourceScope;event.target.value="";if(!file||!csrf||!scopeCurrent(scope)||!historyReady||busy||selectionBusy)return;const ext=file.name.toLowerCase().split(".").pop(),format=ext==="json"?"json":["md","markdown"].includes(ext)?"markdown":null;if(!format||file.size>65536){append("error","Choose a Markdown or JSON transcript no larger than 64 KiB.");return;}if(!await confirmDialog("Import private transcript","Import this file into a new chat? It is unverified transcript text only: no source access, identity, provider settings, URLs or AI calls are imported."))return;if(!scopeCurrent(scope))return;try{const text=await file.text();if(!scopeCurrent(scope))return;const result=await historyPost("import",{format,text},scope);await refreshChats(scope);if(scopeCurrent(scope))await selectChat(result.chat.id,scope);}catch{showScopedError(scope,"Import unavailable. Use complete question/answer pairs and supported bounded transcript format.");}});
  el("collapsedModeButton").addEventListener("click",()=>{if(el("chatLayout").classList.contains("is-collapsed"))el("sidebarToggle").click();el("chatAnswerMode").focus();});
@@ -374,7 +406,7 @@ if(typeof document!=="undefined")(()=>{
   const status=node("div","preview-meta");bubble.append(status);previousRecovery=()=>{check.disabled=true;status.textContent="To check this older request, reopen its chat history.";};
   check.addEventListener("click",async()=>{
    if(!scopeCurrent(scope)||busy||selectionBusy||current!==generation||activeChatId!==request.chatId||latestRequest!==request)return;
-   check.disabled=true;busy=true;button.disabled=true;connection("reconnecting");
+   check.disabled=true;busy=true;button.disabled=true;connection("reconnecting");const readVersion=historyVersion;
    try{
     const value=await historyPost("get",{id:request.chatId},scope);
     if(!scopeCurrent(scope)||current!==generation||activeChatId!==request.chatId||latestRequest!==request)return;
@@ -382,7 +414,7 @@ if(typeof document!=="undefined")(()=>{
     if(!turn){status.textContent="No completed response is saved yet. Nothing was resent. You can check again or submit a new request explicitly.";return;}
     // Read-only recovery uses the existing exact owner/chat/request history;
     // no reconstruction of a partial answer and no repeat paid request.
-    previousRecovery=null;bubble.closest(".message")?.remove();render(turn.result,request.chatId,request.requestId,turn.sourceRef);el("chatHeaderTitle").textContent=value.chat.title;void refreshChats(scope).catch(()=>{});
+    previousRecovery=null;bubble.closest(".message")?.remove();rememberHistory(value,scope,readVersion);render(turn.result,request.chatId,request.requestId,turn.sourceRef);el("chatHeaderTitle").textContent=value.chat.title;void refreshChats(scope).catch(()=>{});
    }catch{if(scopeCurrent(scope)&&current===generation&&latestRequest===request){connection("disconnected");status.textContent="Saved history could not be checked. Try again when connected.";}}
    finally{check.disabled=false;busy=false;button.disabled=!csrf||!historyReady||selectionBusy;}
   });
@@ -391,7 +423,7 @@ if(typeof document!=="undefined")(()=>{
  el("chatComposerForm").addEventListener("submit",async e=>{
   e.preventDefault();if(busy||!csrf||!historyReady||selectionBusy)return;
   const question=input.value.trim(),scope=sourceScope,startGeneration=generation;if(!question||!scopeCurrent(scope))return;
-  clearSelection();busy=true;button.disabled=true;
+  invalidateHistory();clearSelection();busy=true;button.disabled=true;
   try{if(!activeChatId){const fresh=await historyPost("create",{},scope);if(!scopeCurrent(scope)||generation!==startGeneration)throw staleSource();activeChatId=fresh.chat.id;await refreshChats(scope);}if(!scopeCurrent(scope)||generation!==startGeneration)throw staleSource();}
   catch{busy=false;button.disabled=!csrf||!historyReady||selectionBusy;showScopedError(scope,"Unable to create chat.");return;}
   const chatId=activeChatId,requestId=crypto.randomUUID(),request={question,mode:answerMode,chatId,requestId,...(scope?{sourceId:scope.sourceId,ref:scope.ref}:{})};

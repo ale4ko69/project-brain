@@ -1,12 +1,12 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),{once}=require("node:events"),{execFileSync,spawnSync,spawn}=require("node:child_process"),{randomUUID,createHash}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{listSources,addSource,indexSource,disableSource,activateSource,deactivateSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit}=require("../standalone/source-registry"),{repinLocalFolder}=require("../standalone/folder-repin"),{backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup");
 const PASSWORD="synthetic source registry password",options={skip:process.platform!=="linux"&&"Linux registry required"};
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function client(origin){let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}async function login(value,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return{post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login(PASSWORD);}};}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
 const git=(dir,...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
-const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN|ACTIVATE|DEACTIVATE|RECOVER) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
+const terminal=(answers=[],hook=()=>{})=>({ask:async q=>{if(answers.length)return answers.shift();const match=/Type ((?:SCAN|REGISTER|INDEX|DISABLE|REPIN|ACTIVATE|DEACTIVATE|RECOVER|BIND) [^:]+|BACKUP|RESTORE|SCAN):/.exec(q);hook(q);return match?.[1]??"";},write:()=>{}});
 async function makeFixture(t,sourceKind="local-folder"){
  const base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-registry-")),source=folder(base,"primary","Orchid original primary evidence.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
@@ -174,4 +174,21 @@ test("candidate Git refresh preserves branch, crash journal requires exact recov
  const recovered=await recoverCandidateRepin({configFile:f.configFile,...terminal()});assert.equal(recovered.ref,candidate.ref);
  const preserved=(await listSources({configFile:f.configFile})).find(x=>x.id===candidate.id);assert.equal(preserved.ref,candidate.ref);assert.equal(preserved.indexStatus,"ready");
  const updated=await repinCandidate({configFile:f.configFile,slug:candidate.slug,...terminal()});assert.equal(updated.ref,run("rev-parse","HEAD"));assert.equal(updated.source.id,candidate.id);assert.equal(updated.source.branch,"develop");
+});
+
+test("legacy primary Git branch binding is explicit at exact existing commit and rejects later config, branch or physical changes before indexing",options,async t=>{
+ const f=await makeFixture(t,"git"),original=(await listSources({configFile:f.configFile}))[0],run=(...args)=>git(f.source,...args),bind=(answers=[])=>bindPrimaryGit({configFile:f.configFile,...terminal(answers)});
+ assert.equal(original.branchState,"unknown");
+ run("checkout","--detach",original.ref);await assert.rejects(bind(),/named Git branch/);run("checkout","-q","main");
+ fs.writeFileSync(path.join(f.source,"README.md"),"Moved primary evidence.");run("add",".");run("commit","-qm","moved");const moved=run("rev-parse","HEAD");await assert.rejects(bind(),/existing exact approved commit/);
+ run("branch","fixture-next",moved);run("reset","--hard",original.ref);
+ await assert.rejects(bind(["SCAN primary","NO"]),/cancelled/);assert.deepEqual((await listSources({configFile:f.configFile}))[0],original);
+ const before=records(f.runtime),bound=await bind();assert.equal(bound.id,original.id);assert.equal(bound.ref,original.ref);assert.equal(bound.branch,"main");assert.equal(bound.branchState,"branch");assert.deepEqual(records(f.runtime),before);assert.deepEqual(await bind(),bound);
+ await f.start();const o=client(f.config.origin);await o.login(PASSWORD);const history=await(await o.post("/auth/chats/get",{id:f.chatId})).json();assert.equal(history.turns.length,1);
+ const available=await(await o.post("/local/sources/chats/available")).json();assert.equal(available.sources[0].sourceId,bound.id);assert.equal(available.sources[0].branch,"main");await f.close();
+ run("checkout","-qb","other-same-ref");await assert.rejects(f.start(),/Bound primary Git branch/);await assert.rejects(bind(),/different branch/);run("checkout","-q","main");
+ run("merge","--ff-only","fixture-next");const manuallyAdvanced={...f.config,source:{...f.config.source,ref:moved}};fs.writeFileSync(f.configFile,JSON.stringify(manuallyAdvanced,null,2)+"\n");await assert.rejects(f.start(manuallyAdvanced),/Bound primary Git identity\/revision changed/);
+ fs.writeFileSync(f.configFile,JSON.stringify(f.config,null,2)+"\n");await assert.rejects(f.start(f.config),/Bound primary Git branch/);
+ run("reset","--hard",original.ref);const movedRoot=f.source+"-original";fs.renameSync(f.source,movedRoot);fs.mkdirSync(f.source);await assert.rejects(f.start(f.config),/Bound primary Git identity/);fs.rmdirSync(f.source);fs.renameSync(movedRoot,f.source);
+ assert.deepEqual(records(f.runtime),before);await f.start();await o.login(PASSWORD);assert.equal((await o.post("/source/read",{path:"primary/README.md",ref:original.ref})).status,200);await f.close();
 });

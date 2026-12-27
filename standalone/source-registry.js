@@ -72,6 +72,7 @@ function ensureRegistry(db,authority,index){
   // the sole current-ref authority. Sync only this same legacy source's view.
   if(primary.source.ref===config.source.ref&&(primary.source_digest!==index.digest||primary.file_count!==index.count))throw fail("Published primary manifest changed under the same revision");
   for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){const a=rows[i],b=rows[j];if(overlap(pathOf(a.source),pathOf(b.source))||a.binding.folderDevice===b.binding.folderDevice&&a.binding.folderInode===b.binding.folderInode)throw fail("Registry contains conflicting source bindings");}
+  if(primary.source.ref!==config.source.ref&&sourceKind(primary.source)==="git"&&primary.branch_kind==="branch")throw fail("Bound primary Git revision changed; explicit journaled repin required");
   if(primary.source.ref!==config.source.ref)db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=?").run(JSON.stringify(config.source),index.digest,index.count,Date.now(),primary.id);
  });
 }
@@ -170,6 +171,47 @@ async function withRegistry(configFile,fn,{recover=false,repinId=null}={}){
 }
 function requireIo(ask,write){if(typeof ask!=="function"||typeof write!=="function")throw fail("Explicit private terminal operator input required");}
 async function listSources({configFile}={}){return withRegistry(configFile,({db,authority})=>inspect(db,authority));}
+/** Explicit binding of legacy Git primary to a named branch, only while
+ * the clean approved checkout still matches the existing verified pin. */
+async function bindPrimaryGit({configFile,ask,write}={}){
+ requireIo(ask,write);
+ return withRegistry(configFile,async({db,dir,authority,current})=>{
+  const row=allRows(db).find(r=>r.state==="primary");
+  if(!row||sourceKind(row.source)!=="git")throw fail("Existing primary Git source required");
+  const pin=gitPin(pathOf(row.source));
+  if(pin.branchKind!=="branch"||pin.ref!==row.source.ref)throw fail("Prepare the existing exact approved commit on the intended named Git branch first");
+  if(row.branch_kind==="branch"){
+   if(row.branch_name!==pin.branchName)throw fail("Primary already bound to a different branch");
+   return publicRow(db,row,authority);
+  }
+  if(row.branch_kind!=="unknown")throw fail("Primary Git branch authority unavailable");
+  write("Bind the existing exact Git primary "+row.slug+" to branch "+pin.branchName+" at "+pin.ref+". This does not fetch, switch, reindex or change revision.");
+  if(await ask("Read this exact checkout to verify the existing approved revision? Type SCAN "+row.slug+": ")!=="SCAN "+row.slug)throw fail("Primary Git branch binding scan cancelled");
+  const verify=async()=>{const snapshot=await loadPinnedLocalSource(row.source);const manifest=sourceManifest(row.slug,snapshot.files);if(!equal(pin,gitPin(pathOf(row.source)))||!equal(physical(row.source),row.binding)||manifest.digest!==row.source_digest||snapshot.files.length!==row.file_count)throw fail("Primary checkout changed or differs from the existing verified index");};
+  await verify();const approval="BIND "+row.slug+" "+pin.branchName+" "+pin.ref;
+  if(await ask("Approve this exact existing primary branch and revision? Type "+approval+": ")!==approval)throw fail("Primary Git branch binding cancelled");
+  await verify();current();
+  tx(db,()=>{if(!equal(row,allRows(db).find(x=>x.id===row.id))||db.prepare("UPDATE local_source_registry SET branch_kind='branch',branch_name=?,updated_at=? WHERE id=? AND state='primary' AND branch_kind='unknown' AND descriptor_json=?").run(pin.branchName,Date.now(),row.id,row.descriptor_json).changes!==1)throw fail("Primary Git registry changed");});
+  write("Primary branch identity bound. Existing UUID, slug, ref, index and history unchanged. Future revision changes require a separate approved repin.");
+  return publicRow(db,allRows(db).find(x=>x.id===row.id),authority);
+ });
+}
+/** Called under the live workspace's exclusive lock before source reads or
+ * index/vector operations. Legacy unknown branch is not inferred or bound. */
+function assertBoundPrimaryGit(config){
+ if(sourceKind(config.source)!=="git")return;
+ const dir=config.runtimeDir,file=path.join(dir,"workspace.sqlite");if(!exists(file))return;
+ const st=fs.lstatSync(file);if(!st.isFile()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)!==0||fs.realpathSync(file)!==file)throw fail("Private workspace database required");
+ const db=new DatabaseSync(file,{readOnly:true});try{
+  if(!hasTable(db,"local_source_registry"))return;
+  const raw=db.prepare("SELECT * FROM local_source_registry WHERE state='primary'").get();if(!raw)throw fail("Primary registry identity missing");
+  if(raw.branch_kind==="unknown")return;const row=parseRow(raw);if(sourceKind(row.source)!=="git")throw fail("Bound primary Git registry mismatch");
+  if(row.branch_kind!=="branch")throw fail("Invalid bound primary Git branch");
+  const owner=readLocalOwnerBinding({directory:dir}),workspace=JSON.parse(privateFile(dir,"workspace.json",1024).toString("utf8")),stored=JSON.parse(privateFile(dir,"config.json",8192).toString("utf8")),meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get();
+  if(meta?.format!==1||meta.owner_subject!==owner.subject||meta.workspace_identity!==workspace.identity||workspace.identity!==workspaceBindingIdentity(config,owner.subject)||stored.runtimeDir!==dir||stored.origin!==config.origin||!equal(workspaceSourceIdentity(stored.source),workspaceSourceIdentity(config.source))||stored.source.ref!==config.source.ref||!equal(stored.vector,config.vector)||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(config.source))||row.source.ref!==config.source.ref||!equal(physical(row.source),row.binding))throw fail("Bound primary Git identity/revision changed; explicit journaled repin required");
+  const pin=gitPin(pathOf(row.source)),proof=published(db,row.source);if(pin.ref!==row.source.ref||pin.branchKind!=="branch"||pin.branchName!==row.branch_name||proof.digest!==row.source_digest||proof.count!==row.file_count)throw fail("Bound primary Git branch/revision changed; explicit journaled repin required");
+ }finally{db.close();}
+}
 async function addSource({configFile,ask,write}={}){
  requireIo(ask,write);
  return withRegistry(configFile,async({db,dir,authority,current})=>{
@@ -466,9 +508,9 @@ function readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespa
  return {registryStatus:registered?"initialized":"not-initialized",workspaceVectorMode:modeLabel(config.vector.mode),mutationMode:"stopped-terminal-only",selectedAvailability:"not-checked",sources:[{...primary,...indexDetails(primary.slug,primary.ref,primary.indexStatus)},...candidates]};
 }
 async function main(){
- process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate","rename","repin","recover"].includes(op)||["disable","index","activate","deactivate","rename","repin"].includes(op)&&!slug||!["disable","index","activate","deactivate","rename","repin"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable/rename/repin -- <config.json> <slug> or sources:recover -- <config.json>");
+ process.umask(0o077);const [op,configFile,slug,...extra]=process.argv.slice(2);if(!process.stdin.isTTY||!process.stdout.isTTY||!configFile||extra.length||!["list","add","disable","index","activate","deactivate","rename","repin","recover","bind-primary-git"].includes(op)||["disable","index","activate","deactivate","rename","repin"].includes(op)&&!slug||!["disable","index","activate","deactivate","rename","repin"].includes(op)&&slug!==undefined)throw fail("Use private interactive terminal: sources:list/add -- <config.json> or sources:index/activate/deactivate/disable/rename/repin -- <config.json> <slug> or sources:recover/bind-primary-git -- <config.json>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:m=>process.stdout.write(m+"\n")};
- try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
+ try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):op==="bind-primary-git"?await bindPrimaryGit({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
