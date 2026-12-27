@@ -205,3 +205,13 @@ trusted deployment entrypoint supplies its exact matching legacy scope
 original fixed scope explicitly; standalone does not claim unbound
 legacy databases. Existing local history migrations and table names
 remain unchanged.
+
+## Standalone source distribution
+
+The default branch retains only shared and standalone code. Hosted
+deployment wrappers, fixed-source admission policy, pages, authorization
+and configuration examples are kept on the permanent demo branch. Some
+neutral interfaces accept the separately supplied hosted adapters; they
+do not load or supply hosted configuration. Legacy SQLite table names are
+kept for compatible data migration, not as dependency paths. Shared test
+cases run on both branches; hosted-only cases and fixtures remain on demo.

@@ -1,7 +1,6 @@
 # Publication allowlist. Default-ignore retained historical source, private runtime/config and installed vendor assets.
 # Add new reviewed source paths explicitly; never use git add -f for private/legacy artifacts.
 *
-!/demo/
 !/docs/
 !/researcher/
 !/shared/
@@ -20,51 +19,14 @@
 !/.gitignore
 !/LICENSE
 !/README.md
-!/demo/README.md
-!/demo/admin-observability.js
-!/demo/admin-http.js
-!/demo/admission-http.js
-!/demo/auth-adapter.js
 !/runtime/auth-http.js
-!/demo/benchmark.js
-!/demo/bge-worker.mjs
-!/demo/browser-assets.js
-!/demo/browser-pages.js
-!/demo/chat.js
-!/demo/config-env.js
-!/demo/guest-observability.js
-!/demo/index.js
-!/demo/invitations.js
-!/demo/notifications.js
-!/demo/provider-budget.js
-!/demo/provider-settings.js
-!/demo/researcher-enrichment.js
-!/demo/researcher.js
-!/demo/scanner.js
 !/runtime/shoelace-assets.json
-!/demo/source-policy.js
-!/demo/ui-admin-observability.js
-!/demo/ui-admin.html
-!/demo/ui-admin.js
 !/ui/assets/ui-auth.css
 !/ui/ui-chat.html
 !/ui/assets/ui-chat.js
 !/ui/assets/ui-components.js
-!/demo/ui-dashboard.html
-!/demo/ui-demo-dashboard.html
-!/demo/ui-demo-observability.js
-!/demo/ui-demo-researcher.html
-!/demo/ui-demo-stats.html
-!/demo/ui-login.html
-!/demo/ui-login.js
-!/demo/ui-original-login.html
 !/ui/assets/ui-preview.css
-!/demo/ui-preview.html
-!/demo/ui-preview.js
-!/demo/ui-researcher-stats.html
-!/demo/ui-researcher.html
 !/ui/assets/ui-shell.css
-!/demo/user-credential-store.js
 !/docs/README.md
 !/docs/access.md
 !/docs/administration.md
@@ -96,24 +58,14 @@
 !/tests/approved-git-source.test.js
 !/tests/local-owner-auth.test.js
 !/tests/local-owner-otp.test.js
-!/tests/admin-observability.test.js
 !/tests/auth-adapter.test.js
-!/tests/auth-transient.test.js
 !/tests/chat-r11.test.js
-!/tests/config-env.test.js
 !/tests/demo.test.js
 !/tests/bge-worker-profile.test.js
 !/tests/graph-fusion.test.js
-!/tests/guest-observability.test.js
 !/tests/history.test.js
-!/tests/notifications.test.js
-!/tests/otp-clipboard.test.js
 !/tests/profiles.test.js
-!/tests/provider-settings.test.js
 !/tests/provider.test.js
-!/tests/r10-budget.test.js
-!/tests/scanner.test.js
-!/tests/source-policy.test.js
 !/tests/system-instructions.test.js
 !/tools/vendor/README.md
 !/tools/vendor/manifest-sha256.txt
@@ -220,6 +172,7 @@
 !/standalone/local-chat.js
 
 !/tests/standalone-entry.test.js
+!/tests/standalone-source-boundary.test.js
 
 !/standalone/smtp-settings-http.js
 !/standalone/ui-smtp-settings.js
@@ -254,7 +207,6 @@
 !/mcp/local-stdio.js
 !/mcp/test/local-stdio.test.js
 
-!/demo/retrieval-admission.js
 
 !/standalone/vector-runtime.js
 !/tests/local-semantic.test.js

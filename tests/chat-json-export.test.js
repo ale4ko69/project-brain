@@ -4,13 +4,13 @@ const {chatJson,chatMarkdown}=require("../ui/assets/ui-chat"),{parseChatImport}=
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:randomUUID()},other={...owner,subject:randomUUID()};
 test("JSON transcript exports only bounded redacted text and reimports without authority or verified evidence",()=>{
  const db=new DatabaseSync(":memory:");try{
-  const history=createDemoHistory(db),chat=history.create(owner),foreign=history.create(other),ref="a".repeat(40);
-  history.append(owner,chat.id,randomUUID(),"Question password=fixture-secret","ai",{status:"grounded-ai",answer:"**Answer** https://example.invalid/private <!-- hidden -->",provider:"secret-provider-name",model:"secret-model-name",citations:[{path:"ai-agent-fabric/README.md",ref,title:"Hidden title",excerpt:"Hidden excerpt"}],graph:[]});
-  history.append(owner,chat.id,randomUUID(),"Find it","retrieval",{status:"retrieval-only",citations:[{path:"ai-agent-fabric/README.md",ref,excerpt:"Hidden retrieval excerpt"}]});
+  const history=createDemoHistory(db,{sourceSlug:"fixture-project"}),chat=history.create(owner),foreign=history.create(other),ref="a".repeat(40);
+  history.append(owner,chat.id,randomUUID(),"Question password=fixture-secret","ai",{status:"grounded-ai",answer:"**Answer** https://example.invalid/private <!-- hidden -->",provider:"secret-provider-name",model:"secret-model-name",citations:[{path:"fixture-project/README.md",ref,title:"Hidden title",excerpt:"Hidden excerpt"}],graph:[]});
+  history.append(owner,chat.id,randomUUID(),"Find it","retrieval",{status:"retrieval-only",citations:[{path:"fixture-project/README.md",ref,excerpt:"Hidden retrieval excerpt"}]});
   history.append(other,foreign.id,randomUUID(),"Other owner text","retrieval",{status:"no-evidence",citations:[]});
   const value=history.read(owner,chat.id),output=chatJson({...value,source:{id:"source-private"},secret:"hidden"});
   const obj=JSON.parse(output);assert.deepEqual(Object.keys(obj),["format","version","title","messages"]);assert.equal(obj.version,1);assert.equal(obj.format,"project-brain-transcript");assert(obj.messages.every(m=>Object.keys(m).join(",")==="role,content"));
-  for(const secret of [chat.id,owner.subject,ref,"fixture-secret","secret-provider-name","secret-model-name","source-private","Hidden excerpt","Hidden retrieval excerpt","Other owner text","https://example.invalid","<!--","ai-agent-fabric/README.md"])assert(!output.includes(secret));
+  for(const secret of [chat.id,owner.subject,ref,"fixture-secret","secret-provider-name","secret-model-name","source-private","Hidden excerpt","Hidden retrieval excerpt","Other owner text","https://example.invalid","<!--","fixture-project/README.md"])assert(!output.includes(secret));
   const parsed=parseChatImport(output,"json");assert.equal(parsed.turns.length,2);assert.match(parsed.turns[0].question,/redacted/);assert.match(parsed.turns[0].answer,/\*\*Answer\*\* \[link omitted\]/);assert.match(parsed.turns[1].answer,/Knowledge retrieval/);
   const imported=history.importTranscript(owner,{format:"json",text:output});assert.notEqual(imported.id,chat.id);
   const turns=history.read(owner,imported.id).turns;assert(turns.every(t=>t.result.status==="imported-transcript"&&t.result.citations.length===0));assert.throws(()=>history.read(other,imported.id));assert.deepEqual(history.context(owner,imported.id,ref),[]);
