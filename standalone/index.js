@@ -77,8 +77,11 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,workloadEnv=process.
   if(indexed.state!=="ready")throw Error("Approved snapshot unavailable");
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,runtimeDir,env:workloadEnv});
   const handle=createHandler({auth,knowledge,history,profiles,localWorkspace:{sourceSlug:source.slug,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode)}});
+  const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   server=http.createServer(async(req,res)=>{
+   if(await apiRoutes.machine(req,res))return;
    try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
+   if(await apiRoutes.manage(req,res))return;
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
     res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }

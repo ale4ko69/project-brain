@@ -220,3 +220,6 @@
 
 !/shared/local-smtp-settings.js
 !/tests/local-smtp-settings.test.js
+
+!/standalone/api-grants.js
+!/tests/local-api-grants.test.js

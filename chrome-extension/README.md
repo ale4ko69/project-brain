@@ -66,3 +66,7 @@ Tests build both unpacked and ZIP artifacts twice and compare all bytes/checksum
 - If search/page returns denied or unavailable: check your host's grant, source slug and current index revision; do not bypass authentication or retry indiscriminately. Search again for a current citation. Requests have a 15-second timeout.
 
 The host API must be mounted, authenticated, rate limited and acceptance-tested independently. This extension does not create a replacement login system or grant source access. Demo restrictions must still be enforced by the actual host. See the [API guide](../api/README.md) for the integration prerequisites.
+
+## Private standalone loopback host (verified server contract)
+
+For local use, the owner can activate the optional locked knowledge API and issue a scoped `chrome-extension` grant bound to the exact installed extension ID from `chrome://extensions`. See [standalone activation and grant routes](../api/README.md#verified-standalone-loopback-activation). Once issued, enter the exact `http://127.0.0.1:<port>/api/knowledge/v1` endpoint and that one-time credential, enable explicit local HTTP opt-in, and select Connect. This is not a hosted demo login. The local HTTP server has tested exact-origin CORS and denial with synthetic Chrome-extension request headers; actual Chrome installation, permission prompt and browser-side call still require disposable-profile verification. No remote host activation is implied.
