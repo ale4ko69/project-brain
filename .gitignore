@@ -231,3 +231,10 @@
 !/standalone/smtp-settings-http.js
 !/standalone/ui-smtp-settings.js
 !/tests/standalone-smtp.test.js
+
+!/standalone/integration-artifact.js
+!/standalone/integrations.js
+!/standalone/ui-integrations.html
+!/standalone/ui-integrations.js
+!/standalone/ui-integrations.css
+!/tests/local-integrations.test.js

@@ -53,7 +53,7 @@ The private standalone workspace now contains a dedicated, read-only machine API
 
 ### Local owner management contract
 
-These are same-origin browser management operations, not bearer endpoints. Every operation requires the existing password-authenticated owner session cookie and `X-AI-Brain-CSRF` from `/auth/session`, exact `Origin` and `Content-Type: application/json` via POST. The host's owner-only UI can consume these routes; a management screen is a separate UI integration, not claimed by these HTTP tests. Do not expose these endpoints to remote clients or share token-bearing responses. Results have `{ok:true,result:...}` and are not cached.
+These are same-origin browser management operations, not bearer endpoints. Every operation requires the existing password-authenticated owner session cookie and `X-AI-Brain-CSRF` from `/auth/session`, exact `Origin` and `Content-Type: application/json` via POST. The private workspace's **Integrations** page (gear menu) consumes these routes. Issue, Copy, Dismiss, Refresh and Revoke are explicit owner actions. The management controller and real HTTP endpoints are tested; visual browser behavior still needs disposable-profile verification. Do not expose these endpoints to remote clients or share token-bearing responses. Results have `{ok:true,result:...}` and are not cached.
 
 | Route | Body | Result |
 |---|---|---|
