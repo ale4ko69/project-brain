@@ -15,22 +15,24 @@ function normalizeOwnerEmail(value){
 // returned. Trusted injected transport must deliver only to the bound mailbox.
 function createLocalOwnerOtp({mailTransport,clock,sameOrigin,cookieName,readOwner,issueSession}){
  const secret=randomBytes(32),sends=[],verifications=[];let challenge=null;
+ const revision=()=>typeof mailTransport.revision==="function"?mailTransport.revision():"static";
  const digest=(domain,v)=>createHmac("sha256",secret).update(domain+"\0"+v).digest("hex");
  const cookie=(v,age)=>cookieName+"="+v+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+age;
  const pending=handle=>({cookie:cookie(handle,TTL/1000)});
  function state(){try{return readOwner();}catch{throw deny();}}
  function active(handle){
-  const now=clock(),owner=state();
-  if(!challenge||challenge.expires<=now||challenge.generation!==owner.generation||challenge.subject!==owner.subject||challenge.email!==owner.email||typeof handle!=="string"||!TOKEN.test(handle)||digest("handle",handle)!==challenge.handle)return null;
+  const now=clock(),owner=state(),policyRevision=revision();
+  if(!challenge||policyRevision===null||challenge.revision!==policyRevision||challenge.expires<=now||challenge.generation!==owner.generation||challenge.subject!==owner.subject||challenge.email!==owner.email||typeof handle!=="string"||!TOKEN.test(handle)||digest("handle",handle)!==challenge.handle)return null;
   return challenge;
  }
  function prune(list,now){while(list.length&&list[0]+WINDOW<=now)list.shift();}
  async function deliver(owner,handle){
-  const now=clock();prune(sends,now);
+  const now=clock(),policyRevision=revision();prune(sends,now);
+  if(policyRevision===null)return;
   if(sends.length>=MAX_SENDS||sends.length&&sends.at(-1)+COOLDOWN>now||challenge?.delivering)return;
   sends.push(now);
   const code=String(randomInt(0,1000000)).padStart(6,"0");
-  const entry={handle:digest("handle",handle),code:digest("code",handle+":"+code),subject:owner.subject,generation:owner.generation,email:owner.email,expires:now+TTL,attempts:0,delivering:true};
+  const entry={revision:policyRevision,handle:digest("handle",handle),code:digest("code",handle+":"+code),subject:owner.subject,generation:owner.generation,email:owner.email,expires:now+TTL,attempts:0,delivering:true};
   challenge=entry;
   // A transport may fail or delay: no verifiable challenge until confirmed.
   // No automatic retries or additional sends. Ignore late delivery completion.

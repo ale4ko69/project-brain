@@ -13,6 +13,10 @@ test("SMTP disabled by default and explicit validated TLS contract; no connectio
  for(const invalid of [{host:"smtp://smtp.example.invalid"},{host:"127.0.0.1"},{host:"smtp.example.invalid:587"},{port:0},{tlsMode:"plain"},{tlsMode:"optional"},{sender:"foo@example.invalid\r\nBcc:bar@example.invalid"},{sender:"x@example.invalid,y@example.invalid"},{username:"x\n"},{credential:"CHAT_AI_API_KEY"},{password:"raw"},{timeoutMs:10001},{tls:{rejectUnauthorized:false}}])assert.throws(()=>normalizeSmtpSettings(settings(invalid)));
  assert.throws(()=>createLocalOwnerSmtp({settings:settings(),ownerEmail:email,env:{CHAT_AI_API_KEY:secret},createTransport}));
  assert.throws(()=>createLocalOwnerSmtp({settings:settings(),ownerEmail:"a@example.invalid,b@example.invalid",env,createTransport}));
+ for(const [field,value] of [["username",secret],["host","SYNTHETIC-SECRET.example.invalid"],["sender","synthetic-secret@example.invalid"]]){
+  const password=field==="username"?secret:"synthetic-secret";
+  assert.throws(()=>createLocalOwnerSmtp({settings:settings({[field]:value}),ownerEmail:email,env:{SMTP_AUTH_PASSWORD:password},createTransport}));
+ }
  assert.equal(calls,0);
 });
 test("both TLS modes enforce certificate validation and single bound recipient; generic errors/no OTP leakage, no retry",async()=>{
