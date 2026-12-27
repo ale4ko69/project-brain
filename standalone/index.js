@@ -71,7 +71,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   try{await Promise.all([worker?.stop(),server?.listening?new Promise(resolve=>server.close(resolve)):null]);}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
  }
  try{
-  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});require("./source-registry").assertBoundPrimaryGit(config);
+  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});const primaryVector=require("./source-registry");primaryVector.assertBoundPrimaryGit(config);const primaryVectorGuard=primaryVector.readPrimaryVectorGuard(config);
   const snapshot=await loadPinnedLocalSource(source);
   const binding=bindWorkspace(config,auth.getAdminSubject());
   const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});
@@ -85,9 +85,11 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
    if(mailTransport)auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin,mailTransport});
   }catch{smtp=null;} // Optional email config must never prevent password startup.
   const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
-  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
+  const baseKnowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
+  if(primaryVectorGuard)await primaryVector.verifyPrimaryVectorGuard(db,config,primaryVectorGuard,snapshot,vectorAdapter);
+  const knowledge=primaryVectorGuard?primaryVector.guardPrimaryVectorKnowledge(baseKnowledge,db,config,primaryVectorGuard):baseKnowledge;
   const profiles=createDemoProfiles(db);
-  const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
+  const indexed=primaryVectorGuard?knowledge.checkpoint.get(snapshot.slug):await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const selectedAuthority=await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,vectorAdapter});
   const history=createPrimaryHistoryFacade({db,auth,config,workspaceIdentity:binding.identity,lockFd:fd,selectedAuthority});
