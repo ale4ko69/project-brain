@@ -11,7 +11,7 @@ const placeholder = '<div class="db-release-version" id="deployedVersion" hidden
 test("release identity is artifact-backed and fails closed on changed content", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pb-public-info-"));
   t.after(() => fs.rmSync(root, {recursive:true, force:true}));
-  const files = ["package.json","demo/index.js","demo/public-info.js","demo/ui-chat.html","demo/ui-login.html"].map(relative => {
+  const files = ["package.json","demo/index.js","runtime/http-handler.js","demo/public-info.js","demo/ui-chat.html","demo/ui-login.html"].map(relative => {
     const content = fs.readFileSync(path.join(project,relative));
     fs.mkdirSync(path.dirname(path.join(root,relative)),{recursive:true});
     fs.writeFileSync(path.join(root,relative),content);

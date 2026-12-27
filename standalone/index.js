@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),http=require("node:http"),
 const {inside}=require("../shared/project-layout");
 const {loadApprovedGitSource}=require("../shared/approved-git-source");
 const {initializeLocalOwner,createLocalOwnerAuth}=require("../shared/local-owner-auth");
-const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../demo");
+const {createKnowledge}=require("../demo/knowledge"),{createPrivateChroma}=require("../demo/vector"),{createDemoHistory}=require("../demo/history"),{createDemoProfiles}=require("../demo/profiles"),{createHandler}=require("../runtime/http-handler");
 const {loginHtml,loginScript,setupHtml,setupScript,renderChat}=require("./ui");
 const {installLocalWorkspace,recoverLocalOwner,bindLocalOwnerMailbox,SetupError}=require("./install");
 const {createProjectSettings}=require("./project-settings");

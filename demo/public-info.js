@@ -12,7 +12,7 @@ const NOTICE_FILES = Object.freeze([
   ["/about/notices/gridjs", "Grid.js — original license", "ui/assets/vendor/gridjs/LICENSE"],
   ["/about/notices/shoelace", "Shoelace — original license", "ui/assets/vendor/shoelace/LICENSE.md"]
 ]);
-const IDENTITY_FILES = ["package.json", "demo/index.js", "demo/public-info.js", "demo/ui-chat.html", "demo/ui-login.html"];
+const IDENTITY_FILES = ["package.json", "demo/index.js", "runtime/http-handler.js", "demo/public-info.js", "demo/ui-chat.html", "demo/ui-login.html"];
 const PLACEHOLDER = '<div class="db-release-version" id="deployedVersion" hidden aria-label="Deployed version"></div>';
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]); }
 function readFixed(root, relative, max = 4 * 1024 * 1024) {
