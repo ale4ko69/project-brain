@@ -314,3 +314,6 @@
 !/standalone/ui-sources.html
 !/standalone/ui-sources.js
 !/tests/standalone-source-management.test.js
+
+!/standalone/selected-chat-http.js
+!/tests/standalone-selected-chat.test.js

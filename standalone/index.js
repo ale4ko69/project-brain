@@ -16,6 +16,7 @@ const {createScheduledResearcherRuntime}=require("./scheduled-researcher-runtime
 const {createResearcherWorker}=require("./researcher-worker");
 const {createSelectedSourceAuthority}=require("./source-registry"),{createSelectedSourceHttp}=require("./selected-source-http");
 const {createPrimaryHistoryFacade}=require("./primary-history"),{createSelectedHistoryHttp}=require("./selected-history-http");
+const {createSelectedChatHttp,createLocalChatGate}=require("./selected-chat-http");
 const {validateLocalVector,createLocalVector}=require("./vector-runtime");
 const project=fs.realpathSync(path.resolve(__dirname,".."));
 function canonicalDirectory(dir){
@@ -95,13 +96,14 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const selectedSources=createSelectedSourceHttp({auth,knowledge,ftsKnowledge:selectedFts,authority:selectedAuthority});
   const workloads=createLocalWorkloadSettings(db,{getAdminSubject:auth.getAdminSubject,env:workloadEnv,credentialDirectory:path.join(runtimeDir,"credentials"),request:workloadRequest});
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
+  const chatGate=createLocalChatGate(),selectedChat=createSelectedChatHttp({db,auth,history,knowledge,ftsKnowledge:selectedFts,workloads,profiles,gate:chatGate});
   const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
   worker=createResearcherWorker({enabled:schedulerEnabled,schedules,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
   const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher,researcherWorker:worker});
   const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace});
   const dashboard=createLocalDashboard({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),workloads,worker});
-  const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
+  const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,chatGate,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
   server=http.createServer(async(req,res)=>{
@@ -111,7 +113,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
     res.writeHead(200,{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"});res.end(req.url==="/local-assets/login.js"?loginScript:setupScript);return;
    }
-   try{if(await selectedHistory.handle(req,res)||await selectedSources.handle(req,res)||await dashboard.handle(req,res)||await sourceManagement.handle(req,res)||await researcherHttp.handle(req,res)||await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
+   try{if(await selectedChat.handle(req,res)||await selectedHistory.handle(req,res)||await selectedSources.handle(req,res)||await dashboard.handle(req,res)||await sourceManagement.handle(req,res)||await researcherHttp.handle(req,res)||await integrations.handle(req,res)||await smtpHttp.handle(req,res)||await settings.handle(req,res))return;await handle(req,res);}catch{if(!res.headersSent)res.writeHead(503,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Workspace unavailable");}
   });
   server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(new URL(config.origin).port),"127.0.0.1",()=>{server.removeListener("error",reject);resolve();});});

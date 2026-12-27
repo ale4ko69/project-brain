@@ -97,6 +97,10 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
   if(req.method!=="POST"||!["/search","/source/read"].includes(req.url))return send(404,{error:"Not found"});const accessVersion=sourcePolicy?sourcePolicy.proof(identity,slug):null;if(sourcePolicy&&accessVersion==null)return send(403,{error:"Source access unavailable"});
   if(busy)return send(429,{error:"One search at a time"});
   if(req.headers["content-type"]!=="application/json")return send(415,{error:"JSON required"});
+  // One shared local gate also covers explicitly selected source Chat.
+  // Hosted admission and introspection behavior are unchanged.
+  const releaseGate=localWorkspace?.chatGate?localWorkspace.chatGate.tryAcquire():null;
+  if(localWorkspace?.chatGate&&!releaseGate)return send(429,{error:"One search at a time"});
   busy=true;let accessFailure=0;const sendRetrievalLimit=()=>{if(!streaming)res.setHeader("Retry-After",String(retrievalAdmission?.retryAfterSeconds()??1));return send(429,{error:"Knowledge retrieval request limit reached. Please retry in a minute."});};const sendAccessFailure=()=>send(accessFailure||403,{error:accessFailure===503?"Authentication service temporarily unavailable. The incomplete response was not saved. Please retry when available.":accessFailure===401?"Authentication required":"Source access unavailable"});
   try{
    let raw="";for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){req.destroy();return;}}
@@ -137,7 +141,7 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
    if(auth&&history&&result.status!=="unavailable"){try{return send(200,history.append(identity,body.chatId,body.requestId,q,selected,result));}catch{return send(409,{error:"Conversation update failed; result not saved"});}}
    return send(result.status==="unavailable"?503:200,result);
   }catch(error){if(accessFailure)return sendAccessFailure();if(error?.code==="CREDENTIAL_INPUT")return send(400,{error:"Remove credentials or verification codes before submitting a question."});if(error?.code==="RETRIEVAL_LIMIT")return sendRetrievalLimit();if(error?.code==="QUOTA_EXCEEDED")return send(429,{error:"Configured daily AI limit reached"});if(error?.code==="UNAUTHORIZED")return send(401,{error:"Authentication required"});return send(503,{error:chat?"Configured AI or approved source unavailable; no fallback attempted":"Knowledge source unavailable"});}
-  finally{busy=false;}
+  finally{busy=false;releaseGate?.();}
  };
 }
 const HTML='<!doctype html><html lang="en"><meta charset="utf-8"><title>Project Brain</title><link rel="icon" href="/preview-assets/project-brain-favicon.svg" type="image/svg+xml"><style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px}input{padding:8px;margin:5px;width:70%}pre{white-space:pre-wrap;background:#eee;padding:12px}</style><h1>Project Brain</h1><div class="db-release-version" id="deployedVersion" hidden aria-label="Deployed version"></div><p>Single approved source; retrieval-only unless an administrator explicitly configures AI Chat. Answers include source citations.</p><label>Temporary access token <input id="token" type="password" autocomplete="off"></label><br><label>Search question <input id="question" maxlength="1000"></label><button id="go">Search</button><pre id="out"></pre><script>document.getElementById("go").onclick=async()=>{const out=document.getElementById("out");out.textContent="SearchingÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦";try{const response=await fetch("/search",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+document.getElementById("token").value},body:JSON.stringify({question:document.getElementById("question").value})});out.textContent=JSON.stringify(await response.json(),null,2);}catch{out.textContent="Unavailable";}};</script></html>';

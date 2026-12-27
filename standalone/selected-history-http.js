@@ -55,4 +55,4 @@ function createSelectedHistoryHttp({auth,history,timeoutMs=10000}={}){
   }catch{return deny(res,503);}finally{clearTimeout(timer);req.off("aborted",abort);res.off("close",abort);active--;}
  }};
 }
-module.exports={createSelectedHistoryHttp};
+module.exports={createSelectedHistoryHttp,readSelectedSession:session,readSelectedBody:body};
