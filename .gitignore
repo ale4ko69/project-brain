@@ -166,3 +166,6 @@
 !/sdk/
 !/sdk/client.mjs
 !/sdk/README.md
+
+!/shared/local-owner-password.js
+!/tests/local-owner-password.test.js

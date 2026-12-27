@@ -1,7 +1,7 @@
 "use strict";
 const {randomBytes}=require("node:crypto");
 const {LOCAL_OWNER_METHOD,LOCAL_OWNER_COOKIE}=require("../shared/local-owner-auth");
-const paths=new Set(["/auth/status","/auth/local/login","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/admin/dashboard","/auth/admin/sources/list","/auth/admin/sources/register","/auth/admin/sources/rename","/auth/admin/sources/remove","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/admin/sources/policy","/auth/admin/teams/list","/auth/admin/teams/save","/auth/admin/teams/membership","/auth/admin/scanner/start","/auth/admin/scanner/status","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect","/auth/admin/models/list","/auth/admin/models/select","/auth/demo/observability"]);
+const paths=new Set(["/auth/status","/auth/local/login","/auth/local/password/setup","/auth/local/password/login","/auth/local/password/change","/auth/start","/auth/resend","/auth/verify","/auth/logout","/auth/session","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/admin/dashboard","/auth/admin/sources/list","/auth/admin/sources/register","/auth/admin/sources/rename","/auth/admin/sources/remove","/auth/chats/list","/auth/chats/create","/auth/chats/get","/auth/chats/rename","/auth/chats/pin","/auth/chats/delete","/auth/chats/delete-turn","/auth/chats/delete-turns","/auth/chats/import","/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/profile/get","/auth/profile/save","/auth/profile/instructions/get","/auth/profile/instructions/save","/auth/admin/sources/policy","/auth/admin/teams/list","/auth/admin/teams/save","/auth/admin/teams/membership","/auth/admin/scanner/start","/auth/admin/scanner/status","/auth/provider/status","/auth/provider/choose","/auth/provider/connect","/auth/provider/disconnect","/auth/admin/models/list","/auth/admin/models/select","/auth/demo/observability"]);
 const names=new Set(["__Host-ai-brain-otp","__Host-ai-brain-session"]);
 function cookies(header,localCookieName=null,localOtpName=null){
  const found=new Map();
@@ -44,14 +44,17 @@ function createAuthHttp({adapter=null,invitations=null,adminApi=null,history=nul
    if(setCookie)headers["Set-Cookie"]=setCookie;
    res.writeHead(status,headers);res.end(JSON.stringify(body));return true;
   };
-  if(req.url==="/auth/local/login"&&!localOwner)return send(404,{error:"Not found"});
+  if(req.url.startsWith("/auth/local/")&&!localOwner)return send(404,{error:"Not found"});
   if(!adapter)return send(503,{status:"not-provisioned",message:"Email authentication is not available."});
   if(localOwner){
    try{checkLocalRequest(req);}catch{return send(403,{error:"Local access required"});}
    // Hosted admission and notifications are not part of local-owner mode.
    if((!localOtp&&["/auth/start","/auth/resend","/auth/verify"].includes(req.url))||["/auth/access-request","/auth/demo/observability"].includes(req.url)||req.url.startsWith("/auth/invitations/")||req.url.startsWith("/auth/notifications/"))return send(404,{error:"Not found"});
   }
-  if(req.url==="/auth/status"&&req.method==="GET")return send(200,{status:"available",method:localOwner?LOCAL_OWNER_METHOD:"email-otp",...(localOtp?{methods:[LOCAL_OWNER_METHOD,"email-otp"]}:{})});
+  if(req.url==="/auth/status"&&req.method==="GET"){
+   try{return send(200,localOwner?adapter.status():{status:"available",method:"email-otp"});}
+   catch{return send(503,{status:"unavailable"});}
+  }
   if(req.url==="/auth/session"&&req.method==="GET"){try{const resumed=await resumeRequest(req);return send(200,{status:"authenticated",csrf:resumed.csrf,role:resumed.identity.role,displayName:profiles?profiles.get(resumed.identity).displayName:resumed.identity.displayName||resumed.identity.email,email:resumed.identity.email,dailyLimit:resumed.identity.dailyLimit,answerModes:{retrievalAvailable:true,aiAnswerAvailable:chatProvider?.capability?(()=>{try{return chatProvider.capability(resumed.identity).available===true;}catch{return false;}})():capabilities.aiAnswerAvailable===true}});}catch(e){return send(e?.publicCode==="unavailable"?503:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":"Authentication required"});}}
   if(req.method!=="POST")return send(405,{error:"Method not allowed"});
   try{
@@ -60,6 +63,18 @@ function createAuthHttp({adapter=null,invitations=null,adminApi=null,history=nul
     const body=await json(req);if(Object.keys(body).length!==1||!Object.hasOwn(body,"accessKey"))throw Error("Invalid local sign-in");
     const outcome=await adapter.login({accessKey:body.accessKey,requestOrigin,sessionId:jar.get(sessionName)});
     return send(200,{status:"authenticated",csrf:outcome.csrf,role:outcome.role,expiresAt:outcome.expiresAt},outcome.cookie);
+   }
+   if(req.url.startsWith("/auth/local/password/")){
+    const body=await json(req,4096),sessionId=jar.get(sessionName),csrf=req.headers["x-ai-brain-csrf"];
+    const expected=req.url.endsWith("/change")?"currentPassword,password":"password";
+    if(Object.keys(body).sort().join(",")!==expected)throw Error("Invalid password request");
+    if(req.url.endsWith("/login")){
+     const result=await adapter.loginPassword({password:body.password,requestOrigin,sessionId});
+     return send(200,{status:"authenticated",csrf:result.csrf,role:result.role,expiresAt:result.expiresAt},result.cookie);
+    }
+    const operation=req.url.endsWith("/setup")?adapter.setupPassword:adapter.changePassword;
+    const result=await operation({password:body.password,currentPassword:body.currentPassword,sessionId,csrf,requestOrigin});
+    return send(200,{status:"sign-in-required"},result.cookie);
    }
    if(req.url==="/auth/access-request"){
     if(!notifications)return send(503,{status:"unavailable"});
