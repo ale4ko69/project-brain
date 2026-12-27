@@ -1,6 +1,6 @@
 "use strict";
-const {createPrivateChroma}=require("../demo/vector");
-const {createBgeEmbedding,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE}=require("../demo/semantic");
+const {createPrivateChroma}=require("../runtime/vector");
+const {createBgeEmbedding,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE}=require("../runtime/semantic");
 function loopback(raw,minimum=1024){
  if(typeof raw!=="string"||!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/$/.test(raw))return false;
  try{const parsed=new URL(raw),port=Number(parsed.port);return parsed.href===raw&&port>=minimum&&port<=65535;}catch{return false;}

@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge}=require("../demo/knowledge");
+const {createKnowledge}=require("../runtime/knowledge");
 const {createAdminObservability,approvedSourceRegistry}=require("../demo/admin-observability");
 const {createAuthHttp}=require("../demo/auth-http");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"owner"},guest={...owner,role:"demo"};

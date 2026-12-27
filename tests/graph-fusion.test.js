@@ -1,6 +1,6 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge}=require("../demo/knowledge"),{createDemoChat}=require("../demo/chat"),{createChatProvider}=require("../runtime/ai-provider");
+const {createKnowledge}=require("../runtime/knowledge"),{createDemoChat}=require("../demo/chat"),{createChatProvider}=require("../runtime/ai-provider");
 const slug="ai-agent-fabric",ref="a".repeat(40),query="durable state keeper";
 const fixture=[
  {relativePath:"docs/lexical.md",content:"durable state is protected by a coordinator",hash:"lex"},

@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite");
-const {createKnowledge}=require("../demo/knowledge"),{createSourcePolicy}=require("../demo/source-policy"),{createDemoObservability}=require("../demo/guest-observability"),{createHandler}=require("../demo/index");
+const {createKnowledge}=require("../runtime/knowledge"),{createSourcePolicy}=require("../demo/source-policy"),{createDemoObservability}=require("../demo/guest-observability"),{createHandler}=require("../demo/index");
 const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",email:"owner@example.invalid"},guest={verified:true,role:"demo",clientId:"ai-brain",subject:"22222222-2222-4222-8222-222222222222",email:"guest@example.invalid"},ref="a".repeat(40);
 test("guest public-safe projection only authorized source, no account, provider, cost or membership; revoked source disappears",async()=>{
  const db=new DatabaseSync(":memory:");try{

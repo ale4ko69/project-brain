@@ -53,7 +53,7 @@ async function main(){
  if(!opts.execute){console.log(JSON.stringify({mode:"dry-run",role:"chat",count:opts.count,questions:questions.slice(0,opts.count),modelCalls:0},null,2));return;}
  const env=normalizeConfigEnv(process.env);
  if(env.DEMO_BENCHMARK_APPROVED!=="public-fabric-openai-benchmark"||env.CHAT_AI_ENABLED!=="true"||env.CHAT_AI_PROVIDER!=="openai"||(env.CHAT_AI_IDENTITY_MODE||"organization-managed")!=="organization-managed")throw Error("Explicit approved OpenAI org benchmark required");
- const {DatabaseSync}=require("node:sqlite"),path=require("node:path"),{config}=require("./index"),{createKnowledge}=require("./knowledge"),{createDemoChat}=require("./chat");
+ const {DatabaseSync}=require("node:sqlite"),path=require("node:path"),{config}=require("./index"),{createKnowledge}=require("../runtime/knowledge"),{createDemoChat}=require("./chat");
  const c=config(env),db=new DatabaseSync(path.join(c.actual,"demo-knowledge.sqlite"));db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");const sourceDb=env.DEMO_BENCHMARK_SOURCE_DB?new DatabaseSync(env.DEMO_BENCHMARK_SOURCE_DB,{readOnly:true}):null;
  try{
   const knowledge=createKnowledge(db,{vectorAdapter:c.vector}),chat=createDemoChat({db,knowledge,env,operatorPrincipal:"demo-benchmark"});

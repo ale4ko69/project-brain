@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import configEnv from "./config-env.js";
-import semantic from "./semantic.js";
+import semantic from "../runtime/semantic.js";
 import { env, pipeline } from "@huggingface/transformers";
 // VM-only. Explicit preacquired and reviewed BGE model artifacts. No fetch.
 const dir=configEnv.normalizeConfigEnv(process.env).EMBEDDING_MODEL_DIR;
