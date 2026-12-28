@@ -1,6 +1,7 @@
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
 const {createHash} = require("node:crypto");
+const {MARKER,renderNavigation}=require("./navigation");
 
 const NOTICE_FILES = Object.freeze([
   ["/about/license", "Project Brain — MIT license", "LICENSE"],
@@ -65,8 +66,9 @@ function createPublicInfo(profile, sourceRoot = path.resolve(__dirname, "..")) {
     return '<ul class="about-license-primary">'+noticeRows(NOTICE_FILES.slice(0,1))+'</ul><details class="about-notices"><summary>Third-party notices &amp; libraries</summary><ul>'+noticeRows(NOTICE_FILES.slice(1))+'</ul></details>';
   }
   const licenseSummary="Project Brain is distributed under the MIT license. This page lists bundled license notices and documented third-party dependencies, including reference runtime dependencies and outstanding notice gaps; it does not claim independent services are bundled or that every dependency has been cleared.";
-  function renderShell(html) {
-    const shell=html.replace(PLACEHOLDER, '<div class="db-release-version" id="deployedVersion" aria-label="Deployed version"><span>' + label + '</span><span>' + aboutLink + '</span></div>');
+  function renderShell(html,navigation=null) {
+    let shell=html.replace(PLACEHOLDER, '<div class="db-release-version" id="deployedVersion" aria-label="Deployed version"><span>' + label + '</span><span>' + aboutLink + '</span></div>');
+    if(shell.includes(MARKER)){const markup=renderNavigation(navigation||{});shell=shell.replace(MARKER,markup);if(markup)shell=shell.replace("</head>",'<script defer src="/preview-assets/navigation.js"></script></head>');}
     if(!shell.includes('id="chatLayout"')&&!shell.includes('class="db-layout local-settings-layout"'))return shell;
     return shell.replace('</body>','<sl-dialog id="aboutDialog" class="db-dialog db-about-dialog" label="About Project Brain"><div class="demo-help-body"><dl><dt>Package version</dt><dd>'+escapeHtml(identity.version??"Unavailable")+'</dd><dt>Source revision</dt><dd><code>'+escapeHtml(identity.revision??"Unavailable (no matching staged release manifest)")+'</code></dd></dl><p>'+licenseSummary+'</p><h3>Licenses</h3>'+licenseNotices()+'</div><sl-button slot="footer" id="closeAboutFooter">Close</sl-button></sl-dialog></body>');
   }

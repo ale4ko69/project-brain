@@ -13,7 +13,7 @@ function createTeamsHttp({db,auth,workspaceIdentity,ownerSubject}){
   try{auth.checkRequest(req);}catch{return send(403,{error:"Local access required"});}
   if(req.method==="GET"&&req.url==="/local-assets/teams.js")return send(200,script,"application/javascript");
   if(req.method==="GET"&&req.url==="/teams"){
-   try{const {identity}=await auth.resume({sessionId:sessionId(req,auth)});if(!auth.status().passwordSetupRequired&&identity?.verified===true&&identity.role==="admin"&&identity.identityProvider==="local-owner"&&identity.email===null&&identity.subject===ownerSubject)return send(200,publicInfo.renderShell(html),"text/html");}catch{}
+   try{const {identity}=await auth.resume({sessionId:sessionId(req,auth)});if(!auth.status().passwordSetupRequired&&identity?.verified===true&&identity.role==="admin"&&identity.identityProvider==="local-owner"&&identity.email===null&&identity.subject===ownerSubject)return send(200,publicInfo.renderShell(html,{kind:"local-owner",route:req.url}),"text/html");}catch{}
    return send(403,"Sign in with the local owner password to view Teams.","text/plain");
   }
   if(req.method!=="POST"||!actions.has(action)){req.resume();return send(405,{error:"Unsupported team operation"});}
