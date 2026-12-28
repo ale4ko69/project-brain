@@ -41,16 +41,10 @@ function deriveDependencies(manifests){
  }
  return {dependencies:all,dependencyCoverage:{extractorVersion:FORMAT,manifestScope:"root-package-json-only",lockEvidence:"not-indexed-by-policy",manifests:manifests.map(m=>m.evidence),...counts,returnedDeclarations:all.length,truncated:counts.totalLocalDeclarations>all.length}};
 }
-function verifyDependencyEvidence(db,binding){
- const meta=table(db,"local_group_dependency_meta"),records=table(db,"local_group_dependency_evidence");if(!meta&&!records)return false;if(meta!==records)throw failure();
- const m=db.prepare("SELECT * FROM local_group_dependency_meta").all();if(m.length!==1||m[0].singleton!==1||m[0].format!==FORMAT||m[0].owner_subject!==binding.ownerSubject||m[0].workspace_identity!==binding.workspaceIdentity||!table(db,"local_project_groups"))throw failure();
- const rows=db.prepare("SELECT * FROM local_group_dependency_evidence LIMIT ?").all(MAX_GROUPS+1);if(rows.length>MAX_GROUPS)throw failure();
- for(const r of rows){
-  if(!match(r.group_id,UUID)||!db.prepare("SELECT 1 FROM local_project_groups WHERE id=? AND version>=?").get(r.group_id,r.group_version)||!Number.isSafeInteger(r.group_version)||r.group_version<1||r.extractor_version!==FORMAT||!match(r.scope_digest,SHA)||!match(r.evidence_digest,SHA)||typeof r.evidence_json!=="string"||Buffer.byteLength(r.evidence_json)>MAX_BYTES||hash(r.evidence_json)!==r.evidence_digest||!Number.isSafeInteger(r.updated_at)||r.updated_at<0)throw failure();
-  // Cached records are never returned as authority. Structurally validate
-  // bounded source/ref/path projections so backup does not treat arbitrary
-  // raw content as a derived evidence record.
-  const parsed=JSON.parse(r.evidence_json),coverage=parsed?.dependencyCoverage,manifests=coverage?.manifests;
+// Shared strict projection validator for cached and immutable history
+// records. It verifies source references but never grants current access.
+function validateDependencyProjection(db,parsed,scope=null){
+  const coverage=parsed?.dependencyCoverage,manifests=coverage?.manifests;
   const exact=(v,k)=>object(v)&&Object.keys(v).sort().join(",")===k;
   function endpoint(v){return exact(v,"contentDigest,packageVersion,path,ref,slug,sourceId")&&match(v.sourceId,UUID)&&match(v.slug,SLUG)&&match(v.ref,REF)&&v.path===v.slug+"/package.json"&&match(v.contentDigest,SHA)&&(v.packageVersion===null||version(v.packageVersion))&&!!db.prepare("SELECT 1 FROM local_source_registry WHERE id=? AND slug=?").get(v.sourceId,v.slug);}
   if(!exact(parsed,"dependencies,dependencyCoverage")||!exact(coverage,"extractorVersion,lockEvidence,manifestScope,manifests,returnedDeclarations,skippedDeclarations,totalLocalDeclarations,truncated,unmatchedDeclarations")||coverage.extractorVersion!==FORMAT||coverage.lockEvidence!=="not-indexed-by-policy"||coverage.manifestScope!=="root-package-json-only"||!Array.isArray(manifests)||manifests.length<2||manifests.length>8||!Array.isArray(parsed.dependencies)||parsed.dependencies.length>MAX_EDGES||coverage.returnedDeclarations!==parsed.dependencies.length||![coverage.skippedDeclarations,coverage.totalLocalDeclarations,coverage.unmatchedDeclarations].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=8*MAX_DECLARATIONS)||typeof coverage.truncated!=="boolean"||coverage.totalLocalDeclarations<coverage.returnedDeclarations||coverage.truncated!==(coverage.totalLocalDeclarations>coverage.returnedDeclarations))throw failure();
@@ -64,6 +58,16 @@ function verifyDependencyEvidence(db,binding){
    const target=d.targets[0],req=range(d.requestedRange),v=version(target.packageVersion),expected=d.targets.length!==1?"ambiguous":!req?"unsupported-range":!v?"target-version-unavailable":compatible(req,v)?"version-compatible":"version-mismatch";
    if(d.status!==expected)throw failure();
   }
+  if(scope&&(!Array.isArray(scope.sources)||scope.sources.length!==manifests.length||manifests.some((m,i)=>!["sourceId","slug","ref"].every(k=>m[k]===scope.sources[i][k]))))throw failure();
+ return parsed;
+}
+function verifyDependencyEvidence(db,binding){
+ const meta=table(db,"local_group_dependency_meta"),records=table(db,"local_group_dependency_evidence");if(!meta&&!records)return false;if(meta!==records)throw failure();
+ const m=db.prepare("SELECT * FROM local_group_dependency_meta").all();if(m.length!==1||m[0].singleton!==1||m[0].format!==FORMAT||m[0].owner_subject!==binding.ownerSubject||m[0].workspace_identity!==binding.workspaceIdentity||!table(db,"local_project_groups"))throw failure();
+ const rows=db.prepare("SELECT * FROM local_group_dependency_evidence LIMIT ?").all(MAX_GROUPS+1);if(rows.length>MAX_GROUPS)throw failure();
+ for(const r of rows){
+  if(!match(r.group_id,UUID)||!db.prepare("SELECT 1 FROM local_project_groups WHERE id=? AND version>=?").get(r.group_id,r.group_version)||!Number.isSafeInteger(r.group_version)||r.group_version<1||r.extractor_version!==FORMAT||!match(r.scope_digest,SHA)||!match(r.evidence_digest,SHA)||typeof r.evidence_json!=="string"||Buffer.byteLength(r.evidence_json)>MAX_BYTES||hash(r.evidence_json)!==r.evidence_digest||!Number.isSafeInteger(r.updated_at)||r.updated_at<0)throw failure();
+  validateDependencyProjection(db,JSON.parse(r.evidence_json));
  }
  return true;
 }
@@ -98,4 +102,4 @@ function createGroupDependencyEvidence(db,{ownerSubject,workspaceIdentity,clock=
  return Object.freeze({prepare});
 }
 function clearRestoredDependencyEvidence(db){if(table(db,"local_group_dependency_evidence"))db.exec("DELETE FROM local_group_dependency_evidence");}
-module.exports={createGroupDependencyEvidence,verifyDependencyEvidence,clearRestoredDependencyEvidence,parseManifest,deriveDependencies,compatible,range,version};
+module.exports={createGroupDependencyEvidence,verifyDependencyEvidence,validateDependencyProjection,clearRestoredDependencyEvidence,parseManifest,deriveDependencies,compatible,range,version};

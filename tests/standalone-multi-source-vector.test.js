@@ -328,3 +328,16 @@ test("group retrieval uses independent primary proof and candidate vector/FTS mo
   assert.equal((await o.post(PREFIX_GROUP+"page",scopedPage)).status,403);assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);if(mode==="lexical-chroma")assert.equal(f.embeds.length,0);await f.close();
  }
 });
+
+test("group retrieval Chat exact replay makes no new vector query and scope revocation withholds completed turn",options,async t=>{
+ const f=await fixture(t,"semantic-bge"),candidate=await index(f,"semantic-bge");await activate(f);await verifyPrimaryVector({configFile:f.configFile,...terminal()});await f.start();
+ const o=client(f.config.origin);await o.login();const GROUP="/local/project-groups/",CHATS=GROUP+"chats/",sources=(await body(await o.post(GROUP+"list"))).sources,primary=sources.find(s=>s.slug==="primary");
+ const g=(await body(await o.post(GROUP+"create",{label:"Group Chat vector fixture",mainSourceId:primary.sourceId,sourceIds:[primary.sourceId,candidate.id]}))).group;
+ const opened=await body(await o.post(CHATS+"open",{groupId:g.id,version:g.version})),base={groupId:g.id,version:g.version,scopeDigest:opened.scope.scopeDigest},chat=(await body(await o.post(CHATS+"create",base))).chat;
+ const query={...base,chatId:chat.id,requestId:randomUUID(),mode:"retrieval",question:"Orchid Cedar"},answer=await body(await o.post(GROUP+"chat",query)),count=f.queries.length;
+ assert(answer.citations.some(c=>c.channels.includes("vector")));assert.deepEqual(await body(await o.post(GROUP+"chat",query)),answer);assert.equal(f.queries.length,count);
+ const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{
+  const pending={...query,requestId:randomUUID()};f.setAfterQuery(()=>db.prepare("UPDATE local_project_groups SET version=version+1 WHERE id=?").run(g.id));const response=await o.post(GROUP+"chat",pending);assert.equal(response.status,403);assert(!JSON.stringify(await response.json()).includes("Orchid"));assert.equal(db.prepare("SELECT count(*) n FROM local_group_chat_turns WHERE chat_id=?").get(chat.id).n,1);
+ }finally{f.setAfterQuery(null);db.close();}
+ assert.equal((await o.post(CHATS+"get",{...base,id:chat.id})).status,403);assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);await f.close();
+});
