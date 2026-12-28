@@ -4,6 +4,10 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ## Hosted demo — 28 December 2026
 
+### Prepared, not deployed
+
+- Hosted Phase 1: opt-in single fixed-pin verification worker for AI Agent Fabric and Project Brain, exact per-source scheduler/status and read-only guest reporting. Existing ready pins are not re-indexed; no automatic remote update, pin advance or model call. Default disabled pending reviewed deployment.
+
 ### Deployed and verified
 
 - Two approved public, individually pinned repositories, AI Agent Fabric and Project Brain, with repository-scoped Chat/history and keyword, graph and semantic retrieval (#140).

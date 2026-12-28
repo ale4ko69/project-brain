@@ -2,7 +2,7 @@
 const {canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history"),{researchWeek}=require("../shared/research-week"),{scanWeekly}=require("./scan-weekly");
 const FABRIC="ai-agent-fabric",BRAIN="project-brain",REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const fail=()=>Error("Hosted Researcher source unavailable");
-function createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts}){
+function createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts,fixedWorker=null,manualVerificationEnabled=false}){
  if(typeof sourceCounts!=="function"||!knowledge?.checkpoint||!db)throw fail();
  return async function read(slug,ref,weekStart){
   researchWeek(weekStart);if(![FABRIC,BRAIN].includes(slug)||!REF.test(ref??""))throw fail();
@@ -12,8 +12,8 @@ function createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts})
   if(!Array.isArray(files)||files.length<1||files.length>1000||new Set(files).size!==files.length||files.some(p=>typeof p!=="string"||p.length>512||canonicalSourcePath(p)!==slug||containsCredential(p)))throw fail();
   const counts=await sourceCounts(slug,ref);if(!current()||counts?.indexedFiles!==files.length||!["graphNodes","graphEdges","vectorCount"].every(k=>counts[k]===null||Number.isSafeInteger(counts[k])&&counts[k]>=0))throw fail();
   const week=slug===FABRIC?scanWeekly(db,{slug,ref,weekStart}):{weekStart,mode:"staged-read-only",available:false,counts:null};
-  if(!current())throw fail();
-  return {source:{slug,ref,label:slug===FABRIC?"AI Agent Fabric":"Project Brain"},index:{state:"ready",files:files.length,graphNodes:counts.graphNodes,graphEdges:counts.graphEdges,vectorChunks:counts.vectorCount},files:[...files],researcher:{browserExecution:false,schedulingEnabled:false,scannerMode:slug===FABRIC?"manual-pinned":"staged-read-only",reason:slug===FABRIC?"Existing Fabric scanner and operator-only Researcher; browser model execution and scheduling are not enabled.":"Verified staged index; Researcher execution and scan-cycle history are not configured for this repository."},week};
+  if(!current())throw fail();const scheduler=fixedWorker?.status(slug,ref)??null,verificationWeek=fixedWorker?.weekly(slug,ref,weekStart)??null;
+  return {source:{slug,ref,label:slug===FABRIC?"AI Agent Fabric":"Project Brain"},index:{state:"ready",files:files.length,graphNodes:counts.graphNodes,graphEdges:counts.graphEdges,vectorChunks:counts.vectorCount},files:[...files],scheduler,verificationWeek,researcher:{browserExecution:false,schedulingEnabled:Boolean(scheduler?.enabled),manualVerificationEnabled:Boolean(scheduler?.enabled&&manualVerificationEnabled),scannerMode:scheduler?"fixed-pin-verification":slug===FABRIC?"manual-pinned":"staged-read-only",reason:scheduler?"Shared fixed-pin scheduler verifies the existing approved publication. Unchanged means zero index or vector writes; no model execution or automatic commit advancement.":slug===FABRIC?"Existing Fabric scanner and operator-only Researcher; browser model execution and scheduling are not enabled.":"Verified staged index; Researcher execution and scan-cycle history are not configured for this repository."},week};
  };
 }
 module.exports={createHostedResearchSourceReader};
