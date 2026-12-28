@@ -39,6 +39,7 @@
 !/ui/assets/ui-navigation.js
 !/runtime/navigation.js
 !/tests/shared-navigation.test.js
+!/ui/assets/ui-group-chat.js
 !/ui/assets/ui-chat.js
 !/ui/assets/ui-components.js
 !/ui/assets/ui-preview.css
