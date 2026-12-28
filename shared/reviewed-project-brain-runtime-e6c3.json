@@ -1,0 +1,115 @@
+{
+  "format": "project-brain-reviewed-public-runtime-v1",
+  "slug": "project-brain",
+  "origin": "https://github.com/ale4ko69/project-brain.git",
+  "ref": "e6c3011ee4e6b769d3a705350a99e98cc509b88f",
+  "allow": [
+    {
+      "path": "runtime/README.md",
+      "oid": "c50028f9f6a68366990eaa2dc99ad2862cc1ef94",
+      "sha256": "3b16054bbe6e499f45421714655c7d411bbf351d74b245caa0f0cdfcc9861155",
+      "bytes": 13055
+    },
+    {
+      "path": "runtime/ai-provider.js",
+      "oid": "d4808c31bf061fd5fefb4b84f86cb12b7e7f7c0d",
+      "sha256": "e3ddf8aad7f3c4e3f945f0a420c8e9d3e94bc36a6d783341b7a3a0c98c2b0741",
+      "bytes": 13013
+    },
+    {
+      "path": "runtime/bge-worker.mjs",
+      "oid": "d41b04003ace686513793cf4d90fabf21f05a5d1",
+      "sha256": "be2d410e2b6155d8fb423e7b1645a95b0eb200c410405862c562d2efbfa84146",
+      "bytes": 4358
+    },
+    {
+      "path": "runtime/chat-import.js",
+      "oid": "67f6f24c50c8c832760978e76edfd95a8fd7311d",
+      "sha256": "ec531241ce0e92736da518919b09109e7ba73e1b97a58f1c0d2d8a1496e2d1f9",
+      "bytes": 2916
+    },
+    {
+      "path": "runtime/fts.js",
+      "oid": "bbfc523f352120f983e4d75bdb12b883568565f9",
+      "sha256": "4e3dc95961bff3bb227eddc48a373bd11a676f5174f6f20b4e89079a5f4ece3e",
+      "bytes": 1580
+    },
+    {
+      "path": "runtime/graph-js-ast.js",
+      "oid": "3f0118305be9ca82f28ee49a967470ebcda171ca",
+      "sha256": "5694e1ca4004981b13335bf6625006b416b66c9dc783a58d54593a8eeb7995c0",
+      "bytes": 5770
+    },
+    {
+      "path": "runtime/graph-search.js",
+      "oid": "a5a96229dac0cd78e7277ad009d50c0e38090460",
+      "sha256": "d0caeb04873c557a023e45df7e7c8d8509492bbc6e9fbd1a35c6363370c88391",
+      "bytes": 31651
+    },
+    {
+      "path": "runtime/graph-symbols.py",
+      "oid": "3a2643511409d77fbce03e9d7c6649290ec9c8c9",
+      "sha256": "7c3f13c07402852d99c72dc60d312b8f4bef1e095eda8e9949e37fc8a4421554",
+      "bytes": 9019
+    },
+    {
+      "path": "runtime/history.js",
+      "oid": "98b73be3664b15fa6ba4172e45eefa5a423c833b",
+      "sha256": "c63015910529d36cd838d7e79cb4bf4004a8ffa06266dc49ef47594fce4a8ceb",
+      "bytes": 17996
+    },
+    {
+      "path": "runtime/http-handler.js",
+      "oid": "bc1f639690d13f939e3d0bf2574692050d0cd131",
+      "sha256": "9cae9b38fbfec2419d6e55bb61ba7b54112cc0a83cebc8d25885e2158e9fd802",
+      "bytes": 18425
+    },
+    {
+      "path": "runtime/instructions-policy.js",
+      "oid": "0597ea0bc280515eac7560daf7e23d3d21448b78",
+      "sha256": "d17a491f9da2533a78fe88e7e5edd4eddcd1df2dbeeb92ce976909998ce9cf14",
+      "bytes": 749
+    },
+    {
+      "path": "runtime/knowledge.js",
+      "oid": "8d645d85b1acf4e2255f5bae8235f89bae849aed",
+      "sha256": "039397e07fa642deaeff2f3debc01efeabb5515b100cc2921d7ec9dd706e391d",
+      "bytes": 14517
+    },
+    {
+      "path": "runtime/profiles.js",
+      "oid": "1a0aed477443ce416da3a207f7f2c7e53182d508",
+      "sha256": "82e43d68c84da01c439de36bcb7d43a3f0c6ba5bcab35a7a40062e60228c334a",
+      "bytes": 3274
+    },
+    {
+      "path": "runtime/public-info.js",
+      "oid": "5925ad29d62feb489dc4eda58bae3c535e5616ce",
+      "sha256": "44b9ce008647c56ee03c29ffcfa662424f7c80067a34a460548b3ccc9b69385b",
+      "bytes": 6196
+    },
+    {
+      "path": "runtime/semantic.js",
+      "oid": "33fd2df44371eaf46feb30c587834999cbdabb0d",
+      "sha256": "5fb9f7b3f1cb0c756f29bcac7f13bd78a292481f81459d2ea68b79862a0d803c",
+      "bytes": 4969
+    },
+    {
+      "path": "runtime/stream-protocol.js",
+      "oid": "86b2a025c42fa8c576b27177a9731fdf25f4ac94",
+      "sha256": "e47a4868afbda2a1c0a6957bd02f543eaf2a9723abe6f368c0b51cd801496ff6",
+      "bytes": 4251
+    },
+    {
+      "path": "runtime/vector.js",
+      "oid": "4b26d20b173bc8505c270ac73ac0fe6ff3b3afc9",
+      "sha256": "26350589719686fa339a5fc2b2815c152c36395150b15e00516f135fb918b1d4",
+      "bytes": 21761
+    }
+  ],
+  "combinedManifest": "6498f5da41603575053107104f7fa357d1ab86e51916e4feda1e06b95736571c",
+  "files": 202,
+  "bytes": 2100565,
+  "bodyChunks": 2203,
+  "headerChunks": 2235
+}

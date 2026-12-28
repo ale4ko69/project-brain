@@ -177,6 +177,25 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   await verifyProof(slug,ref,proof);
   return rows.sort((a,b)=>a.id.localeCompare(b.id));
  }
+ async function importSnapshot(slug,ref,pages,oldProof,rows){
+  if(!strictLocal||!fullRef(ref)||oldProof?.namespace===namespace||oldProof?.slug!==slug||oldProof?.ref!==ref||oldProof?.mode!==localMode||oldProof?.model!==localModel||oldProof?.dimensions!==localDimensions||oldProof?.bodyContract!==(strictSemantic?bodyContract:null)||oldProof?.artifactDigest!==(strictSemantic?artifactDigest:null))throw Error("Verified distinct namespace vector import required");
+  const {chunks,snapshotDigest}=chunksFor(slug,ref,pages),expected=new Map(chunks.map(p=>[vectorId(p),p]));
+  if(snapshotDigest!==oldProof.snapshotDigest||!Array.isArray(rows)||rows.length!==chunks.length||rows.length!==oldProof.count)throw Error("Vector import snapshot mismatch");
+  for(const r of rows){const p=expected.get(r?.id),v=r?.vector;if(!p||r.path!==p.path||r.chunk!==p.chunk||r.chunkHash!==hash(p.content)||!Array.isArray(v)||v.length!==localDimensions||v.some(x=>typeof x!=="number"||!Number.isFinite(x)||Math.fround(x)!==x)||r.vectorDigest!==vectorDigest(v)||strictSemantic&&!validVector(v)||!strictSemantic&&vectorDigest(v)!==vectorDigest(lexicalVector(p.content)))throw Error("Vector import row integrity mismatch");expected.delete(r.id);}
+  if(expected.size||await collection(slug,ref))throw Error("Fresh isolated vector collection required; no overwrite");
+  const delta={reusedCount:chunks.length,embeddedCount:0},col=await call("POST",prefix,{name:name(slug,ref),metadata:contract(slug,ref,chunks.length,snapshotDigest,"building",delta),get_or_create:false});
+  if(!validCollection(col,slug,ref,chunks.length,snapshotDigest,"building")||await call("GET",location(col)+"/count")!==0)throw Error("Fresh vector import collection mismatch");
+  for(let i=0;i<rows.length;i+=16){const batch=rows.slice(i,i+16);await call("POST",location(col)+"/upsert",{ids:batch.map(r=>r.id),embeddings:batch.map(r=>r.vector),metadatas:batch.map(r=>({path:r.path,ref,chunk:r.chunk,...(strictSemantic?{chunkHash:r.chunkHash,vectorDigest:r.vectorDigest}:{})}))});}
+  const candidate=await collection(slug,ref);if(candidate?.id!==col.id)throw Error("Vector import identity changed");
+  await readVerifiedChunks(candidate,slug,ref,chunks,snapshotDigest,"building");
+  await call("PUT",location(candidate),{new_metadata:contract(slug,ref,chunks.length,snapshotDigest,"complete",delta)});
+  const proof=await verifySnapshot(slug,ref,pages);
+  if(proof.collectionIdentityHash===oldProof.collectionIdentityHash)throw Error("Restored collection identity reused");
+  // Exact exported numeric row digests, not merely a valid semantic norm.
+  const actual=await exportSnapshot(slug,ref,pages,proof),expectedRows=rows.slice().sort((a,b)=>a.id.localeCompare(b.id));
+  if(JSON.stringify(actual)!==JSON.stringify(expectedRows))throw Error("Restored vector bytes differ from verified backup");
+  return proof;
+ }
  async function search(slug,question,expectedRef,{signal=null,proof=null}={}){
   if(strictLocal&&!fullRef(expectedRef))throw Error("Explicit current local vector source revision required");
   const col=await collection(slug,expectedRef,signal);if(!col||expectedRef&&col.metadata?.ref!==expectedRef||strictLocal&&!validCollection(col,slug,expectedRef)||proof!==null&&!matchesProof(col,slug,expectedRef,proof))throw Error("Chroma collection unavailable or ref mismatch");
@@ -194,6 +213,6 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(!Number.isSafeInteger(count)||count<0||strictLocal&&!validCollection(col,slug,expectedRef,count))throw Error("Chroma invalid count");
   return {status:"ready",count,ref:expectedRef,mode:col.metadata.mode||null,...(strictSemantic?{indexChanges:{embedded:col.metadata.embeddedCount,reused:col.metadata.reusedCount}}:{})};
  }
- return {replace,search,describe,verifySnapshot,verifyProof,exportSnapshot,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)",versionedSnapshot:strictLocal,bodyOnlySemantic:strictSemantic};
+ return {replace,search,describe,verifySnapshot,verifyProof,exportSnapshot,importSnapshot,mode:embedding?embedding.mode:"lexical-hash (not semantic AI)",versionedSnapshot:strictLocal,bodyOnlySemantic:strictSemantic};
 }
 module.exports={createPrivateChroma,assertVectorBudget};

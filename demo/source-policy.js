@@ -28,6 +28,6 @@ function createSourcePolicy(db,{getAdminSubject,clock=Date.now}={}){
  if(member&&!admitted({verified:true,clientId:"ai-brain",role:"demo",subject}))throw Error("Only currently admitted verified member may be assigned");
  db.exec("BEGIN IMMEDIATE");try{if(member)db.prepare("INSERT OR IGNORE INTO demo_source_team_members VALUES(?,?)").run(teamId,subject);else db.prepare("DELETE FROM demo_source_team_members WHERE team_id=? AND subject=?").run(teamId,subject);db.prepare("UPDATE demo_source_acl SET version=version+1,changed_at=? WHERE team_id=?").run(clock(),teamId);db.exec("COMMIT");}catch(e){db.exec("ROLLBACK");throw e;}return listTeams(identity);}
  function ownMembership(identity){if(!admitted(identity))throw Error("Verified admission required");const sources=[];if(proof(identity,fabric)!=null){const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type=? AND name=?").get("table","demo_source_registry");const label=exists?db.prepare("SELECT label FROM demo_source_registry WHERE slug=?").get(fabric)?.label:null;sources.push({label:label||"AI Agent Fabric"});}return {teams:db.prepare("SELECT t.id,t.label FROM demo_source_teams t JOIN demo_source_team_members m ON m.team_id=t.id WHERE m.subject=? ORDER BY t.id").all(identity.subject),sources,fabricAvailable:sources.length>0};}
- return {record,proof,change,listTeams,saveTeam,membership,ownMembership};
+ return {record,proof,admitted,change,listTeams,saveTeam,membership,ownMembership};
 }
 module.exports={createSourcePolicy};

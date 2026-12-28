@@ -3,7 +3,7 @@
 // approved SQLite snapshot. Python declarations are parsed, never executed.
 // JS/TS declarations are conservative syntax matches, not a full call graph.
 const path=require("node:path"),{spawnSync}=require("node:child_process"),{createHash}=require("node:crypto");
-const {canonicalSourcePath}=require("../shared/source-access-policy");
+const {canonicalSourcePath}=require("../shared/source-access-policy"),jsAst=require("./graph-js-ast");
 const MAX_FILES=1000,MAX_BYTES=8*1024*1024,MAX_ENTRIES=24000;
 const STOP=new Set("a an and are as at be by can could do does for from had has have how in is it of on or should that the their this to was were what when where which who why will with would you your about explain describe show tell does work works function file code source module project system please difference into uses using and also как что почему для это где какие какой какова ли где работает этого между".split(" "));
 function words(v){return String(v||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").split(/[^\p{L}\p{N}]+/u).map(x=>x.toLowerCase()).filter(x=>x.length>=2&&x.length<=80);}
@@ -107,22 +107,23 @@ function validDescriptor(value,kind,body){
  return value.imports.length<=300&&value.imports.every(x=>x&&typeof x.module==="string"&&Number.isSafeInteger(x.level)&&x.level>=0&&validLine(x.line))&&Array.isArray(value.exports)&&value.exports.length<=300&&value.exports.every(validExport)&&Array.isArray(value.relations)&&value.relations.length<=600&&value.relations.every(x=>x&&["python-static-call","python-static-inheritance"].includes(x.kind)&&validName(x.sourceSymbol)&&validLine(x.sourceLine)&&validLine(x.line)&&Number.isSafeInteger(x.column)&&x.column>=0&&validTarget(x.target))&&coverage&&["calls","inheritance","dynamic","unresolved"].every(k=>Number.isSafeInteger(coverage[k])&&coverage[k]>=0)&&coverage.calls+coverage.inheritance===coverage.dynamic+coverage.unresolved+value.relations.length;
 }
 function createLocalGraphParseCache(db){
+ const astEnabled=process.env.PROJECT_BRAIN_JS_AST_ENABLED==="true";
  db.exec("CREATE TABLE IF NOT EXISTS local_graph_parse_cache(slug TEXT NOT NULL,parser TEXT NOT NULL,body_hash TEXT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,PRIMARY KEY(slug,parser,body_hash)); CREATE TABLE IF NOT EXISTS local_graph_parse_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,parsed INTEGER NOT NULL,reused INTEGER NOT NULL,skipped INTEGER NOT NULL)");
  function prepare(slug,ref,files){
   if(!db.isTransaction)throw Error("Local graph cache requires publication transaction");
   const rows=files.map(f=>({path:f.relativePath,body:f.content})),kind=r=>r.path.endsWith(".py")?"py":/\.[cm]?ts$/.test(r.path)?"ts":/\.[cm]?[jt]sx?$/.test(r.path)?"js":null;
   const pyVersion=rows.some(r=>kind(r)==="py")?pythonVersion():null;
   const versions={js:parserVersion+":js",ts:"graph-ts-declarations-v1",py:"graph-descriptors-v2:py:"+pyVersion};
-  const groups=new Map(),byPath=new Map(),currentKeys=new Set();
+  const groups=new Map(),byPath=new Map(),currentKeys=new Set(),astParser=astEnabled?jsAst.getParser():null;
   for(const r of rows){
    const k=kind(r);if(!k)continue;
-   const parser=versions[k],bodyHash=digest(r.body),key=parser+"|"+bodyHash;
+   const parser=versions[k]+(astParser&&k!=="py"?":babel-"+jsAst.VERSION+":v1:"+jsAst.mode(r.path):""),bodyHash=digest(r.body),key=parser+"|"+bodyHash;
    if(!groups.has(key))groups.set(key,{...r,k,parser,bodyHash,paths:[]});groups.get(key).paths.push(r.path);
   }
   const lookup=db.prepare("SELECT payload,payload_hash FROM local_graph_parse_cache WHERE slug=? AND parser=? AND body_hash=?"),put=db.prepare("INSERT INTO local_graph_parse_cache VALUES(?,?,?,?,?) ON CONFLICT(slug,parser,body_hash) DO UPDATE SET payload=excluded.payload,payload_hash=excluded.payload_hash");
   let parsed=0,reused=0,skipped=0;const missingPy=[];
   function accept(g,value,fromCache){
-   if(!validDescriptor(value,g.k,g.body))throw Error("Invalid graph parser descriptors");
+   if(!validDescriptor(value,g.k,g.body)||astParser&&g.k!=="py"&&!jsAst.valid(value.ast,g.body.split("\n").length))throw Error("Invalid graph parser descriptors");
    for(const name of g.paths)byPath.set(slug+"/"+name,value);
    if(fromCache){reused+=g.paths.length;currentKeys.add(g.parser+"|"+g.bodyHash);return;}
    parsed++;reused+=g.paths.length-1;
@@ -133,9 +134,9 @@ function createLocalGraphParseCache(db){
   }
   for(const g of groups.values()){
    const row=lookup.get(slug,g.parser,g.bodyHash);let cached=null;
-   if(row&&digest(row.payload)===row.payload_hash)try{const value=JSON.parse(row.payload);if(value.parsed&&validDescriptor(value,g.k,g.body))cached=value;}catch{}
+   if(row&&digest(row.payload)===row.payload_hash)try{const value=JSON.parse(row.payload);if(value.parsed&&validDescriptor(value,g.k,g.body)&&(!astParser||g.k==="py"||jsAst.valid(value.ast,g.body.split("\n").length)&&value.ast.parsed))cached=value;}catch{}
    if(cached){accept(g,cached,true);continue;}
-   if(g.k==="py")missingPy.push(g);else accept(g,{parsed:true,symbols:jsSymbols(g.body),imports:jsImports(g.body),...(g.k==="ts"?{ts:tsDeclarations(g.body)}:{})},false);
+   if(g.k==="py")missingPy.push(g);else accept(g,{parsed:true,symbols:jsSymbols(g.body),imports:jsImports(g.body),...(g.k==="ts"?{ts:tsDeclarations(g.body)}:{}),...(astParser?{ast:jsAst.extract(astParser,g.body,jsAst.mode(g.path))}:{})},false);
   }
   const py=parsePython(missingPy,{relations:true});
   for(const g of missingPy){const value=py.get(g.path);if(!value)throw Error("Python parser output missing");accept(g,{parsed:value.parsed,symbols:value.symbols,imports:value.imports,exports:value.exports,relations:value.relations,relationCoverage:value.relationCoverage},false);}
@@ -147,7 +148,7 @@ function createLocalGraphParseCache(db){
   const edges=resolveJsImports(rows,r=>byPath.get(slug+"/"+r.path)&&["js","ts"].includes(kind(r))?byPath.get(slug+"/"+r.path).imports:[]).map(e=>({source:slug+"/"+e.source,target:slug+"/"+e.target}));
   return {descriptors:byPath,edges};
  }
- return {prepare,status:(slug,ref)=>db.prepare("SELECT parsed,reused,skipped FROM local_graph_parse_stats WHERE slug=? AND ref=?").get(slug,ref)||null};
+ return {prepare,astEnabled,status:(slug,ref)=>db.prepare("SELECT parsed,reused,skipped FROM local_graph_parse_stats WHERE slug=? AND ref=?").get(slug,ref)||null};
 }
 function relativeModule(row,module,level,allPaths){
  const tail=module.replace(/\./g,"/");
@@ -188,17 +189,40 @@ function resolveTsRelations(ready,descriptors){
  }
  return {edges,coverage};
 }
+function resolveJsAstRelations(ready,descriptors,paths){
+ const edges=[],coverage={parsed:0,skipped:0,observed:0,dynamic:0,unresolved:0,resolved:0};let enabled=false;
+ for(const r of ready){
+  if(!/\.[cm]?[jt]sx?$/.test(r.path))continue;
+  const a=descriptors.get(r.path)?.ast;if(!a)continue;enabled=true;
+  if(!a.parsed){coverage.skipped++;continue;}
+  coverage.parsed++;for(const k of ["observed","dynamic","unresolved"])coverage[k]+=a[k];
+  for(const rel of a.calls){
+   let target=r.path,targetLine=rel.target.line;
+   if(rel.target.module){
+    const base=path.posix.normalize(path.posix.join(path.posix.dirname(r.path),rel.target.module));
+    const candidates=[base,...[".js",".mjs",".cjs",".ts",".mts",".cts",".tsx",".jsx","/index.js","/index.ts"].map(e=>base+e)].filter(p=>paths.has(p)&&canonicalSourcePath(p)===canonicalSourcePath(r.path));
+    if(candidates.length!==1){coverage.unresolved++;continue;}
+    target=candidates[0];const found=descriptors.get(target)?.ast?.exports.filter(x=>x.name===rel.target.name);if(found?.length!==1){coverage.unresolved++;continue;}targetLine=found[0].line;
+   }
+   edges.push({source:r.path,sourceSymbol:rel.sourceSymbol,sourceLine:rel.sourceLine,line:rel.line,column:rel.column,target,targetSymbol:rel.target.name,targetLine,kind:"js-static-named-call"});coverage.resolved++;
+   if(edges.length>MAX_ENTRIES)throw Error("Local JS AST relation limit");
+  }
+ }
+ return {enabled,edges,coverage};
+}
 function createGraphSearch(db,{localRelations=false}={}){
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS demo_graph_search USING fts5(slug UNINDEXED,ref UNINDEXED,file_path UNINDEXED,name,kind UNINDEXED,signature,terms,line UNINDEXED,end_line UNINDEXED); CREATE TABLE IF NOT EXISTS demo_graph_search_state(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,entries INTEGER NOT NULL,python_parsed INTEGER NOT NULL,python_skipped INTEGER NOT NULL,files INTEGER NOT NULL,version INTEGER NOT NULL CHECK(version=1)); CREATE TABLE IF NOT EXISTS demo_graph_search_edges(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,target,kind));");
  if(localRelations)db.exec("CREATE TABLE IF NOT EXISTS local_graph_symbol_relations(slug TEXT NOT NULL,ref TEXT NOT NULL,source TEXT NOT NULL,source_symbol TEXT NOT NULL,source_line INTEGER NOT NULL,line INTEGER NOT NULL,column_no INTEGER NOT NULL,target TEXT NOT NULL,target_symbol TEXT NOT NULL,target_line INTEGER NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(slug,ref,source,source_symbol,source_line,line,column_no,target,target_symbol,target_line,kind)); CREATE TABLE IF NOT EXISTS local_graph_symbol_relation_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,calls INTEGER NOT NULL,inheritance INTEGER NOT NULL,dynamic INTEGER NOT NULL,unresolved INTEGER NOT NULL,resolved INTEGER NOT NULL)");
  if(localRelations)db.exec("CREATE TABLE IF NOT EXISTS local_graph_ts_relation_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,eligible INTEGER NOT NULL,skipped INTEGER NOT NULL,observed INTEGER NOT NULL,unresolved INTEGER NOT NULL,resolved INTEGER NOT NULL)");
+ if(localRelations)db.exec("CREATE TABLE IF NOT EXISTS local_graph_js_ast_stats(slug TEXT PRIMARY KEY,ref TEXT NOT NULL,parsed INTEGER NOT NULL,skipped INTEGER NOT NULL,observed INTEGER NOT NULL,dynamic INTEGER NOT NULL,unresolved INTEGER NOT NULL,resolved INTEGER NOT NULL)");
+ function jsAstCoverage(slug,ref){return localRelations?db.prepare("SELECT parsed,skipped,observed,dynamic,unresolved,resolved FROM local_graph_js_ast_stats WHERE slug=? AND ref=?").get(slug,ref)||null:null;}
  function tsCoverage(slug,ref){return localRelations?db.prepare("SELECT eligible,skipped,observed,unresolved,resolved FROM local_graph_ts_relation_stats WHERE slug=? AND ref=?").get(slug,ref)||null:null;}
  function relationCoverage(slug,ref){return localRelations?db.prepare("SELECT calls,inheritance,dynamic,unresolved,resolved FROM local_graph_symbol_relation_stats WHERE slug=? AND ref=?").get(slug,ref)||null:null;}
  function ensure(slug,ref,scope,{transactionManaged=false,materialize=null,localDescriptors=null}={}){
   if(typeof transactionManaged!=="boolean"||transactionManaged&&db.isTransaction!==true||materialize!==null&&typeof materialize!=="function")throw Error("Explicit caller transaction required");
   const prior=db.prepare("SELECT * FROM demo_graph_search_state WHERE slug=?").get(slug);
   if(prior?.ref===ref&&prior.version===1&&prior.entries===db.prepare("SELECT count(*) n FROM demo_graph_search WHERE slug=? AND ref=?").get(slug,ref).n){
-   if(!localRelations||relationCoverage(slug,ref)&&(!localDescriptors||tsCoverage(slug,ref)))return prior;
+   if(!localRelations||relationCoverage(slug,ref)&&(!localDescriptors||tsCoverage(slug,ref)&&(![...localDescriptors.values()].some(d=>d.ast)||jsAstCoverage(slug,ref))))return prior;
   }
   if(localRelations&&!localDescriptors)throw Error("Local graph requires approved publication");
   const rows=db.prepare("SELECT w.path,w.title,w.content,w.teams FROM demo_graph_nodes n JOIN wiki_search w ON w.path=n.file_path WHERE n.slug=? ORDER BY w.path LIMIT ?").all(slug,MAX_FILES+1);
@@ -217,7 +241,7 @@ function createGraphSearch(db,{localRelations=false}={}){
    for(const item of symbols){if(typeof item.name!=="string"||!item.name||item.name.length>180||!Number.isSafeInteger(item.line)||item.line<1||item.line>lines.length)continue;
     const signature=lines[item.line-1].trim().slice(0,240);records.push({file:r.path,name:item.name,kind:item.kind,signature,terms:words(item.name+" "+r.path).join(" "),line:item.line,end:Number.isSafeInteger(item.end)?Math.min(lines.length,item.end):item.line});if(records.length>MAX_ENTRIES)throw Error("Graph entry limit");}
   }
-  const staticRelations=localRelations?resolvePythonRelations(ready,localDescriptors,paths):null,tsRelations=localRelations?resolveTsRelations(ready,localDescriptors):null;
+  const staticRelations=localRelations?resolvePythonRelations(ready,localDescriptors,paths):null,tsRelations=localRelations?resolveTsRelations(ready,localDescriptors):null,astRelations=localRelations?resolveJsAstRelations(ready,localDescriptors,paths):null;
   // Existing verified JS relative-import edges retained; no inferred JS calls.
   for(const e of db.prepare("SELECT source,target FROM demo_graph_edges WHERE slug=? LIMIT 5000").all(slug))if(paths.has(e.source)&&paths.has(e.target))edges.push({...e,kind:"relative-js-import"});
   if(!transactionManaged)db.exec("BEGIN IMMEDIATE");try{
@@ -228,7 +252,9 @@ function createGraphSearch(db,{localRelations=false}={}){
    if(staticRelations){
     db.prepare("DELETE FROM local_graph_symbol_relations WHERE slug=?").run(slug);
     const addRel=db.prepare("INSERT OR IGNORE INTO local_graph_symbol_relations VALUES(?,?,?,?,?,?,?,?,?,?,?)");
-    for(const r of [...staticRelations.edges,...tsRelations.edges])addRel.run(slug,ref,r.source,r.sourceSymbol,r.sourceLine,r.line,r.column,r.target,r.targetSymbol,r.targetLine,r.kind);
+    for(const r of [...staticRelations.edges,...tsRelations.edges,...astRelations.edges])addRel.run(slug,ref,r.source,r.sourceSymbol,r.sourceLine,r.line,r.column,r.target,r.targetSymbol,r.targetLine,r.kind);
+    db.prepare("DELETE FROM local_graph_js_ast_stats WHERE slug=?").run(slug);
+    if(astRelations.enabled){const a=astRelations.coverage;db.prepare("INSERT INTO local_graph_js_ast_stats VALUES(?,?,?,?,?,?,?,?)").run(slug,ref,a.parsed,a.skipped,a.observed,a.dynamic,a.unresolved,a.resolved);}
     const t=tsRelations.coverage;
     db.prepare("INSERT INTO local_graph_ts_relation_stats VALUES(?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET ref=excluded.ref,eligible=excluded.eligible,skipped=excluded.skipped,observed=excluded.observed,unresolved=excluded.unresolved,resolved=excluded.resolved").run(slug,ref,t.eligible,t.skipped,t.observed,t.unresolved,t.resolved);
     const c=staticRelations.coverage;
@@ -264,7 +290,7 @@ function createGraphSearch(db,{localRelations=false}={}){
   }
   return out;
  }
- return {search,edgesForPaths,symbolRelationsForPaths,relationCoverage,tsCoverage,reconcile:ensure};
+ return {search,edgesForPaths,symbolRelationsForPaths,relationCoverage,tsCoverage,jsAstCoverage,reconcile:ensure};
 }
 function excerpt(row,ref,match,max=2000){const text=body(row,ref);if(text===null)return null;if(!match?.line)return row.content.slice(0,max);
  const lines=text.split("\n"),start=Math.max(0,match.line-4),end=Math.min(lines.length,Math.max(match.line+12,match.endLine||0),start+26);const prefix="Source ref: "+ref+"\nMatched source line "+match.line+" (bounded excerpt)\n\n";return prefix+lines.slice(start,end).join("\n").slice(0,max-prefix.length);}
