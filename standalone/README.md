@@ -515,3 +515,16 @@ The prior indexed source and immutable vector proof are verified before new writ
 Open Teams from the local menu. Only the durable password-authenticated owner can view or explicitly create, rename or archive private team metadata. Labels are unique, bounded and case-insensitive; archived names remain reserved. Stable team UUIDs and optimistic versions survive restart and verified backup/restore, and the private metadata is bound to the same workspace and owner. No team membership, user admission, source permissions, additional accounts or email notifications are created by these operations. The page states this limitation explicitly. Profile job specialization remains a personal preference only. The independent multi-user authentication and enforceable source ACL stage remains outstanding.
 
 Run `node --test tests/standalone-teams.test.js` for synthetic real HTTP permission checks, create/rename/archive, stale mutation denial, source access unchanged, persisted metadata, tampered owner binding refusal, verified backup/restore and actual OTP-session denial.
+
+### Verified primary vector backup export (restore not yet supported)
+
+Stop your private Linux/Node24 workspace. Bind and verify its current primary vector snapshot first. Use a new private destination outside every source/runtime or Git checkout, on trusted encrypted storage.
+
+```sh
+npm run backup:primary-vector -- /absolute/private/runtime/config.json /absolute/private/new-backup
+npm run verify:primary-vector-backup -- /absolute/private/new-backup
+```
+
+Approve `BACKUP VECTOR` explicitly. The normal private SQLite/config/owner/workspace backup and a versioned `primary-vectors.json` member are copied, checked independently, and bound by the new v2 manifest. The vector bundle contains only exact source UUID/slug/revision, immutable collection/model/artifact proof, source-relative IDs/paths/chunk hashes, numeric float32 vectors and row digests. It contains no raw document text, absolute source path, credential or loopback endpoint. The **whole backup is still sensitive**: the existing private config/SQLite members contain source descriptors, owner password hash, indexed evidence and history. No encryption or signature is supplied. Checksums detect corruption, not a malicious rewrite of the entire bundle and manifest.
+
+Only the current proof-bound primary collection is exported, with a 32 MiB vector member limit and existing chunk/dimension bounds. Verification reads exact source-derived indexed rows, independently checks collection identity, vector bytes/digests, and copied SQLite binding. It never creates, deletes or re-embeds a collection. A candidate with verified FTS-only index can be included in SQLite; additional semantic/lexical or unverified candidate index proofs are refused, as are pending journals or invalid source bindings. Old revisions/orphan collections are not exported. The offline verification command independently checks exact bundle members, checksums, indexed source chunks and stored proof without accessing Chroma. **Vector restore is not yet implemented**; the existing `restore:local` deliberately refuses this v2 backup. Do not treat an export as a completed recovery rehearsal.

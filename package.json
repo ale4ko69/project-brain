@@ -20,6 +20,8 @@
     "recover:git": "node standalone/index.js recover-git",
     "recover:local": "node standalone/index.js recover",
     "backup:local": "node standalone/workspace-backup.js backup",
+    "backup:primary-vector": "node standalone/workspace-backup.js backup-primary-vector",
+    "verify:primary-vector-backup": "node standalone/workspace-backup.js verify-primary-vector",
     "restore:local": "node standalone/workspace-backup.js restore",
     "sources:list": "node standalone/source-registry.js list",
     "sources:add": "node standalone/source-registry.js add",
