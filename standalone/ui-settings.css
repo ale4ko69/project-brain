@@ -14,3 +14,55 @@
 .local-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .local-settings-content .form-hint{min-height:1.4em}
 @media(max-width:720px){.local-settings-layout{display:block;height:auto;min-height:100dvh;overflow:visible}.local-settings-layout .db-sidebar{padding:10px 14px}.local-settings-layout .db-brand-row{padding:0 0 10px}.local-settings-layout .db-nav{display:flex;flex-direction:row;flex-wrap:wrap}.local-settings-layout .db-nav-label{display:none}.local-settings-main{overflow:visible}.local-settings-content{padding:12px}.local-settings-content .settings-form-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Local routes use the same components as the desktop, with a full-width
+   content column, readable labels and wrapping data on narrow screens. */
+@media (max-width:760px) {
+ .local-settings-layout { display:block; height:auto; min-height:100dvh; overflow:visible; }
+ .local-settings-layout .db-sidebar { min-width:0; padding:10px 12px; overflow:visible; }
+ .local-settings-layout .db-brand-row { padding:0 0 8px; }
+ .local-settings-layout .db-brand-text { display:block; min-width:0; }
+ .local-settings-layout .db-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+ .local-settings-layout .db-nav-label { display:none; }
+ .local-settings-layout .db-nav-item { min-width:0; min-height:44px; padding:8px; overflow-wrap:anywhere; font-size:13px; line-height:1.3; }
+ .local-settings-main { min-width:0; width:100%; max-width:100%; overflow:visible; }
+ .local-settings-main .db-topbar { flex-wrap:wrap; gap:8px; padding:12px; }
+ .local-settings-main .db-topbar .db-page-title { min-width:0; font-size:21px; overflow-wrap:anywhere; }
+ .local-settings-main .db-topbar a { display:flex; align-items:center; min-height:44px; }
+ .local-settings-content { width:100%; max-width:100%; min-width:0; padding:12px; overflow-wrap:anywhere; }
+ .local-settings-content :is(.db-card,.local-workload) { padding:12px; min-width:0; max-width:100%; }
+ .local-settings-content .db-card { margin-bottom:14px; }
+ .local-settings-content :is(.local-details,.local-workloads,.demo-kpi-grid,.settings-form-grid,.demo-admin-row) { grid-template-columns:minmax(0,1fr); min-width:0; gap:8px; }
+ .local-settings-content .local-details dt { margin-top:4px; }
+ .local-settings-content .local-details dd { margin-bottom:6px; }
+ .local-settings-content :is(.settings-form,.db-card-head,.local-actions,.db-refresh-meta) { min-width:0; max-width:100%; flex-wrap:wrap; gap:10px; }
+ .local-settings-content :is(sl-input,sl-select,sl-textarea) { width:100%; max-width:100%; min-width:0; }
+ .local-settings-content .db-form.inline :is(sl-input,sl-select,sl-textarea)::part(form-control) { grid-template-columns:minmax(0,1fr) !important; }
+ .local-settings-content .db-form.inline :is(sl-input,sl-select,sl-textarea)::part(form-control-label),
+ .local-settings-content .db-form.inline :is(sl-input,sl-select,sl-textarea)::part(form-control-input),
+ .local-settings-content .db-form.inline :is(sl-input,sl-select,sl-textarea)::part(form-control-help-text) { grid-column:1; grid-row:auto; min-width:0; }
+ .local-settings-content sl-input::part(input), .local-settings-content sl-select::part(display-input), .local-settings-content sl-textarea::part(textarea) { font-size:16px; }
+ .local-settings-content sl-input::part(base), .local-settings-content sl-select::part(combobox),
+ .local-settings-content sl-button::part(base),.local-settings-content .db-btn { min-height:44px; }
+ .local-settings-content pre { max-width:100%; min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+ .local-settings-content :is(#memberList,#membershipList,#permissionList,#memberResults,#memberPage) { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+}
+.local-settings-toggle,.local-settings-layout .mobile-sidebar-backdrop{display:none}
+@media(max-width:760px){
+ .local-settings-layout .db-sidebar{position:fixed;inset:0 auto 0 0;width:min(88vw,340px);height:100dvh;max-width:100%;min-width:0;padding:20px 16px;z-index:52;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;transform:translateX(-100%);visibility:hidden;pointer-events:none;transition:transform .2s ease,visibility .2s;box-shadow:0 10px 28px #0006}
+ .local-settings-layout.mobile-drawer-open .db-sidebar{transform:translateX(0);visibility:visible;pointer-events:auto}
+ .local-settings-layout .mobile-sidebar-backdrop:not([hidden]){display:block;position:fixed;inset:0;background:#0009;border:0;padding:0;z-index:51;cursor:pointer}
+ .local-settings-layout .local-settings-toggle:not([hidden]){display:flex;position:fixed;align-items:center;justify-content:center;left:10px;top:10px;z-index:53;width:40px;height:40px;transform:none;border-radius:8px}
+ .local-settings-layout.mobile-drawer-open .local-settings-toggle{left:calc(min(88vw,340px) - 50px)}
+ .local-settings-layout .local-settings-toggle:focus-visible{outline:2px solid var(--accent-2)}
+ .local-settings-layout .db-brand-row{padding:0 44px 8px 0}
+ .local-settings-layout .db-nav{display:flex;flex-direction:column;gap:6px;padding-top:12px}
+ .local-settings-layout .db-nav-label{display:block}
+ .local-settings-main .db-topbar{flex-wrap:wrap;gap:8px;padding:10px 12px 10px 58px;min-height:60px}
+ body:has(.local-settings-layout) .db-dialog::part(panel){max-width:calc(100vw - 20px);max-height:calc(100dvh - 24px)}
+}
+@media(max-width:760px) and (prefers-reduced-motion:reduce){.local-settings-layout .db-sidebar{transition:none}}
+/* Strict CSP blocks the Shoelace system icon data-URI fetch. Keep its native close event and accessibility. */
+body:has(.local-settings-layout) .db-dialog::part(panel){background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-panel);color:var(--text-primary)}
+body:has(.local-settings-layout) .db-dialog::part(close-button__base){position:relative;display:grid;place-items:center;font-size:0;width:32px;height:32px;color:var(--text-secondary)}
+body:has(.local-settings-layout) .db-dialog::part(close-button__base)::before{content:"×";font-size:24px;line-height:1;position:absolute;inset:0;display:grid;place-items:center}

@@ -213,7 +213,7 @@ body {
 	border-radius: 12px;
 }
 
-.db-artifact-dialog::part(header) {
+#artifactOverlay::part(header) {
 	display: none;
 }
 
@@ -3748,3 +3748,10 @@ body.login-page {
 .login-credit{font-size:12px;color:#748194;text-align:center;line-height:1.5;margin-top:18px}
 .login-credit a{color:#a0aec0;text-decoration:none}
 .login-credit a:hover,.login-credit a:focus-visible{color:#e3e6ed;text-decoration:underline}
+
+@media(max-width:760px){#aboutDialog::part(body){padding:0}#aboutDialog .demo-help-body{padding:4px 18px 16px;overflow-wrap:anywhere;line-height:1.55;color:var(--text-secondary)}#aboutDialog code,#aboutDialog dd{overflow-wrap:anywhere}#aboutDialog .demo-help-body h3{font-size:15px;margin:16px 0 6px}#aboutDialog .demo-help-body ul{padding-left:22px;margin:6px 0}#aboutDialog .demo-help-body li{margin:5px 0}}
+
+.about-notices{margin:12px 0;border:1px solid var(--border,#334155);border-radius:8px;padding:10px 12px;overflow-wrap:anywhere}
+.about-notices summary{cursor:pointer;color:var(--accent-2,#80bfff);font-weight:600;line-height:1.5}
+.about-notices summary:focus-visible{outline:2px solid var(--accent-2,#80bfff);outline-offset:3px}
+.about-notices[open] summary{margin-bottom:8px}

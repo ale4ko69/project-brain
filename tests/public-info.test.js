@@ -47,3 +47,19 @@ for(const profile of ["production"])test(profile+" release identity requires onl
     assert.deepEqual(identity(),{version,revision:null});
   }
 });
+
+
+test("About keeps MIT visible and third-party links in a default-closed native disclosure",()=>{
+ const info=createPublicInfo("production",project);
+ const routes=[info.route("/about").body, info.renderShell('<body><div id="chatLayout">'+placeholder+'</div></body>'),info.renderShell('<body><div class="db-layout local-settings-layout">'+placeholder+'</div></body>')];
+ for(const html of routes){
+  const disclosure=html.match(/<details class="about-notices"><summary>Third-party notices &amp; libraries<\/summary>([\s\S]*?)<\/details>/);
+  assert(disclosure,"native disclosure must have no open attribute");
+  assert.match(html.slice(0,disclosure.index),/href="\/about\/license"/);
+  for(const link of ["/about/third-party","/about/third-party-dependencies","/about/notices/dompurify","/about/notices/marked","/about/notices/mermaid","/about/notices/gridjs","/about/notices/shoelace"]){
+   assert(disclosure[1].includes('href="'+link+'"'),link);
+   assert.equal(info.route(link).status,200);
+  }
+  assert.match(html,/outstanding notice gaps/);
+ }
+});

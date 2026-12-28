@@ -55,15 +55,23 @@ function createPublicInfo(profile, sourceRoot = path.resolve(__dirname, "..")) {
   const version = identity.version ? "Version " + identity.version : "Version unavailable";
   const label = escapeHtml(version + (identity.revision ? " · " + identity.revision.slice(0, 12) : ""));
   const aboutLink = '<a href="/about">About &amp; notices</a>';
-  function renderShell(html) {
-    return html.replace(PLACEHOLDER, '<div class="db-release-version" id="deployedVersion" aria-label="Deployed version"><span>' + label + '</span><span>' + aboutLink + '</span></div>');
-  }
-  function page() {
-    const rows = NOTICE_FILES.map(([url, title, relative]) => {
+  function noticeRows(files) {
+    return files.map(([url, title, relative]) => {
       const content = readFixed(root, relative);
       return '<li>' + (content ? '<a href="' + url + '">' + escapeHtml(title) + '</a>' : escapeHtml(title) + ' (unavailable in this installation)') + '</li>';
     }).join("");
-    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>About Project Brain</title><link rel="icon" href="/preview-assets/project-brain-favicon.svg"><link rel="stylesheet" href="/preview-assets/style.css"><link rel="stylesheet" href="/preview-assets/shell.css"></head><body class="pb-about"><main class="pb-about-card"><header><img src="/preview-assets/project-brain.svg" alt=""><h1>About Project Brain</h1></header><dl><dt>Package version</dt><dd>' + escapeHtml(identity.version ?? "Unavailable") + '</dd><dt>Source revision</dt><dd><code>' + escapeHtml(identity.revision ?? "Unavailable (no matching staged release manifest)") + '</code></dd></dl><p>Project Brain is distributed under the MIT license. This page lists bundled license notices and documented third-party dependencies, including reference runtime dependencies and outstanding notice gaps; it does not claim independent services are bundled or that every dependency has been cleared.</p><h2>Licenses &amp; third-party notices</h2><ul>' + rows + '</ul><p><a href="/">Return to Project Brain</a></p></main></body></html>';
+  }
+  function licenseNotices() {
+    return '<ul class="about-license-primary">'+noticeRows(NOTICE_FILES.slice(0,1))+'</ul><details class="about-notices"><summary>Third-party notices &amp; libraries</summary><ul>'+noticeRows(NOTICE_FILES.slice(1))+'</ul></details>';
+  }
+  const licenseSummary="Project Brain is distributed under the MIT license. This page lists bundled license notices and documented third-party dependencies, including reference runtime dependencies and outstanding notice gaps; it does not claim independent services are bundled or that every dependency has been cleared.";
+  function renderShell(html) {
+    const shell=html.replace(PLACEHOLDER, '<div class="db-release-version" id="deployedVersion" aria-label="Deployed version"><span>' + label + '</span><span>' + aboutLink + '</span></div>');
+    if(!shell.includes('id="chatLayout"')&&!shell.includes('class="db-layout local-settings-layout"'))return shell;
+    return shell.replace('</body>','<sl-dialog id="aboutDialog" class="db-dialog db-about-dialog" label="About Project Brain"><div class="demo-help-body"><dl><dt>Package version</dt><dd>'+escapeHtml(identity.version??"Unavailable")+'</dd><dt>Source revision</dt><dd><code>'+escapeHtml(identity.revision??"Unavailable (no matching staged release manifest)")+'</code></dd></dl><p>'+licenseSummary+'</p><h3>Licenses</h3>'+licenseNotices()+'</div><sl-button slot="footer" id="closeAboutFooter">Close</sl-button></sl-dialog></body>');
+  }
+  function page() {
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>About Project Brain</title><link rel="icon" href="/preview-assets/project-brain-favicon.svg"><link rel="stylesheet" href="/preview-assets/style.css"><link rel="stylesheet" href="/preview-assets/shell.css"></head><body class="pb-about"><main class="pb-about-card"><header><img src="/preview-assets/project-brain.svg" alt=""><h1>About Project Brain</h1></header><dl><dt>Package version</dt><dd>' + escapeHtml(identity.version ?? "Unavailable") + '</dd><dt>Source revision</dt><dd><code>' + escapeHtml(identity.revision ?? "Unavailable (no matching staged release manifest)") + '</code></dd></dl><p>Project Brain is distributed under the MIT license. This page lists bundled license notices and documented third-party dependencies, including reference runtime dependencies and outstanding notice gaps; it does not claim independent services are bundled or that every dependency has been cleared.</p><h2>Licenses</h2>' + licenseNotices() + '<p><a href="/">Return to Project Brain</a></p></main></body></html>';
   }
   function route(url) {
     if (url === "/about") return {status:200, body:page(), type:"text/html"};
