@@ -21,7 +21,7 @@
    line(card,"Approved file count",s.fileCount);line(card,"Verified indexed files",s.indexedFileCount);
    const delta=s.indexChanges;if(delta){line(card,"Index comparison baseline",delta.baselineAvailable?"Previous published snapshot":"Initial snapshot / no previous baseline");for(const key of ["added","modified","removed","renamed","unchanged"])line(card,"Index change · "+key,delta.counts?.[key]);}
    else line(card,"Index change comparison","Not available");
-   if(s.state==="primary"&&s.kind==="local-folder"&&d.workspaceVectorMode==="fts-only"&&s.indexStatus==="ready")allowRepin=true;
+   if(s.state==="primary"&&s.kind==="local-folder"&&(d.workspaceVectorMode==="fts-only"||s.vectorProofStatus==="verified")&&s.indexStatus==="ready")allowRepin=true;
    host.append(card);
   }
   el("primaryRepinGuide").hidden=!allowRepin;el("primaryVectorGuide").hidden=d.workspaceVectorMode==="fts-only";content.hidden=false;

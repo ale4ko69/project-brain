@@ -1,12 +1,13 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),net=require("node:net"),http=require("node:http"),{once}=require("node:events"),{randomUUID}=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {spawn}=require("node:child_process");
-const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource,listSources,repinCandidate,recoverCandidateRepin,verifyPrimaryVector}=require("../standalone/source-registry"),{createPrivateChroma}=require("../runtime/vector"),{BGE_MODEL,BGE_DIMENSIONS}=require("../runtime/semantic");
+const {spawn,execFileSync}=require("node:child_process");
+const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource,listSources,repinCandidate,recoverCandidateRepin,verifyPrimaryVector,bindPrimaryGit}=require("../standalone/source-registry"),{createPrivateChroma}=require("../runtime/vector"),{BGE_MODEL,BGE_DIMENSIONS}=require("../runtime/semantic");
+const {repinLocalFolder,repinPrimaryGit,recoverFolderRepin}=require("../standalone/folder-repin");
 const PASSWORD="synthetic multi-source vector password",PREFIX="/local/sources/",CHROMA="/api/v2/tenants/default_tenant/databases/default_database/collections",artifactDigest="a".repeat(64),options={skip:process.platform!=="linux"&&"Linux source registry required"};
 async function listen(handler){const server=http.createServer(async(req,res)=>{try{let raw="";for await(const part of req)raw+=part;const reply=await handler(req,raw?JSON.parse(raw):null);res.writeHead(reply.status??200,{"Content-Type":"application/json"});res.end(JSON.stringify(reply.body??{}));}catch(e){server.failure=e;res.writeHead(500,{"Content-Type":"application/json"});res.end("{}");}});server.listen(0,"127.0.0.1");await once(server,"listening");return{server,url:"http://127.0.0.1:"+server.address().port+"/",close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};}
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
 function folder(base,name,text){const dir=path.join(base,name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,"README.md"),text);return dir;}
-function terminal(answers=[],hook=()=>{}){return {ask:async q=>{if(answers.length)return answers.shift();const m=/Type ((?:SCAN|REGISTER|INDEX|ACTIVATE|DEACTIVATE|REPIN|RECOVER|VERIFY) [^:]+):/.exec(q);hook(q);return m?.[1]??"";},write:()=>{}};}
+function terminal(answers=[],hook=()=>{}){return {ask:async q=>{if(answers.length)return answers.shift();const m=/Type ((?:SCAN|REGISTER|INDEX|ACTIVATE|DEACTIVATE|REPIN|RECOVER|VERIFY|BIND) [^:]+|SCAN):/.exec(q);hook(q);return m?.[1]??"";},write:()=>{}};}
 function client(origin){let cookie="",csrf="";async function post(route,body={},headers={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{}),...headers},body:JSON.stringify(body)});}async function login(value=PASSWORD,password=true){const r=await post(password?"/auth/local/password/login":"/auth/local/login",password?{password:value}:{accessKey:value});assert.equal(r.status,200);csrf=(await r.json()).csrf;cookie=r.headers.get("set-cookie").split(";")[0];}return {post,login,async setup(key){await login(key,false);assert.equal((await post("/auth/local/password/setup",{password:PASSWORD})).status,200);await login();}};}
 async function body(res,status=200){assert.equal(res.status,status);return res.json();}
 const payload=(row,other={})=>({sourceId:row.id,ref:row.ref,...other});
@@ -34,15 +35,16 @@ async function services(t){
  t.after(async()=>{await embedding.close();await chroma.close();});
  return {collections,writes,queries,gets,embeds,deletions,embedding,chroma,setWrongEmbedding:v=>wrongEmbedding=v,setAfterQuery:v=>afterQuery=v};
 }
-async function fixture(t,mode="semantic-bge"){
+async function fixture(t,mode="semantic-bge",sourceKind="local-folder"){
  const servicesFixture=await services(t),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-multivector-")),source=folder(base,"one/docs","Orchid primary documentation.\n"),candidate=folder(base,"two/docs","Cedar candidate documentation.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
- const answers=[source,"primary",runtime,String(await port()),"y","y"],installed=await installLocalWorkspace({sourceKind:"local-folder",ask:async()=>answers.shift(),write:()=>{},verifyAssets:()=>true});
+ if(sourceKind==="git"){const git=(...args)=>execFileSync("git",args,{cwd:source,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("init","-q","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");git("add",".");git("commit","-qm","old");}
+ const answers=[source,"primary",runtime,String(await port()),"y","y"],installed=await installLocalWorkspace({sourceKind,ask:async()=>answers.shift(),write:()=>{},verifyAssets:()=>true});
  const vector=mode==="semantic-bge"?{mode,url:servicesFixture.chroma.url,embeddingUrl:servicesFixture.embedding.url}:{mode,url:servicesFixture.chroma.url},config={...installed.config,vector};
  // Explicit local service provisioning before first workspace binding. Only
  // disposable synthetic loopback HTTP services are used in this suite.
  fs.writeFileSync(installed.configFile,JSON.stringify(config,null,2)+"\n");
- const start=async()=>{ws=await startLocalWorkspace(config,{requireInstallerConfig:true,schedulerEnabled:false});return ws;};
+ const start=async(next=config)=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false});return ws;};
  await start();const o=client(config.origin);await o.setup(installed.accessKey);const chat=(await body(await o.post("/auth/chats/create"))).chat;await ws.close();
  const row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
  return {...servicesFixture,base,source,candidate,runtime,config,configFile:installed.configFile,row,chatId:chat.id,start,close:async()=>ws.close()};
@@ -178,4 +180,29 @@ test("candidate vector machine grants use exact semantic or lexical proof, deny 
   f.setAfterQuery(c=>{if(c===col)c.metadata.snapshotDigest="c".repeat(64);});assert.notEqual((await call("search",q)).status,200);f.setAfterQuery(null);col.metadata.snapshotDigest=digest;
   f.setAfterQuery(c=>{if(c===col){const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1 WHERE source_id=?").run(row.id);}finally{db.close();}}});assert.notEqual((await call("search",q)).status,200);f.setAfterQuery(null);assert.notEqual((await call("page",page)).status,200);await f.close();
  }
+});
+
+function childPrimaryRepin(f,kind,phase){
+ const script="const {repinLocalFolder,repinPrimaryGit}=require("+JSON.stringify(path.join(__dirname,"../standalone/folder-repin.js"))+");(process.argv[2]==='git'?repinPrimaryGit:repinLocalFolder)({configFile:process.argv[1],ask:async q=>q.match(/Type ([^:]+):/)[1],write:()=>{},onPhase:p=>{if(p===process.argv[3])process.exit(77)}}).catch(()=>process.exit(78));";
+ const child=spawn(process.execPath,["-e",script,f.configFile,kind,phase],{stdio:"ignore"});return once(child,"exit").then(([code])=>assert.equal(code,77));
+}
+test("primary semantic folder repin preserves old proof, reuses chunks and recovers vector-stage crash",options,async t=>{
+ const f=await fixture(t),repin=(extra={})=>repinLocalFolder({configFile:f.configFile,...terminal(),...extra}),oldConfig=fs.readFileSync(f.configFile),oldCol=collection(f,"primary");
+ await assert.rejects(repin(),/verify and bind/);const old=await verifyPrimaryVector({configFile:f.configFile,...terminal()}),oldMode=modeRecord(f,old.id);
+ fs.writeFileSync(path.join(f.source,"added.md"),"New primary maple chunk.");const oldEmbeds=f.embeds.flat().length,oldWrites=f.writes.length;
+ const oldId=oldCol.id;oldCol.id=randomUUID();await assert.rejects(repin(),e=>e.code==="LOCAL_FOLDER_REPIN_FAILED");oldCol.id=oldId;assert.equal(f.writes.length,oldWrites);assert.deepEqual(fs.readFileSync(f.configFile),oldConfig);
+ await childPrimaryRepin(f,"local-folder","vector-verified");const journal=JSON.parse(fs.readFileSync(path.join(f.runtime,"folder-repin.json")));assert.equal(journal.version,3);assert.equal(journal.newVectorProof.ref,journal.newRef);assert.match(journal.lease,/^[a-f0-9-]{36}$/);
+ const newCol=[...f.collections.values()].find(c=>c.metadata.sourceSlug==="primary"&&c.metadata.ref!==old.ref);assert.equal(newCol.metadata.reusedCount,1);assert.equal(newCol.metadata.embeddedCount,1);assert.equal(f.embeds.flat().length-oldEmbeds,1);
+ const beforeRecovery=[f.writes.length,f.gets.length,f.embeds.length];assert.equal((await recoverFolderRepin({configFile:f.configFile,...terminal()})).ref,old.ref);assert.deepEqual([f.writes.length,f.gets.length,f.embeds.length],beforeRecovery);assert.deepEqual(fs.readFileSync(f.configFile),oldConfig);assert.deepEqual(modeRecord(f,old.id),oldMode);
+ const id=newCol.id;await assert.rejects(repin({onPhase:p=>{if(p==="vector-verified")newCol.id=randomUUID();}}),e=>e.code==="LOCAL_FOLDER_REPIN_FAILED");newCol.id=id;
+ await assert.rejects(repin({onPhase:p=>{if(p==="registry-written")throw Error("synthetic rollback");}}),e=>e.code==="LOCAL_FOLDER_REPIN_FAILED");assert.deepEqual(modeRecord(f,old.id),oldMode);assert.deepEqual(fs.readFileSync(f.configFile),oldConfig);
+ const writes=f.writes.length,embeds=f.embeds.length,result=await repin();assert.equal(result.ref,newCol.metadata.ref);assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);assert.deepEqual(f.deletions,[]);assert.equal(oldCol.metadata.state,"complete");
+ const config=JSON.parse(fs.readFileSync(f.configFile));assert.equal(modeRecord(f,old.id).source_ref,result.ref);await f.start(config);const o=client(f.config.origin);await o.login();assert.notEqual((await o.post("/source/read",{path:"primary/README.md",ref:old.ref})).status,200);const fresh=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(fresh.retrievalStatus.vector,"ready");assert(fresh.citations.every(c=>c.ref===result.ref));await f.close();
+});
+test("primary lexical Git repin stays on bound branch and recovers exact committed new proof",options,async t=>{
+ const f=await fixture(t,"lexical-chroma","git"),git=(...args)=>execFileSync("git",args,{cwd:f.source,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();await bindPrimaryGit({configFile:f.configFile,...terminal()});const old=await verifyPrimaryVector({configFile:f.configFile,...terminal()}),oldCol=collection(f,"primary");
+ fs.writeFileSync(path.join(f.source,"README.md"),"Revised Orchid lexical.");git("add",".");git("commit","-qm","new");const next=git("rev-parse","HEAD");git("checkout","-qb","other");
+ await assert.rejects(repinPrimaryGit({configFile:f.configFile,...terminal()}),/branch changed/);git("checkout","-q","main");await childPrimaryRepin(f,"git","index-published");const journal=JSON.parse(fs.readFileSync(path.join(f.runtime,"folder-repin.json")));assert.equal(journal.version,3);assert.equal(journal.newVectorProof.ref,next);assert.equal(modeRecord(f,old.id).source_ref,next);
+ const before=[f.writes.length,f.gets.length,f.embeds.length];assert.equal((await recoverFolderRepin({configFile:f.configFile,...terminal()})).ref,next);assert.deepEqual([f.writes.length,f.gets.length,f.embeds.length],before);assert.equal(f.embeds.length,0);assert.deepEqual(f.deletions,[]);assert.equal(oldCol.metadata.state,"complete");
+ await f.start(JSON.parse(fs.readFileSync(f.configFile)));const o=client(f.config.origin);await o.login();const result=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(result.retrievalStatus.vector,"ready");assert(result.citations.every(c=>c.ref===next));await f.close();
 });
