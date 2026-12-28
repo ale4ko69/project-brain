@@ -217,6 +217,11 @@ test("email OTP UI six accessible cells, full paste and strict digits, disabled 
  assert.equal((html.match(/class="otp-cell"/g)||[]).length,6);
  assert(html.includes('autocomplete="one-time-code"'));assert(html.includes('Explore what Project Brain can do with a real open-source project.'));assert(html.includes('loginSignInHeading'));assert(html.includes('loginDemoHeading'));assert(html.includes('linkedin.com/in/alexey-kagansky-047143178/'));
  assert(html.includes('id="methodGithub" type="button" role="tab" aria-selected="false" disabled'));
+ assert(html.indexOf('id="loginDemoOffer"')<html.indexOf('id="loginSignInHeading"'));
+ assert(html.includes('id="loginDemoDismiss"')&&html.includes('aria-label="Dismiss demo invitation"'));
+ assert(html.includes('id="requestAccessRecovery"')&&html.includes('New here? Request demo access first.'));
+ assert(js.includes('project-brain.demo-offer.dismissed-until.v1')&&js.includes('function showCode(){hideOffer(true);'));
+
  assert(js.includes('if(digits.length===6)start=0'));assert(js.includes('collectOtp(values())'));
 });
 test("original Shoelace components have strict static closure and hoisted source select",async()=>{
