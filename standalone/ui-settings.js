@@ -61,7 +61,7 @@
    const response=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"}),session=await response.json();
    if(response.status===401){location.replace("/login");return;}
    if(!response.ok||session.status!=="authenticated"||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf||""))throw Error("Authentication unavailable.");
-   csrf=session.csrf;const data=await post("/local/settings/get",{});for(const role of roles)apply(cards.get(role),data.workloads[role]);applySource(data);change.disabled=false;status.textContent="Settings loaded locally. No provider verification was performed.";
+   csrf=session.csrf;void window.PBGroupChat?.renderSavedContext(document.getElementById("selectedChatGroupContext"),csrf,"Settings manage the workspace and groups; Chat selection does not change owner permissions.");const data=await post("/local/settings/get",{});for(const role of roles)apply(cards.get(role),data.workloads[role]);applySource(data);change.disabled=false;status.textContent="Settings loaded locally. No provider verification was performed.";
   }catch(error){status.textContent="Unable to load settings. Reload to retry.";csrf=null;}
  }
  $("passwordChange").addEventListener("submit",async event=>{

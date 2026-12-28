@@ -405,3 +405,10 @@
 !/docs/development-researcher-source-scope.md
 !/standalone/research-source-status.js
 !/tests/research-source-status.test.js
+
+!/standalone/group-history.js
+!/standalone/group-chat-http.js
+!/tests/standalone-group-chat.test.js
+!/ui/assets/ui-group-chat.js
+!/standalone/group-ai.js
+!/tests/standalone-group-ai.test.js

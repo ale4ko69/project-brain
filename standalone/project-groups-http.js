@@ -19,7 +19,7 @@ function createProjectGroupsHttp({db,auth,config,workspaceIdentity,workspaceName
     if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_source_registry'").get())prepareRuntimePrimaryRegistry({db,config,workspaceIdentity,lockFd});
     const groups=store.list(),metadata=readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespace,session:owner,knowledge});
     const sources=metadata.sources.map(({id,slug,label,kind,ref,branch,branchState,indexMode,state,indexStatus,selectedAccess})=>({sourceId:id,slug,label,kind,ref,branch,branchState,indexMode,state,indexStatus,selectedAccess}));
-    if(!current())throw Error();return send(200,{groups,sources,retrievalEnabled:false});
+    if(!current())throw Error();return send(200,{groups,sources,retrievalEnabled:false,groupChatEnabled:true});
    }
    const group=store.mutate(action,data,current);if(!current())throw Error();return send(200,{group,retrievalEnabled:false});
   }catch{return send(409,{error:"Project group unavailable, invalid or changed. Refresh and retry."});}
