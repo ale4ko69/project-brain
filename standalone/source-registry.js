@@ -606,7 +606,7 @@ async function deactivateSource({configFile,slug,ask,write}={}){
 }
 /** One existing worker, private locked-runtime initial-index dispatcher. No
  * CLI lock bypass, network fetch, provider, or caller-controlled repository. */
-function createRuntimeIndexQueue({db,config,workspaceIdentity,workspaceNamespace,lockFd,selectedAuthority,researcher,vectorAdapter=null,clock=()=>new Date()}={}){
+function createRuntimeIndexQueue({db,config,workspaceIdentity,workspaceNamespace,lockFd,selectedAuthority,researcher,auth=null,vectorAdapter=null,clock=()=>new Date()}={}){
  const dir=config.runtimeDir;let running=false;
  function locked(){
   const held=fs.fstatSync(lockFd),live=fs.lstatSync(path.join(dir,LOCK));if(!held.isFile()||!live.isFile()||live.isSymbolicLink()||held.dev!==live.dev||held.ino!==live.ino||held.uid!==process.getuid()||held.nlink!==1||(held.mode&0o077)!==0)throw fail("Verified runtime lock required");
@@ -708,8 +708,52 @@ function createRuntimeIndexQueue({db,config,workspaceIdentity,workspaceNamespace
   }
   finally{running=false;release();}
  }
+ // Password-owner, two-step live registration. The preview token stores only
+ // the exact source descriptor/manifest, never source bodies or credentials.
+ const previews=new Map();let previewing=false;
+ const prune=()=>{const time=Date.now();for(const [id,p] of previews)if(p.expiresAt<=time)previews.delete(id);};
+ function registrationOwner(input){const session=auth.verifyPasswordSession(input),a=locked();if(session.subject!==a.owner.subject||session.generation!==a.owner.generation)throw fail("Password owner required");return {session,a};}
+ function existingRows(a){
+  if(!hasTable(db,"local_source_registry")){if(hasTable(db,"local_source_registry_meta"))throw fail("Registry unavailable");published(db,a.config.source);return [{slug:a.config.source.slug,source:a.config.source,binding:a.binding}];}
+  const meta=db.prepare("SELECT format,owner_subject,workspace_identity FROM local_source_registry_meta WHERE singleton=1").get(),rows=allRows(db),primary=rows.find(r=>r.state==="primary");
+  if(meta?.format!==1||meta.owner_subject!==a.owner.subject||meta.workspace_identity!==a.workspace.identity||!primary||!equal(primary.source,a.config.source))throw fail("Registry unavailable");return rows;
+ }
+ function registrationSpec(a,body){
+  if(!keys(body,"approved,intervalMinutes,kind,label,location,origin,policy,slug")||body.approved!==true||!["git","local-folder"].includes(body.kind)||!["fixed-pin","tracked-branch"].includes(body.policy)||!SLUG.test(body.slug??"")||containsCredential(body.slug)||body.kind==="local-folder"&&body.origin!==null||body.kind==="git"&&!validOrigin(body.origin)||body.policy==="tracked-branch"&&(body.kind!=="git"||!Number.isSafeInteger(body.intervalMinutes)||body.intervalMinutes<60||body.intervalMinutes>10080)||body.policy==="fixed-pin"&&body.intervalMinutes!==null)throw fail("Explicit source approval required");
+  const location=directory(body.location),displayLabel=label(body.label);if(overlap(dir,location))throw fail("Separate source required");
+  const provisional={approvedSource:true,slug:body.slug,sourceRoot:location,...(body.kind==="git"?{checkoutDir:location,expectedOrigin:body.origin}:{kind:"local-folder",folderDir:location})};
+  const stat=fs.lstatSync(location,{bigint:true}),binding={rootDevice:String(stat.dev),rootInode:String(stat.ino),folderDevice:String(stat.dev),folderInode:String(stat.ino)};
+  collisions(existingRows(a),provisional,binding);return {provisional,binding,displayLabel,policy:body.policy,intervalMs:body.policy==="tracked-branch"?body.intervalMinutes*60000:null};
+ }
+ async function readRegistration(spec,allowed){
+  const p=spec.provisional,kind=sourceKind(p);let source,snapshot,pin;
+  if(kind==="git"){pin=gitPin(pathOf(p));if(spec.policy==="tracked-branch"&&pin.branchKind!=="branch")throw fail("Tracked named branch required");source={...p,ref:pin.ref};validateLocalSource(source,dir);snapshot=await require("../shared/approved-git-source").loadApprovedGitSource(source,{allowed});if(!equal(pin,gitPin(pathOf(source))))throw fail("Git checkout changed");}
+  else{snapshot=await loadApprovedFolderSource(p,{allowed});source={...p,ref:snapshot.ref,expectedBinding:snapshot.binding};validateLocalSource(source,dir);pin={branchKind:"not-applicable",branchName:null};}
+  if(!allowed()||!equal(physical(source),spec.binding))throw fail("Source approval changed");
+  return {source,binding:spec.binding,displayLabel:spec.displayLabel,branchKind:pin.branchKind,branchName:pin.branchName,digest:sourceManifest(source.slug,snapshot.files).digest,count:snapshot.files.length,excluded:snapshot.skipped,policy:spec.policy,intervalMs:spec.intervalMs};
+ }
+ function readingRegistration(input,original,signal){try{const session=auth.verifyPasswordSession(input);return !signal?.aborted&&session.subject===original.session.subject&&session.generation===original.session.generation;}catch{return false;}}
+ function freshRegistration(input,original,signal){try{const v=registrationOwner(input);return !signal?.aborted&&v.session.subject===original.session.subject&&v.session.generation===original.session.generation&&v.a.bytes.equals(original.a.bytes)&&v.a.workspace.identity===original.a.workspace.identity;}catch{return false;}}
+ async function previewRegistration(input,body,{signal}={}){
+  prune();if(previewing||previews.size>=8)throw fail("Complete or wait for current registration preview");const original=registrationOwner(input),spec=registrationSpec(original.a,body);previewing=true;
+  try{const approved=await readRegistration(spec,()=>readingRegistration(input,original,signal));if(!freshRegistration(input,original,signal))throw fail("Registration approval changed");collisions(existingRows(original.a),approved.source,approved.binding);
+   const token=randomUUID(),expiresAt=Date.now()+300000;previews.set(token,{spec,approved,original,expiresAt});
+   return {token,slug:approved.source.slug,label:approved.displayLabel,kind:sourceKind(approved.source),ref:approved.source.ref,branch:approved.branchName,branchState:approved.branchKind,fileCount:approved.count,excluded:approved.excluded,policy:approved.policy,intervalMinutes:approved.intervalMs===null?null:approved.intervalMs/60000,indexMode:modeLabel(original.a.config.vector.mode),expiresAt};
+  }finally{previewing=false;}
+ }
+ async function confirmRegistration(input,body,{signal}={}){
+  prune();if(previewing||!keys(body,"approved,ref,token")||body.approved!==true||!ID.test(body.token??"")||!REF.test(body.ref??""))throw fail("Exact registration approval required");
+  const pending=previews.get(body.token);if(!pending||pending.approved.source.ref!==body.ref||!freshRegistration(input,pending.original,signal))throw fail("Registration preview expired or changed");previews.delete(body.token);previewing=true;
+  try{const approved=await readRegistration(pending.spec,()=>readingRegistration(input,pending.original,signal));if(!equal(approved,pending.approved)||!freshRegistration(input,pending.original,signal)||Date.now()>pending.expiresAt)throw fail("Registration source or approval changed");const current=registrationOwner(input).a;
+   // Only an approved confirmation initializes the legacy primary metadata.
+   ensureRegistry(db,current,published(db,current.config.source));let id;
+   tx(db,()=>{if(!freshRegistration(input,pending.original,signal))throw fail("Registration authority changed");collisions(existingRows(current),approved.source,approved.binding);id=insert(db,{...approved,state:"registered"});queueInitial(db,allRows(db).find(r=>r.id===id),current,{policy:approved.policy,intervalMs:approved.intervalMs});});
+   const row=allRows(db).find(r=>r.id===id);return {source:publicRow(db,row,current),queue:safeQueue(db,row)};
+  }finally{previewing=false;}
+ }
+ function cancelRegistration(input,body){prune();if(!keys(body,"token")||!ID.test(body.token??""))throw fail("Registration preview unavailable");const pending=previews.get(body.token);if(pending&&!freshRegistration(input,pending.original))throw fail("Registration preview unavailable");previews.delete(body.token);return {cancelled:true};}
  const initialDue=()=>hasTable(db,INDEX_QUEUE)&&!!db.prepare("SELECT 1 FROM local_source_index_queue WHERE state='initial_required' AND (next_due IS NULL OR next_due<=?) LIMIT 1").get(now());
- return Object.freeze({hasWork,tick,initialDue});
+ return Object.freeze({hasWork,tick,initialDue,registration:auth?Object.freeze({preview:previewRegistration,confirm:confirmRegistration,cancel:cancelRegistration}):null});
 }
 /** Private local selected-source authority. Startup verifies only explicitly
  * activated candidates. Every operation rechecks password-owner generation,
