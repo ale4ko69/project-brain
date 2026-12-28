@@ -12,13 +12,7 @@ const problem=code=>Object.assign(Error(code),{code});
 const question="Create a concise technical note from this bounded indexed source excerpt. Explain its purpose and verified behavior; explicitly mark omitted or uncertain content. Do not invent implementation details.";
 const MAX_PENDING=20,MAX_JOBS=1000;
 const terminal=["complete","failed","cancelled","interrupted"];
-// Monday UTC, half-open [start,end) interval; no locale-dependent parsing.
-function researchWeek(weekStart){
- if(typeof weekStart!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart))throw problem("INVALID_WEEK");
- const start=Date.parse(weekStart+"T00:00:00.000Z"),date=new Date(start);
- if(!Number.isSafeInteger(start)||start<0||date.getUTCDay()!==1||date.toISOString().slice(0,10)!==weekStart)throw problem("INVALID_WEEK");
- return {start,end:start+7*86400000};
-}
+const {researchWeek}=require("../shared/research-week");
 // Single exclusively locked standalone runtime. No background worker or
 // automatic paid calls. Caller must supply live server-side source approval.
 function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
