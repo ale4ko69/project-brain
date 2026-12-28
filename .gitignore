@@ -288,3 +288,10 @@
 !/tests/standalone-teams.test.js
 !/shared/research-week.js
 !/tests/research-week.test.js
+
+!/standalone/local-members.js
+!/standalone/members-http.js
+!/standalone/ui-users.html
+!/standalone/ui-member.html
+!/standalone/ui-members.js
+!/tests/standalone-members.test.js

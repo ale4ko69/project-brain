@@ -77,6 +77,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
   try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector}}:{})});}catch(e){if(vectorExport&&e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED")throw fail(e.message);throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
   try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Private source-scoped history failed verification; backup/restore refused");}
   try{require("./team-metadata").verifyTeamMetadata(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team metadata failed verification");}
+  try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private member metadata failed verification");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -85,6 +86,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    const table=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name),now=Date.now();
    try{
     if(table("local_source_activation"))db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1,updated_at=? WHERE enabled=1").run(now);
+    require("./local-members").revokeRestoredMembers(db,now);
     if(table("local_api_grants"))db.prepare("UPDATE local_api_grants SET revoked_at=COALESCE(revoked_at,?)").run(now);
     if(table("local_workload_settings"))db.exec("UPDATE local_workload_settings SET settings_json='{\"enabled\":false}',version=version+1");
     if(table("local_smtp_settings"))db.exec("DELETE FROM local_smtp_settings");
@@ -93,6 +95,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
     if(table("local_research_jobs"))db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE state IN ('queued','running')").run(now);
     db.exec("COMMIT");
    }catch(e){db.exec("ROLLBACK");throw e;}integrity();
+   try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored member metadata failed verification");}
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored candidate indexes changed during recovery");}
    try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}
