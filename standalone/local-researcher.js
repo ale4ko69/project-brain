@@ -17,13 +17,39 @@ const {researchWeek}=require("../shared/research-week");
 // automatic paid calls. Caller must supply live server-side source approval.
 function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
  if(!Number.isSafeInteger(heartbeatMs)||heartbeatMs<10||heartbeatMs>60000||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function"||typeof clock!=="function"||typeof scheduledExecution!=="boolean"||scheduledExecution&&typeof ownerDirectory!=="string"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||"")))throw problem("RESEARCHER_UNAVAILABLE");
- const approvedSource=Object.freeze({...source}),slug=approvedSource.slug,ref=approvedSource.ref,active=new Map();
+ const active=new Map();
+ const dispatchBusy=()=>active.size>0||!!db.prepare("SELECT 1 FROM local_research_jobs WHERE state='running' LIMIT 1").get();
  db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_retries (previous_id TEXT PRIMARY KEY,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_heartbeats (job_id TEXT PRIMARY KEY,at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_wiki(job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,note_hash TEXT NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL,published_at INTEGER NOT NULL,withdrawn_at INTEGER)");
+ db.exec("CREATE TABLE IF NOT EXISTS local_research_job_bindings(job_id TEXT PRIMARY KEY,source_id TEXT NOT NULL,activation_version INTEGER NOT NULL,source_proof TEXT NOT NULL,owner_proof TEXT NOT NULL,workload_version INTEGER NOT NULL)");
  const now=()=>clock().getTime();
+ function scope(approved,scopeAllowed,binding=null){
+ if(approved?.approvedSource!==true||canonicalSourcePath(approved.slug+"/file")!==approved.slug||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(approved.ref||""))throw problem("SOURCE_UNAVAILABLE");
+ const approvedSource=Object.freeze({...approved}),slug=approvedSource.slug,ref=approvedSource.ref;
+ function currentBinding(input,principal,{workload=false}={}){
+  if(!binding)return null;const value=binding(input,principal);if(!value||!ID.test(value.sourceId||"")||!Number.isSafeInteger(value.version)||value.version<1||!/^[a-f0-9]{64}$/.test(value.sourceProof||"")||typeof principal.generation!=="string")throw problem("SOURCE_UNAVAILABLE");
+  const prepared=workload?workloads.prepare("researcher"):null;if(workload&&(prepared.role!=="researcher"||!prepared.isCurrent()||!Number.isSafeInteger(prepared.version)))throw problem("RESEARCHER_UNAVAILABLE");
+  return {source_id:value.sourceId,activation_version:value.version,source_proof:value.sourceProof,owner_proof:hash("local-research-job-owner\u0000"+principal.generation),...(workload?{workload_version:prepared.version}:{})};
+ }
+ function boundRow(input,principal,job,{workload=false}={}){
+  const saved=db.prepare("SELECT source_id,activation_version,source_proof,owner_proof,workload_version FROM local_research_job_bindings WHERE job_id=?").get(job.id);
+  if(!binding){if(saved)throw problem("JOB_UNAVAILABLE");return true;}
+  const current=currentBinding(input,principal,{workload});if(!saved||job.ref!==ref||Object.keys(current).some(k=>saved[k]!==current[k]))throw problem("JOB_UNAVAILABLE");return true;
+ }
+ function stale(input,principal,job){
+  if(!binding)return false;const saved=db.prepare("SELECT source_id,activation_version,source_proof,owner_proof,workload_version FROM local_research_job_bindings WHERE job_id=?").get(job.id),current=currentBinding(input,principal);
+  // Foreign/corrupt source IDs are not stale metadata and must never be disclosed.
+  if(saved&&saved.source_id!==current.source_id)throw problem("JOB_UNAVAILABLE");
+  if(!saved||job.ref!==ref||Object.keys(current).some(k=>saved[k]!==current[k]))return true;
+  return job.state==="queued"&&saved.workload_version!==(db.prepare("SELECT version FROM local_workload_settings WHERE role='researcher'").get()?.version??0);
+ }
+ function pendingCount(input,principal){const rows=db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? AND state IN ('queued','running') LIMIT 1001").all(principal.subject,slug);return rows.filter(job=>!binding||!stale(input,principal,job)||job.state==="running").length;}
+ function staleMetadata(input){const principal=owner(input);if(!binding)throw problem("JOB_UNAVAILABLE");const rows=db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 1001").all(principal.subject,slug);if(rows.length>1000)throw problem("QUEUE_LIMIT");const held=rows.filter(job=>stale(input,principal,job));return {count:held.length,queued:held.filter(j=>j.state==="queued").length,jobs:held.slice(0,100).map(j=>({id:j.id,ref:j.ref,state:j.state,createdAt:j.created_at,updatedAt:j.updated_at}))};}
+ function cancelStale(input,{approved=false}={}){const principal=owner(input);if(!binding||approved!==true)throw problem("EXPLICIT_APPROVAL_REQUIRED");return transaction(()=>{const fresh=owner(input);if(fresh.subject!==principal.subject||fresh.generation!==principal.generation)throw problem("UNAUTHORIZED");const rows=db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? AND state='queued' LIMIT 1001").all(principal.subject,slug);if(rows.length>1000)throw problem("QUEUE_LIMIT");let count=0;for(const j of rows)if(stale(input,fresh,j))count+=db.prepare("UPDATE local_research_jobs SET state='cancelled',stage='cancelled',reason='STALE_APPROVAL',lease=NULL,updated_at=? WHERE id=? AND owner=? AND slug=? AND state='queued'").run(now(),j.id,fresh.subject,slug).changes;return count;});}
+ function insertBinding(input,principal,id){if(!binding)return;const v=currentBinding(input,principal,{workload:true});db.prepare("INSERT INTO local_research_job_bindings VALUES(?,?,?,?,?,?)").run(id,v.source_id,v.activation_version,v.source_proof,v.owner_proof,v.workload_version);}
  function owner(input){
   try{
    const verified=auth.verifyPasswordSession(input);
-   if(!verified?.subject||verified.subject!==auth.getAdminSubject()||!ID.test(verified.subject)||sourceAllowed(verified,approvedSource)!==true)throw problem("UNAUTHORIZED");
+   if(!verified?.subject||verified.subject!==auth.getAdminSubject()||!ID.test(verified.subject)||scopeAllowed(verified,approvedSource,input)!==true)throw problem("UNAUTHORIZED");
    return verified;
   }catch{throw problem("UNAUTHORIZED");}
  }
@@ -48,25 +74,25 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   const evidence=indexed(path),id=randomUUID(),time=now();
   transaction(()=>{
    if(!ready())throw problem("SOURCE_UNAVAILABLE");
-   const n=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=? AND state IN ('queued','running')").get(principal.subject,slug).n;
+   const n=pendingCount(input,principal);
    const total=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=?").get(principal.subject,slug).n;
    if(n>=MAX_PENDING||total>=MAX_JOBS)throw problem("QUEUE_LIMIT");
-   db.prepare("INSERT INTO local_research_jobs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)").run(id,principal.subject,slug,ref,path,evidence.digest,"queued","queued",time,time);
+   db.prepare("INSERT INTO local_research_jobs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)").run(id,principal.subject,slug,ref,path,evidence.digest,"queued","queued",time,time);insertBinding(input,principal,id);
   });
   return view(row(principal.subject,id));
  }
  // Retry creates a new immutable attempt lineage, never replays an uncertain
  // request. The new job is queued, and needs its own explicit Run approval.
  function retry(input,{id,approved=false}={}){
-  const principal=owner(input),previous=row(principal.subject,id);
+  const principal=owner(input),previous=row(principal.subject,id);boundRow(input,principal,previous);
   if(approved!==true||!["failed","interrupted"].includes(previous.state)||link(id)||previous.ref!==ref||indexed(previous.path).digest!==previous.evidence_hash)throw problem("EXPLICIT_APPROVAL_REQUIRED");
   const nextId=randomUUID(),time=now();
   transaction(()=>{
    if(!ready()||!["failed","interrupted"].includes(row(principal.subject,id).state)||db.prepare("SELECT 1 FROM local_research_retries WHERE previous_id=?").get(id))throw problem("EXPLICIT_APPROVAL_REQUIRED");
-   const n=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=? AND state IN ('queued','running')").get(principal.subject,slug).n,total=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=?").get(principal.subject,slug).n;
+   const n=pendingCount(input,principal),total=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=?").get(principal.subject,slug).n;
    if(n>=MAX_PENDING||total>=MAX_JOBS)throw problem("QUEUE_LIMIT");
    db.prepare("INSERT INTO local_research_jobs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)").run(nextId,principal.subject,slug,ref,previous.path,previous.evidence_hash,"queued","queued",time,time);
-   db.prepare("INSERT INTO local_research_retries VALUES(?,?)").run(id,nextId);
+   insertBinding(input,principal,nextId);db.prepare("INSERT INTO local_research_retries VALUES(?,?)").run(id,nextId);
   });
   return view(row(principal.subject,nextId));
  }
@@ -77,19 +103,19 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    const prepared=workloads.prepare("researcher");
    if(prepared.role!=="researcher"||!prepared.isCurrent())return unavailable;
    const budget=createWorkloadLedger(db,{clock,limits:{chat:inactiveChat,researcher:prepared.limits}}).remaining("researcher");
-   return {available:true,remainingRequests:budget.requests,tokenBudgetAvailable:budget.tokenBudgetAvailable,concurrencyAvailable:budget.concurrencyAvailable,provider:prepared.provider,model:prepared.model};
+   return {available:true,remainingRequests:budget.requests,tokenBudgetAvailable:budget.tokenBudgetAvailable,concurrencyAvailable:budget.concurrencyAvailable&&!dispatchBusy(),provider:prepared.provider,model:prepared.model};
   }catch{return unavailable;}
  }
- function list(input){const principal=owner(input);return db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 100").all(principal.subject,slug).map(view);}
+ function list(input){const principal=owner(input);return db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 1001").all(principal.subject,slug).filter(job=>{try{return boundRow(input,principal,job)&&!stale(input,principal,job);}catch{return false;}}).slice(0,100).map(view);}
  function weekly(input,weekStart){
   const principal=owner(input),{start,end}=researchWeek(weekStart);
   const rows=db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? AND created_at>=? AND created_at<? ORDER BY created_at,id LIMIT 1001").all(principal.subject,slug,start,end);
   if(rows.length>1000)throw problem("WEEK_LIMIT");
-  return rows.map(view);
+  return rows.filter(job=>{try{return boundRow(input,principal,job);}catch{return false;}}).map(view);
  }
- function get(input,id){const principal=owner(input);return view(row(principal.subject,id));}
+ function get(input,id){const principal=owner(input),job=row(principal.subject,id);boundRow(input,principal,job);return view(job);}
  function artifact(input,id){
-  const principal=owner(input),job=row(principal.subject,id);
+  const principal=owner(input),job=row(principal.subject,id);boundRow(input,principal,job);
   if(job.state!=="complete"||job.ref!==ref||indexed(job.path).digest!==job.evidence_hash)throw problem("ARTIFACT_UNAVAILABLE");
   const stored=db.prepare("SELECT * FROM local_research_artifacts WHERE job_id=? AND owner=? AND slug=? AND ref=? AND path=? AND evidence_hash=?").get(id,principal.subject,slug,ref,job.path,job.evidence_hash);
   if(!stored||typeof stored.summary!=="string"||containsCredential(stored.summary))throw problem("ARTIFACT_UNAVAILABLE");
@@ -151,7 +177,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   return wikiInspect(input,principal,wikiRow(principal.subject,id)).page;
  }
  function cancel(input,id){
-  const principal=owner(input),job=row(principal.subject,id);
+  const principal=owner(input),job=row(principal.subject,id);boundRow(input,principal,job);
   if(terminal.includes(job.state))return view(job);
   db.prepare("UPDATE local_research_jobs SET state='cancelled',stage='cancelled',reason='CANCELLED',updated_at=?,lease=NULL WHERE id=? AND owner=? AND state IN ('queued','running')").run(now(),id,principal.subject);
   active.get(id)?.abort();return view(row(principal.subject,id));
@@ -160,13 +186,13 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
  // under the actual standalone workspace lock; never automatically re-run.
  function recoverInterrupted(input,{previousWorkerStopped=false}={}){
   const principal=owner(input);
-  if(previousWorkerStopped!==true||active.size)throw problem("EXPLICIT_RECOVERY_REQUIRED");
-  return db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE owner=? AND slug=? AND state='running' AND id NOT IN (SELECT job_id FROM local_research_schedule_jobs)").run(now(),principal.subject,slug).changes;
+  if(binding||previousWorkerStopped!==true||active.size)throw problem("EXPLICIT_RECOVERY_REQUIRED");
+  return db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE owner=? AND state='running' AND id NOT IN (SELECT job_id FROM local_research_schedule_jobs)").run(now(),principal.subject).changes;
  }
  async function run(input,{id,approved=false,signal}={}){
-  const principal=owner(input),queued=row(principal.subject,id);
+  const principal=owner(input),queued=row(principal.subject,id);boundRow(input,principal,queued,{workload:true});
   if(approved!==true||queued.state!=="queued"||link(id))throw problem("EXPLICIT_APPROVAL_REQUIRED");
-  const result=await runBound({principal,queued,signal,authorized:()=>owner(input).subject===principal.subject});
+  const result=await runBound({principal,queued,signal,authorized:()=>{const fresh=owner(input);return fresh.subject===principal.subject&&boundRow(input,fresh,queued,{workload:true});}});
   owner(input); // A revoked session receives no job metadata or artifact.
   return result;
  }
@@ -176,7 +202,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   if(queued.ref!==ref||!ready()||authorized()!==true)throw problem("SOURCE_UNAVAILABLE");
   const lease=randomUUID(),controller=new AbortController();
   transaction(()=>{
-   if(db.prepare("SELECT 1 FROM local_research_jobs WHERE owner=? AND slug=? AND state='running'").get(principal.subject,slug))throw problem("JOB_BUSY");
+   if(db.prepare("SELECT 1 FROM local_research_jobs WHERE state='running'").get())throw problem("JOB_BUSY");
    const change=db.prepare("UPDATE local_research_jobs SET state='running',stage='validating',lease=?,updated_at=? WHERE id=? AND owner=? AND state='queued'").run(lease,now(),id,principal.subject);
    if(change.changes!==1)throw problem("JOB_BUSY");
   });
@@ -250,14 +276,14 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
  // Internal typed scheduled dispatcher. Only available to a trusted runtime
  // that explicitly opts in; never exposed as a password/session bypass route.
  async function executeScheduled(item,{authorize,signal,prepared,commitCompleted}={}){
-  if(!scheduledExecution||!item||Object.keys(item).sort().join(",")!=="evidenceHash,model,occurrenceId,owner,path,provider,ref,scheduleId,source,workloadVersion"||
+  if(binding||!scheduledExecution||!item||Object.keys(item).sort().join(",")!=="evidenceHash,model,occurrenceId,owner,path,provider,ref,scheduleId,source,workloadVersion"||
      !ID.test(item.occurrenceId||"")||!ID.test(item.scheduleId||"")||!ID.test(item.owner||"")||item.source!==slug||item.ref!==ref||
      typeof authorize!=="function"||typeof commitCompleted!=="function"||!prepared||prepared.role!=="researcher"||
      prepared.provider!==item.provider||prepared.model!==item.model||prepared.version!==item.workloadVersion)throw problem("SCHEDULE_UNAVAILABLE");
   function allowed(){
    try{
     if(signal?.aborted||authorize()!==true||auth.status().passwordSetupRequired!==false||auth.getAdminSubject()!==item.owner||
-       sourceAllowed({subject:item.owner},approvedSource)!==true||!prepared.isCurrent()||indexed(item.path).digest!==item.evidenceHash)return false;
+       scopeAllowed({subject:item.owner},approvedSource)!==true||!prepared.isCurrent()||indexed(item.path).digest!==item.evidenceHash)return false;
     const binding=readLocalOwnerBinding({directory:ownerDirectory});
     if(!binding.passwordConfigured||binding.subject!==item.owner)return false;
     const claim=db.prepare("SELECT r.state AS run_state,s.state AS schedule_state,s.owner,s.owner_proof,s.slug,s.ref,s.path,s.evidence_hash,s.workload_version,s.provider,s.model,s.limits_proof FROM local_research_schedule_runs r JOIN local_research_schedules s ON s.id=r.schedule_id WHERE r.id=? AND s.id=?").get(item.occurrenceId,item.scheduleId);
@@ -285,6 +311,38 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    return {jobId,state:row(item.owner,jobId).state};
   }
  }
- return Object.freeze({capability,enqueue,retry,list,weekly,get,artifact,wikiPublish,wikiList,wikiRead,wikiWithdraw,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
+ return Object.freeze({capability,enqueue,retry,list,weekly,get,artifact,...(binding?{staleMetadata,cancelStale}:{}),wikiPublish,wikiList,wikiRead,wikiWithdraw,run,cancel,recoverInterrupted,...(scheduledExecution&&!binding?{executeScheduled}:{})});
+ }
+ const primary=scope(source,sourceAllowed);
+ // Scoped facade shares one coordinator, active lease map and DB ledger. No worker/timer per source.
+ function forSource(input,access,authority){
+  if(!access||access.slug===source.slug||typeof authority?.authorize!=="function"||typeof authority?.issueMachineBinding!=="function")throw problem("SOURCE_UNAVAILABLE");
+  const check=(request)=>{const cur=authority.authorize(request,access.sourceId,access.ref),proof=authority.issueMachineBinding(request,access.sourceId,access.ref);if(!cur||!proof||cur.slug!==access.slug||cur.version!==access.version||proof.version!==access.version||proof.slug!==access.slug||proof.ref!==access.ref)return null;return proof;};
+  if(!check(input))throw problem("SOURCE_UNAVAILABLE");
+  return scope({approvedSource:true,slug:access.slug,ref:access.ref},(_principal,_source,request)=>Boolean(check(request)),check);
+ }
+ return Object.freeze({...primary,forSource,dispatchBusy});
 }
-module.exports={createLocalResearcher,researchWeek};
+function verifyResearchJobBindings(db,{ownerSubject,ownerGeneration,primarySlug}={}){
+ const has=name=>Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+ if(!ID.test(ownerSubject??"")||canonicalSourcePath(primarySlug+"/file")!==primarySlug)throw problem("JOB_UNAVAILABLE");
+ if(!has("local_research_job_bindings")){if(has("local_research_jobs")&&db.prepare("SELECT 1 FROM local_research_jobs WHERE slug<>? LIMIT 1").get(primarySlug)||has("local_research_artifacts")&&db.prepare("SELECT 1 FROM local_research_artifacts WHERE slug<>? LIMIT 1").get(primarySlug))throw problem("JOB_UNAVAILABLE");return true;}
+ const sha=/^[a-f0-9]{64}$/,refPattern=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+ const rows=db.prepare("SELECT * FROM local_research_job_bindings LIMIT 50001").all();if(rows.length>50000)throw problem("JOB_UNAVAILABLE");
+ if(has("local_research_jobs")&&db.prepare("SELECT 1 FROM local_research_jobs j LEFT JOIN local_research_job_bindings b ON b.job_id=j.id WHERE j.slug<>? AND b.job_id IS NULL LIMIT 1").get(primarySlug))throw problem("JOB_UNAVAILABLE");
+ if(has("local_research_artifacts")&&db.prepare("SELECT 1 FROM local_research_artifacts a LEFT JOIN local_research_job_bindings b ON b.job_id=a.job_id WHERE a.slug<>? AND b.job_id IS NULL LIMIT 1").get(primarySlug))throw problem("JOB_UNAVAILABLE");
+ if(!rows.length)return true;
+ if(!["local_research_jobs","local_source_registry","local_source_activation","local_research_artifacts","local_research_schedule_jobs"].every(has))throw problem("JOB_UNAVAILABLE");
+ for(const b of rows){
+  const job=db.prepare("SELECT * FROM local_research_jobs WHERE id=?").get(b.job_id),source=db.prepare("SELECT id,slug,state,descriptor_json FROM local_source_registry WHERE id=?").get(b.source_id),activation=db.prepare("SELECT * FROM local_source_activation WHERE source_id=?").get(b.source_id);
+  if(!ID.test(b.job_id??"")||!ID.test(b.source_id??"")||!Number.isSafeInteger(b.activation_version)||b.activation_version<1||!Number.isSafeInteger(b.workload_version)||b.workload_version<1||!sha.test(b.source_proof??"")||!sha.test(b.owner_proof??"")||!job||job.owner!==ownerSubject||!source||source.state==="primary"||source.slug!==job.slug||canonicalSourcePath(job.path)!==job.slug||!refPattern.test(job.ref??"")||!sha.test(job.evidence_hash??"")||!activation||activation.owner_subject!==ownerSubject||activation.source_slug!==job.slug||!Number.isSafeInteger(activation.version)||activation.version<b.activation_version||db.prepare("SELECT 1 FROM local_research_schedule_jobs WHERE job_id=?").get(b.job_id))throw problem("JOB_UNAVAILABLE");
+  if(activation.version===b.activation_version){
+   if(activation.source_ref!==job.ref||activation.source_proof!==b.source_proof)throw problem("JOB_UNAVAILABLE");
+   if(typeof ownerGeneration==="string"&&activation.owner_proof===hash("project-brain/source-activation/v1\u0000"+ownerSubject+"\u0000"+ownerGeneration)&&b.owner_proof!==hash("local-research-job-owner\u0000"+ownerGeneration))throw problem("JOB_UNAVAILABLE");
+  }
+  const artifact=db.prepare("SELECT owner,slug,ref,path,evidence_hash FROM local_research_artifacts WHERE job_id=?").get(b.job_id);
+  if((job.state==="complete")!==Boolean(artifact)||artifact&&["owner","slug","ref","path","evidence_hash"].some(k=>artifact[k]!==job[k]))throw problem("JOB_UNAVAILABLE");
+ }
+ return true;
+}
+module.exports={createLocalResearcher,researchWeek,verifyResearchJobBindings};

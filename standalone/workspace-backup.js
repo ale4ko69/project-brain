@@ -76,6 +76,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
   const {owner,workspace}=stateConfig(dir,config);let roots;
   try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector,allSources:vectorExport==="all"}}:{})});}catch(e){if(vectorExport&&e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED")throw fail(e.message);throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
   try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Private source-scoped history failed verification; backup/restore refused");}
+  try{require("./local-researcher").verifyResearchJobBindings(db,{ownerSubject:owner.subject,ownerGeneration:owner.generation,primarySlug:config.source.slug});}catch{throw fail("Private Researcher job binding failed verification");}
   try{require("./team-metadata").verifyTeamMetadata(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team metadata failed verification");}
   try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private member metadata failed verification");}
   try{require("./team-memberships").verifyMemberships(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team membership failed verification");}
@@ -112,6 +113,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector,allSources:vectorExport==="all"}}:{})});}catch{throw fail("Restored candidate indexes changed during recovery");}
    try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}
+   try{require("./local-researcher").verifyResearchJobBindings(db,{ownerSubject:owner.subject,ownerGeneration:owner.generation,primarySlug:config.source.slug});}catch{throw fail("Restored Researcher job binding failed verification");}
   }
   return {sourceDigest:row.source_digest,storageDigest:row.storage_digest,fileCount:row.file_count};
  }finally{db.close();}

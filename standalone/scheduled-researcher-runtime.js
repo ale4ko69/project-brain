@@ -8,7 +8,7 @@ function createScheduledResearcherRuntime({exclusiveRuntime=false,workerEnabled=
  if(exclusiveRuntime!==true||typeof workerEnabled!=="boolean")throw Error("Explicit locked workspace and worker opt-in required");
  const common={db,auth,knowledge,source,workloads,sourceAllowed,clock};
  const researcher=createLocalResearcher({...common,scheduledExecution:workerEnabled,ownerDirectory});
- const schedules=createLocalResearchSchedule({...common,ownerDirectory,exclusiveRuntime:true,workerEnabled,atomicCommitRequired:true,execute:workerEnabled?researcher.executeScheduled:null});
+ const schedules=createLocalResearchSchedule({...common,ownerDirectory,exclusiveRuntime:true,workerEnabled,atomicCommitRequired:true,dispatchBusy:researcher.dispatchBusy,execute:workerEnabled?researcher.executeScheduled:null});
  // Public management only; never return the internal occurrence dispatcher
  // to the HTTP/UI layer. The scheduler holds it in its private closure.
  const {executeScheduled,...manual}=researcher;
