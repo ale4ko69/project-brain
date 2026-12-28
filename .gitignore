@@ -310,3 +310,6 @@
 !/shared/reviewed-project-brain-runtime-e6c3.json
 !/tests/reviewed-public-runtime.test.js
 !/docs/reviewed-runtime-staging.md
+
+!/tools/stage-public-project-brain.js
+!/tests/public-project-brain-staging.test.js
