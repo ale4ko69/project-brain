@@ -24,7 +24,7 @@ function researchWeek(weekStart){
 function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
  if(!Number.isSafeInteger(heartbeatMs)||heartbeatMs<10||heartbeatMs>60000||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function"||typeof clock!=="function"||typeof scheduledExecution!=="boolean"||scheduledExecution&&typeof ownerDirectory!=="string"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||"")))throw problem("RESEARCHER_UNAVAILABLE");
  const approvedSource=Object.freeze({...source}),slug=approvedSource.slug,ref=approvedSource.ref,active=new Map();
- db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_retries (previous_id TEXT PRIMARY KEY,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_heartbeats (job_id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
+ db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_retries (previous_id TEXT PRIMARY KEY,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_heartbeats (job_id TEXT PRIMARY KEY,at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_wiki(job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,note_hash TEXT NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL,published_at INTEGER NOT NULL,withdrawn_at INTEGER)");
  const now=()=>clock().getTime();
  function owner(input){
   try{
@@ -101,6 +101,60 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   if(!stored||typeof stored.summary!=="string"||containsCredential(stored.summary))throw problem("ARTIFACT_UNAVAILABLE");
   const citations=JSON.parse(stored.citations_json);if(!Array.isArray(citations)||citations.length!==1||citations[0]!==job.path)throw problem("ARTIFACT_UNAVAILABLE");
   return {jobId:id,source:slug,ref,path:job.path,summary:stored.summary,citations,provider:stored.provider,model:stored.model,createdAt:stored.created_at,kind:"generated-research-note"};
+ }
+ // Generated Wiki is deliberately separate from approved source evidence.
+ // The body stays in the already validated private artifact store. Every
+ // current read revalidates source and fingerprint plus publication digest.
+ const wikiCategories=new Set(["general","architecture","module","api"]);
+ function wikiTitle(value){return typeof value==="string"&&value===value.trim()&&value.length>=1&&value.length<=100&&/^[\p{L}\p{N} _.,()/-]+$/u.test(value)&&!containsCredential(value);}
+ function wikiRow(subject,id){if(typeof id!=="string"||!ID.test(id))throw problem("WIKI_UNAVAILABLE");const value=db.prepare("SELECT * FROM local_research_wiki WHERE job_id=? AND owner=? AND slug=?").get(id,subject,slug);if(!value)throw problem("WIKI_UNAVAILABLE");return value;}
+ function wikiProjection(r,state){return {id:r.job_id,source:r.slug,ref:r.ref,path:r.path,title:r.title,category:r.category,publishedAt:r.published_at,withdrawnAt:r.withdrawn_at,state,kind:"generated-research-wiki"};}
+ function wikiInspect(input,principal,r){
+  if(!wikiTitle(r.title)||!wikiCategories.has(r.category)||canonicalSourcePath(r.path)!==slug||!ID.test(r.job_id)||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r.ref))throw problem("WIKI_UNAVAILABLE");
+  if(r.withdrawn_at!==null)return {page:wikiProjection(r,"withdrawn")};
+  if(r.ref!==ref||!ready())return {page:wikiProjection(r,"held-stale")};
+  try{
+   const j=row(principal.subject,r.job_id),note=artifact(input,r.job_id);
+   if(j.path!==r.path||j.ref!==r.ref||j.evidence_hash!==r.evidence_hash||hash(note.summary)!==r.note_hash||note.summary.length>16000||!note.summary.trim()||note.citations[0]!==r.path)throw problem("WIKI_UNAVAILABLE");
+   return {page:wikiProjection(r,"published"),note};
+  }catch{return {page:wikiProjection(r,"held-invalid")};}
+ }
+ function wikiPublish(input,{id,title,category,approved=false}={}){
+  const principal=owner(input);
+  if(approved!==true||!wikiTitle(title)||!wikiCategories.has(category))throw problem("EXPLICIT_APPROVAL_REQUIRED");
+  const j=row(principal.subject,id),note=artifact(input,id);
+  if(!note.summary.trim()||note.summary.length>16000)throw problem("WIKI_UNAVAILABLE");
+  transaction(()=>{
+   const prior=db.prepare("SELECT * FROM local_research_wiki WHERE job_id=?").get(id);
+   if(prior){
+    if(prior.owner===principal.subject&&prior.slug===slug&&prior.ref===ref&&prior.path===j.path&&prior.evidence_hash===j.evidence_hash&&prior.note_hash===hash(note.summary)&&prior.title===title&&prior.category===category&&prior.withdrawn_at===null)return;
+    throw problem("WIKI_UNAVAILABLE");
+   }
+   if(db.prepare("SELECT count(*) n FROM local_research_wiki WHERE owner=? AND slug=?").get(principal.subject,slug).n>=100)throw problem("WIKI_LIMIT");
+   db.prepare("INSERT INTO local_research_wiki VALUES(?,?,?,?,?,?,?,?,?,?,NULL)").run(id,principal.subject,slug,ref,j.path,j.evidence_hash,hash(note.summary),title,category,now());
+  });
+  return wikiInspect(input,principal,wikiRow(principal.subject,id)).page;
+ }
+ function wikiList(input,{query=""}={}){
+  const principal=owner(input);
+  if(typeof query!=="string"||query.length>100||containsCredential(query))throw problem("WIKI_UNAVAILABLE");
+  const q=query.trim().toLocaleLowerCase("en"),rows=db.prepare("SELECT * FROM local_research_wiki WHERE owner=? AND slug=? ORDER BY published_at DESC,job_id LIMIT 101").all(principal.subject,slug);
+  if(rows.length>100)throw problem("WIKI_LIMIT");
+  const counts={published:0,"held-stale":0,"held-invalid":0,withdrawn:0},pages=[];
+  for(const r of rows){const {page,note}=wikiInspect(input,principal,r);counts[page.state]++;
+   if(!q||note&&[page.title,page.category,page.path,note.summary].some(v=>v.toLocaleLowerCase("en").includes(q)))pages.push(page);
+  }
+  return {source:slug,ref,counts,pages,kind:"generated-research-wiki"};
+ }
+ function wikiRead(input,id){
+  const principal=owner(input),{page,note}=wikiInspect(input,principal,wikiRow(principal.subject,id));
+  if(!note)throw problem("WIKI_UNAVAILABLE");
+  return {...page,summary:note.summary,citations:note.citations.map(path=>({path,ref:page.ref})),provider:note.provider,model:note.model};
+ }
+ function wikiWithdraw(input,{id,approved=false}={}){
+  const principal=owner(input);if(approved!==true)throw problem("EXPLICIT_APPROVAL_REQUIRED");wikiRow(principal.subject,id);
+  db.prepare("UPDATE local_research_wiki SET withdrawn_at=? WHERE job_id=? AND owner=? AND slug=? AND withdrawn_at IS NULL").run(now(),id,principal.subject,slug);
+  return wikiInspect(input,principal,wikiRow(principal.subject,id)).page;
  }
  function cancel(input,id){
   const principal=owner(input),job=row(principal.subject,id);
@@ -237,6 +291,6 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    return {jobId,state:row(item.owner,jobId).state};
   }
  }
- return Object.freeze({capability,enqueue,retry,list,weekly,get,artifact,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
+ return Object.freeze({capability,enqueue,retry,list,weekly,get,artifact,wikiPublish,wikiList,wikiRead,wikiWithdraw,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
 }
 module.exports={createLocalResearcher,researchWeek};

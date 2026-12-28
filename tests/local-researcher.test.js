@@ -126,3 +126,29 @@ test("weekly UTC history is owner scoped, half-open, read-only and preserves ret
  assert.throws(()=>service.weekly({...x.input,csrf:"A".repeat(43)},"2026-12-21"));
  x.allow(false);assert.throws(()=>service.weekly(x.input,"2026-12-21"));assert.equal(x.calls.length,0);
 });
+
+test("generated Wiki explicit owner publish, exact note digest search/read, withdrawn and stale hold without source mutation",{skip},async t=>{
+ const x=await fixture(t),before=x.db.prepare("SELECT path,content FROM wiki_search ORDER BY path").all();
+ const first=enqueue(x);assert.throws(()=>x.service.wikiPublish(x.input,{id:first.id,title:"Orchid architecture",category:"architecture",approved:true}));
+ await x.service.run(x.input,{id:first.id,approved:true});assert.equal(x.calls.length,1);
+ const request={id:first.id,title:"Orchid architecture",category:"architecture",approved:true};
+ assert.throws(()=>x.service.wikiPublish(x.input,{...request,approved:false}));
+ assert.throws(()=>x.service.wikiPublish(x.input,{...request,title:"<script>no</script>"}));
+ assert.throws(()=>x.service.wikiPublish({...x.input,csrf:"A".repeat(43)},request));
+ const page=x.service.wikiPublish(x.input,request);assert.equal(page.state,"published");assert.deepEqual(x.service.wikiPublish(x.input,request),page);
+ assert.throws(()=>x.service.wikiPublish(x.input,{...request,title:"Different"}));
+ assert.equal(x.service.wikiList(x.input,{query:"architecture"}).pages[0].id,first.id);
+ assert.equal(x.service.wikiList(x.input,{query:"synthetic researcher"}).pages[0].id,first.id);
+ assert.equal(x.service.wikiList(x.input,{query:"not a match"}).pages.length,0);
+ const read=x.service.wikiRead(x.input,first.id);assert.equal(read.kind,"generated-research-wiki");assert.deepEqual(read.citations,[{path:x.path,ref:x.source.ref}]);
+ assert.equal(x.calls.length,1);assert.deepEqual(x.db.prepare("SELECT path,content FROM wiki_search ORDER BY path").all(),before);
+ x.db.prepare("UPDATE local_research_artifacts SET summary='tampered' WHERE job_id=?").run(first.id);
+ assert.equal(x.service.wikiList(x.input).pages[0].state,"held-invalid");assert.throws(()=>x.service.wikiRead(x.input,first.id));assert.equal(x.service.wikiList(x.input,{query:"tampered"}).pages.length,0);
+ x.db.prepare("UPDATE local_research_artifacts SET summary=? WHERE job_id=?").run(read.summary,first.id);
+ const db2=new DatabaseSync(x.filename);t.after(()=>db2.close());const restored=createLocalResearcher({...x.options,db:db2});assert.deepEqual(restored.wikiRead(x.input,first.id),read);
+ const second=enqueue(x);await x.service.run(x.input,{id:second.id,approved:true});x.service.wikiPublish(x.input,{...request,id:second.id,title:"Orchid module",category:"module"});
+ assert.throws(()=>x.service.wikiWithdraw(x.input,{id:second.id}));assert.equal(x.service.wikiWithdraw(x.input,{id:second.id,approved:true}).state,"withdrawn");assert.throws(()=>x.service.wikiRead(x.input,second.id));assert(x.service.artifact(x.input,second.id).summary);
+ x.allow(false);assert.throws(()=>x.service.wikiList(x.input));x.allow(true);
+ const next=await x.changeRef(),repinned=createLocalResearcher({...x.options,source:next});const history=repinned.wikiList(x.input);
+ assert.deepEqual(history.counts,{published:0,"held-stale":1,"held-invalid":0,withdrawn:1});assert.equal(repinned.wikiList(x.input,{query:"Orchid"}).pages.length,0);assert.throws(()=>repinned.wikiRead(x.input,first.id));assert(!JSON.stringify(history).includes(read.summary));assert.equal(x.calls.length,2);
+});
