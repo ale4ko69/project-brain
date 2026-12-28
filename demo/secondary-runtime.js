@@ -62,7 +62,9 @@ async function loadSecondaryRuntime({env,root,pin=PIN,embeddingFactory=createBge
   // Never trust a changed/replaced staged artifact while the current runtime
   // is serving it. No automatic rescan, replacement, deletion or fallback.
   const currentProof=()=>{try{const current=privatePath(dbFile),p=privatePath(proofFile);if(current.dev!==opened.dev||current.ino!==opened.ino||current.size!==opened.size||current.mtimeMs!==opened.mtimeMs||current.ctimeMs!==opened.ctimeMs||hash(readPrivate(proofFile,64*1024).bytes)!==env.DEMO_SECONDARY_SOURCE_PROOF_SHA256||p.size!==proofBytes.length)return null;return publication;}catch{return null;}};
-  return {slug:BRAIN,origin:ORIGIN,ref:pin.ref,knowledge,historyDb,currentProof,counts,close(){historyDb.close();db.close();}};
+  const paths=Object.freeze(rows.map(row=>row.path));
+  const indexedPaths=()=>{if(!currentProof())throw fail();return paths.slice();};
+  return {slug:BRAIN,origin:ORIGIN,ref:pin.ref,knowledge,historyDb,currentProof,counts,indexedPaths,close(){historyDb.close();db.close();}};
  }catch{try{historyDb?.close();}catch{}try{db?.close();}catch{}return null;}
 }
 module.exports={loadSecondaryRuntime,PIN,validateProof};

@@ -52,6 +52,6 @@ function createHostedCatalog({knowledge,history,sourcePolicy,secondary=null,sour
   }
   return out;
  }
- return Object.freeze({guarded,selection,selectedRoute,brainHistory,brainPolicy,scopedKnowledge,secondaryRef,available,permitted:(identity,slug,ref)=>proof(identity,slug,ref)!==null,gate:gate()});
+ return Object.freeze({guarded,selection,selectedRoute,brainHistory,brainPolicy,scopedKnowledge,secondaryRef,available,proofVersion:proof,permitted:(identity,slug,ref)=>proof(identity,slug,ref)!==null,gate:gate()});
 }
 module.exports={createHostedCatalog,selection,selectedRoute,FABRIC,BRAIN,ORIGIN};

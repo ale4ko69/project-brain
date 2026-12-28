@@ -34,7 +34,16 @@ function createHandler(options){
   const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role)return send(403,{error:"Source access unavailable"});
   const sources=await catalog.available(fresh),last=await authenticateRequest(req);if(last.subject!==fresh.subject||last.role!==fresh.role)return send(403,{error:"Source access unavailable"});return send(200,{sources:sources.filter(s=>catalog.permitted(last,s.slug,s.ref))});
  },recover:()=>false};
- const routeFor=url=>catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
+ const researchSourceRoute={async handle({req,send,json,authenticateRequest}){
+  const identity=await authenticateRequest(req),body=await json(req);
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).sort().join(",")!=="ref,slug,weekStart"||typeof body.slug!=="string"||typeof body.ref!=="string"||typeof body.weekStart!=="string")return send(400,{error:"Invalid Researcher source request"});
+  try{require("../shared/research-week").researchWeek(body.weekStart);}catch{return send(400,{error:"Choose a Monday UTC date"});}
+  const fresh=await authenticateRequest(req),same=(a,b)=>a.subject===b.subject&&a.role===b.role;
+  if(!same(identity,fresh))return send(403,{error:"Researcher source unavailable"});
+  const prior=catalog.proofVersion(fresh,body.slug,body.ref);if(prior===null||typeof options.researchSourceStatus!=="function")return send(403,{error:"Researcher source unavailable"});
+  try{const data=await options.researchSourceStatus(body.slug,body.ref,body.weekStart),last=await authenticateRequest(req);if(!same(fresh,last)||catalog.proofVersion(last,body.slug,body.ref)!==prior||data.source.slug!==body.slug||data.source.ref!==body.ref)throw Error();return send(200,data);}catch{return send(403,{error:"Researcher source unavailable"});}
+ },recover:()=>false};
+ const routeFor=url=>catalog&&url==="/auth/demo/researcher/source-status"?researchSourceRoute:catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
  const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});
  const retrievalAdmission=createHostedRetrievalAdmission();
  if(catalog&&!options.auth)throw Error("Second source requires hosted authenticated identity");
@@ -129,7 +138,7 @@ async function main(){
   return {indexedFiles:db.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:db.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:db.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
  }
  let handler;
- try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts}:{})});}
+ try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts})}:{})});}
  catch(e){if(!secondary)throw e;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");handler=createHandler(common);}
  const server=http.createServer(handler);server.requestTimeout=15000;server.headersTimeout=10000;
  server.listen(c.port,"127.0.0.1",()=>console.log("Project Brain retrieval demo listening on VM loopback port 8080"));

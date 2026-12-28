@@ -385,3 +385,6 @@
 !/demo/secondary-runtime.js
 
 !/tests/mobile-page-routes.test.js
+
+!/demo/research-source-status.js
+!/tests/hosted-research-source-status.test.js
