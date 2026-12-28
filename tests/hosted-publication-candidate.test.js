@@ -17,6 +17,7 @@ function fixture(t){
   const c=byId.get(parts[0]);assert(c);
   if(method==="GET"&&parts[1]==="count")return response(c.rows.length);
   if(method==="POST"&&parts[1]==="upsert"){if(beforeUpsert)await beforeUpsert(c);body.ids.forEach((id,i)=>c.rows.push({id,meta:body.metadatas[i],vector:body.embeddings[i]}));c.dimension=384;writes.push(["upsert",c.name]);return response({});}
+  if(method==="POST"&&parts[1]==="query")return response({metadatas:[c.rows.map(r=>r.meta)]});
   if(method==="POST"&&parts[1]==="get"){const rows=c.rows.filter(r=>body.ids.includes(r.id));return response({ids:rows.map(r=>r.id),metadatas:rows.map(r=>r.meta),embeddings:rows.map(r=>r.vector)});}
   if(method==="PUT"){c.metadata=body.new_metadata;writes.push(["complete",c.name]);return response({});}
   throw Error("Unexpected synthetic Chroma operation");
@@ -62,4 +63,53 @@ test("explicit same-pin repair uses a new namespace; forged private tables and p
  const bytes=fs.readFileSync(file),proof={...a.proof,db:{...a.proof.db,sha256:hash(bytes),bytes:bytes.length}},raw=Buffer.from(JSON.stringify(proof));fs.writeFileSync(path.join(forged,"source-proof.json"),raw,{mode:0o600});
  assert.throws(()=>readFabricPrior({directory:forged,expected,proofSha256:hash(raw)},{...expected,ref:"e".repeat(40)}),/pure knowledge/);
  const alias=path.join(f.parent,"alias");fs.symlinkSync(original,alias);assert.throws(()=>readFabricPrior({directory:alias,expected,proofSha256:a.proofSha256},{...expected,ref:"e".repeat(40)}));
+});
+
+test("approved Fabric startup loads only a read-only immutable source and keeps the control database untouched",{skip:process.platform!=="linux"},async t=>{
+ const {loadFabricPublication}=require("../demo/fabric-publication"),f=fixture(t),s=await f.snapshot(),expected=f.expected(s),directory="fabric-publication-"+"a".repeat(32),outputDir=path.join(f.parent,directory);
+ const staged=await stageFixedCandidate({checkoutDir:f.checkout,expected,outputDir,authorize:()=>true,vector:f.vector,request:f.request,embeddingRequest:f.embeddingRequest});
+ const pointer={schemaVersion:1,directory,expected,proofSha256:staged.proofSha256,policyVersion:7},raw=Buffer.from(JSON.stringify(pointer)),pointerFile=path.join(f.parent,"fabric-active.json");fs.writeFileSync(pointerFile,raw,{mode:0o600});
+ const controlFile=path.join(f.parent,"control.sqlite"),control=new DatabaseSync(controlFile);control.exec("CREATE TABLE source_policy(version INTEGER,state TEXT);INSERT INTO source_policy VALUES(7,'active');CREATE TABLE private_owner_history(secret TEXT);INSERT INTO private_owner_history VALUES('private control')");
+ t.after(()=>control.close());const sourcePolicy={record:()=>control.prepare("SELECT * FROM source_policy").get()},env={DEMO_FABRIC_PUBLICATION_ENABLED:"true",DEMO_FABRIC_PUBLICATION_POINTER_SHA256:hash(raw),AUTH_CENTER_ENABLED:"true",VECTOR_MODE:"bge",SOURCE_PINNED_REF:expected.ref,CHROMA_INTERNAL_HTTP_URL:f.vector.url,EMBEDDING_INTERNAL_HTTP_URL:f.vector.embeddingUrl};
+ const options={env,root:f.parent,sourcePolicy,request:f.request,embeddingRequest:f.embeddingRequest};
+ assert.equal(await loadFabricPublication({...options,env:{}}),null);
+ await assert.rejects(loadFabricPublication({...options,env:{...env,DEMO_FABRIC_PUBLICATION_POINTER_SHA256:"b".repeat(64)}}),/publication unavailable/);
+ await assert.rejects(loadFabricPublication({...options,env:{...env,SOURCE_PINNED_REF:"b".repeat(40)}}),/publication unavailable/);
+ control.exec("UPDATE source_policy SET version=8");await assert.rejects(loadFabricPublication(options),/publication unavailable/);control.exec("UPDATE source_policy SET version=7");
+ const before=f.writes.length,body=fs.readFileSync(path.join(outputDir,"knowledge.sqlite")),active=await loadFabricPublication(options);t.after(()=>active.close());
+ assert.equal(active.ref,expected.ref);assert.equal(active.knowledge.checkpoint.get(F).ref,expected.ref);assert.equal(active.knowledge.checkpoint.get(B),null);assert.equal(active.counts.indexedFiles,s.files.length);assert.equal((await active.verifyCurrent()).vectorCount,expected.bodyChunks);assert.match(active.knowledge.readIndexedFile(F,F+"/README.md",expected.ref).text,/Orchid initial source\.$/);assert.throws(()=>active.knowledge.readIndexedFile(F,F+"/README.md","c".repeat(40)));assert.throws(()=>active.db.exec("CREATE TABLE nope(x)"));assert.equal(active.db.prepare("SELECT count(*) n FROM sqlite_master WHERE name='private_owner_history'").get().n,0);
+ assert.equal(control.prepare("SELECT secret FROM private_owner_history").get().secret,"private control");assert.deepEqual(fs.readFileSync(path.join(outputDir,"knowledge.sqlite")),body);assert.equal(f.writes.length,before);
+ // An operator can review another pointer without affecting the currently
+ // opened immutable generation. Changed source artifacts fail closed.
+ fs.writeFileSync(pointerFile,JSON.stringify({...pointer,policyVersion:8}),{mode:0o600});assert.equal(active.knowledge.checkpoint.get(F).ref,expected.ref);await assert.rejects(loadFabricPublication(options));
+ fs.appendFileSync(path.join(outputDir,"source-proof.json")," ");assert.equal(active.knowledge.checkpoint.get(F),null);assert.throws(()=>active.knowledge.readIndexedFile(F,F+"/README.md",expected.ref));
+});
+
+
+test("loaded immutable Fabric serves actual authorized Chat, pages, Dashboard and Researcher status while control DB remains separate",{skip:process.platform!=="linux",timeout:15000},async t=>{
+ const {createKnowledge}=require("../runtime/knowledge"),{createDemoHistory}=require("../runtime/history"),{createSourcePolicy}=require("../demo/source-policy"),{createHostedResearchSourceReader}=require("../demo/research-source-status"),{createAdminObservability}=require("../demo/admin-observability"),{createDemoObservability}=require("../demo/guest-observability"),{loadFabricPublication,assertSamePinHistory}=require("../demo/fabric-publication"),{createHandler}=require("../demo"),{currentResearchWeek}=require("../shared/research-week"),{randomUUID}=require("node:crypto"),http=require("node:http"),{once}=require("node:events");
+ const f=fixture(t),snapshot=await f.snapshot(),expected=f.expected(snapshot),ref=expected.ref,brainRef="b".repeat(40),directory="fabric-publication-"+"a".repeat(32),staged=await stageFixedCandidate({checkoutDir:f.checkout,expected,outputDir:path.join(f.parent,directory),authorize:()=>true,vector:f.vector,request:f.request,embeddingRequest:f.embeddingRequest});
+ const control=new DatabaseSync(":memory:"),brainDb=new DatabaseSync(":memory:"),historyDb=new DatabaseSync(":memory:"),brainHistory=new DatabaseSync(":memory:");t.after(()=>[control,brainDb,historyDb,brainHistory].forEach(db=>db.close()));
+ const vector={replace:async()=>{},search:async slug=>[slug+"/README.md"]},legacy=createKnowledge(control,{vectorAdapter:vector}),brain=createKnowledge(brainDb,{vectorAdapter:vector});
+ await legacy.index(F,[{relativePath:"legacy.md",content:"Never serve stale legacy content",hash:"a".repeat(64)}],ref);await brain.index(B,[{relativePath:"README.md",content:"Brain fixture",hash:"b".repeat(64)}],brainRef);
+ const owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111",dailyLimit:10},guest={...owner,role:"demo",subject:"22222222-2222-4222-8222-222222222222"};
+ control.exec("CREATE TABLE demo_invitations(subject TEXT,active INTEGER,expires_at INTEGER)");control.prepare("INSERT INTO demo_invitations VALUES(?,1,?)").run(guest.subject,Date.now()+60000);
+ const policy=createSourcePolicy(control,{getAdminSubject:()=>owner.subject}),pointer={schemaVersion:1,directory,expected,proofSha256:staged.proofSha256,policyVersion:policy.record(F).version},raw=Buffer.from(JSON.stringify(pointer));fs.writeFileSync(path.join(f.parent,"fabric-active.json"),raw,{mode:0o600});
+ const env={DEMO_FABRIC_PUBLICATION_ENABLED:"true",DEMO_FABRIC_PUBLICATION_POINTER_SHA256:hash(raw),AUTH_CENTER_ENABLED:"true",VECTOR_MODE:"bge",SOURCE_PINNED_REF:ref,CHROMA_INTERNAL_HTTP_URL:f.vector.url,EMBEDDING_INTERNAL_HTTP_URL:f.vector.embeddingUrl},active=await loadFabricPublication({env,root:f.parent,sourcePolicy:policy,request:f.request,embeddingRequest:f.embeddingRequest});t.after(()=>active.close());
+ const history=createDemoHistory(historyDb,{sourceSlug:F}),saved=history.create(guest);history.append(guest,saved.id,randomUUID(),"initial","retrieval",{status:"retrieval-only",citations:[{path:F+"/README.md",ref,title:"Original"}]});assertSamePinHistory(historyDb,ref);
+ const old=history.create(owner);history.append(owner,old.id,randomUUID(),"different","retrieval",{status:"retrieval-only",citations:[{path:F+"/README.md",ref:"e".repeat(40),title:"Other"}]});assert.throws(()=>assertSamePinHistory(historyDb,ref));history.remove(owner,old.id);assertSamePinHistory(historyDb,ref);
+ const secondary={slug:B,origin:BRAIN_ORIGIN,ref:brainRef,knowledge:brain,historyDb:brainHistory,currentProof:()=>({slug:B,ref:brainRef,version:1,vectorProof:{fixture:"isolated"}}),indexedPaths:()=>[B+"/README.md"]};
+ const sourceCounts=async(slug)=>slug===F?active.counts:{indexedFiles:1,graphNodes:1,graphEdges:0,vectorCount:1};
+ const knowledge=active.knowledge,knowledgeDb=active.db,adminApi=createAdminObservability({db:control,knowledgeDb,knowledge,vector:active.vector,getAdminSubject:()=>owner.subject,sourcePolicy:policy}),guestObservability=createDemoObservability({db:control,knowledgeDb,knowledge,sourcePolicy:policy,vector:active.vector}),auth={authenticate:async({sessionId})=>sessionId==="a".repeat(43)?owner:guest};
+ const handler=createHandler({knowledge,history,sourcePolicy:policy,auth,secondary,sourceCounts,adminApi,guestObservability,researchSourceStatus:createHostedResearchSourceReader({db:control,knowledgeDb,knowledge,secondary,sourceCounts})});const server=http.createServer(handler);server.listen(0,"127.0.0.1");await once(server,"listening");t.after(()=>new Promise(r=>server.close(r)));const origin="http://127.0.0.1:"+server.address().port;
+ async function post(route,body,who="b",headers={}){const r=await fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Cookie:"__Host-ai-brain-session="+who.repeat(43),...headers},body:JSON.stringify(body)});return {status:r.status,data:await r.json()};}
+ const pick={"X-Project-Brain-Source":F,"X-Project-Brain-Ref":ref};
+ const status=await post("/auth/demo/researcher/source-status",{slug:F,ref,weekStart:currentResearchWeek()});assert.equal(status.status,200);assert.equal(status.data.index.files,2);assert.deepEqual(status.data.files,[F+"/README.md",F+"/architecture.md"]);
+ assert.equal((await adminApi.dashboard(owner)).counts.indexedPages,2);assert.equal((await guestObservability.view(guest)).counts.indexedFiles,2);
+ const page=await post("/source/read",{path:F+"/README.md",ref},"b",pick);assert.equal(page.status,200);assert.match(page.data.text,/Orchid initial source/);
+ assert.notEqual((await post("/source/read",{path:F+"/legacy.md",ref},"b",pick)).status,200);
+ const chat=await post("/search",{question:"Orchid",mode:"retrieval",chatId:saved.id,requestId:randomUUID()},"b",pick);assert.equal(chat.status,200,JSON.stringify(chat.data));assert(chat.data.citations.some(c=>c.path===F+"/README.md"&&c.ref===ref));assert(!JSON.stringify(chat.data).includes("Never serve stale legacy content"));
+ assert.equal(history.read(guest,saved.id).turns.length,2);assertSamePinHistory(historyDb,ref);
+ policy.change(owner,{slug:F,state:"disabled",scope:"public-demo",version:policy.record(F).version});assert.notEqual((await post("/source/read",{path:F+"/README.md",ref},"b",pick)).status,200);assert.notEqual((await post("/auth/demo/researcher/source-status",{slug:F,ref,weekStart:currentResearchWeek()})).status,200);
+ assert.equal(control.prepare("SELECT count(*) n FROM wiki_search").get().n,1);assert.equal(active.db.prepare("SELECT count(*) n FROM wiki_search").get().n,2);
 });

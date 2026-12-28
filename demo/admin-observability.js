@@ -31,14 +31,14 @@ function approvedSourceRegistry(raw="[]"){
  }
  return map;
 }
-function createAdminObservability({db,vector,getAdminSubject,sourcePolicy=null,scanner=null,providerSettings=null,env={},readDbBytes=()=>null,clock=()=>new Date()}={}){
+function createAdminObservability({db,knowledgeDb=db,knowledge=null,vector,getAdminSubject,sourcePolicy=null,scanner=null,providerSettings=null,env={},readDbBytes=()=>null,readKnowledgeDbBytes=null,clock=()=>new Date()}={}){
  env=normalizeConfigEnv(env);
  if(typeof getAdminSubject!=="function")throw Error("Project admin subject registry required");
  const approved=approvedSourceRegistry(env.APPROVED_SOURCES_JSON||"[]");
  db.exec("CREATE TABLE IF NOT EXISTS demo_source_registry(id TEXT PRIMARY KEY,slug TEXT NOT NULL UNIQUE,kind TEXT NOT NULL,label TEXT NOT NULL,registered_at INTEGER NOT NULL)");db.exec("CREATE TABLE IF NOT EXISTS demo_source_settings(id TEXT PRIMARY KEY,ref_type TEXT NOT NULL,ref_value TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,scope TEXT NOT NULL DEFAULT 'none')");
  db.exec("CREATE TABLE IF NOT EXISTS demo_source_pending(id TEXT PRIMARY KEY,locator TEXT NOT NULL)");
  function admin(identity){if(identity?.verified!==true||identity.role!=="admin"||identity.clientId!=="ai-brain"||!identity.subject||identity.subject!==getAdminSubject())throw Error("Administrator required");}
- const checkpoint=slug=>db.prepare("SELECT slug,ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(slug)||null;
+ const checkpoint=slug=>knowledge?knowledge.checkpoint.get(slug):knowledgeDb.prepare("SELECT slug,ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(slug)||null;
  // Existing explicitly approved public source is registered only when index exists.
  if(checkpoint(fabric.slug))db.prepare("INSERT OR IGNORE INTO demo_source_registry VALUES(?,?,?,?,?)").run(fabric.id,fabric.slug,fabric.kind,fabric.label,clock().getTime());
  function snapshotSources(){
@@ -96,9 +96,9 @@ function createAdminObservability({db,vector,getAdminSubject,sourcePolicy=null,s
   const before=checkpoint(fabric.slug),start=Date.now();
   const indexed=before?.state==="ready";
   const counts=indexed?{
-   indexedPages:db.prepare("SELECT count(*) AS n FROM wiki_search WHERE path LIKE ?").get(fabric.slug+"/%").n,
-   graphNodes:db.prepare("SELECT count(*) AS n FROM demo_graph_nodes WHERE slug=?").get(fabric.slug).n,
-   graphEdges:db.prepare("SELECT count(*) AS n FROM demo_graph_edges WHERE slug=?").get(fabric.slug).n
+   indexedPages:knowledgeDb.prepare("SELECT count(*) AS n FROM wiki_search WHERE path LIKE ?").get(fabric.slug+"/%").n,
+   graphNodes:knowledgeDb.prepare("SELECT count(*) AS n FROM demo_graph_nodes WHERE slug=?").get(fabric.slug).n,
+   graphEdges:knowledgeDb.prepare("SELECT count(*) AS n FROM demo_graph_edges WHERE slug=?").get(fabric.slug).n
   }:{indexedPages:null,graphNodes:null,graphEdges:null};
   let vectors={status:"unavailable",count:null,ref:null,mode:null};
   if(indexed&&typeof vector?.describe==="function"){try{vectors=await vector.describe(fabric.slug,before.ref);}catch{}}
@@ -107,7 +107,7 @@ function createAdminObservability({db,vector,getAdminSubject,sourcePolicy=null,s
   return {
    checkedAt:clock().toISOString(),source:after?{slug:fabric.slug,ref:after.ref,state:after.state}:null,
    deterministicIndex:after?.state==="ready"?"complete":after?.state||"not-indexed",
-   counts,vectors,storage:{sqliteBytes:readDbBytes()},providers:{chat:provider("CHAT_AI"),researcher:provider("RESEARCHER_AI")},
+   counts,vectors,storage:{sqliteBytes:readDbBytes(),...(readKnowledgeDbBytes?{knowledgeSqliteBytes:readKnowledgeDbBytes()}: {})},providers:{chat:provider("CHAT_AI"),researcher:provider("RESEARCHER_AI")},
    scanner:{mode:"manual",schedulerEnabled:false,sourceCount:snapshotSources().length,historyAvailable:Boolean(scanner),...(scanner?scanner.status(identity):{})},
    usage:usage(),runtime:{uptimeSeconds:Math.floor(process.uptime()),rssBytes:process.memoryUsage().rss,inspectionMs:Date.now()-start},
    unavailable:[...(scanner?.status(identity).schedulerEnabled?[]:["Scheduler cycle history"]),"Full knowledge coverage","Exact provider billing"]

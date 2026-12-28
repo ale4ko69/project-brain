@@ -1,7 +1,7 @@
 "use strict";
 const fabric="ai-agent-fabric";
 const uid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function createSourcePolicy(db,{getAdminSubject,clock=Date.now}={}){
+function createSourcePolicy(db,{getAdminSubject,clock=Date.now,servingCheckpoint=null}={}){
  if(typeof getAdminSubject!=="function")throw Error("Admin binding required");
  db.exec("CREATE TABLE IF NOT EXISTS demo_source_acl(slug TEXT PRIMARY KEY,state TEXT NOT NULL CHECK(state IN ('active','disabled','revoked')),scope TEXT NOT NULL CHECK(scope IN ('public-demo','admin-only','team')),team_id TEXT,version INTEGER NOT NULL,changed_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS demo_source_teams(id TEXT PRIMARY KEY,label TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_source_team_members(team_id TEXT NOT NULL,subject TEXT NOT NULL,PRIMARY KEY(team_id,subject))");
  // Preserve existing explicitly approved, ready public Fabric once; never reset
@@ -18,7 +18,7 @@ function createSourcePolicy(db,{getAdminSubject,clock=Date.now}={}){
   if(slug!==fabric||!["active","disabled","revoked"].includes(state)||!["public-demo","admin-only","team"].includes(scope)||!Number.isSafeInteger(version))throw Error("Invalid source policy");
   if(scope==="team"?typeof teamId!=="string"||!db.prepare("SELECT 1 FROM demo_source_teams WHERE id=?").get(teamId):teamId!==null)throw Error("Invalid team");
   const current=record(slug);if(!current||current.version!==version||current.state==="revoked")throw Error("Source policy unavailable or changed");
-  const cp=db.prepare("SELECT state FROM local_knowledge_checkpoint WHERE slug=?").get(slug);if(state==="active"&&cp?.state!=="ready")throw Error("Ready index required");
+  const cp=servingCheckpoint?servingCheckpoint():db.prepare("SELECT state FROM local_knowledge_checkpoint WHERE slug=?").get(slug);if(state==="active"&&cp?.state!=="ready")throw Error("Ready index required");
   const changed=db.prepare("UPDATE demo_source_acl SET state=?,scope=?,team_id=?,version=version+1,changed_at=? WHERE slug=? AND version=? AND state!='revoked'").run(state,scope,teamId,clock(),slug,version);if(changed.changes!==1)throw Error("Source policy changed");
   return record(slug);
  }
