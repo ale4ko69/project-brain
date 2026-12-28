@@ -52,7 +52,12 @@ function createHandler(options){
   const body=await json(req,8192),action=req.url.slice("/auth/demo/fabric-history/archive/".length),keys=action==="list"?"offset":action==="read"?"id,offset":"id,path,ref";
   if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).sort().join(",")!==keys)return send(400,{error:"Invalid archive request"});
   const authorized=async()=>{const next=await authenticateRequest(req);if(next.subject!==identity.subject||next.role!==identity.role||options.sourcePolicy.proof(next,slug)!==epoch)throw Error("Fabric history unavailable");return next;};
-  try{const fresh=await authorized(),archive=options.fabricArchive,data=action==="list"?archive.list(fresh,body.offset):action==="read"?archive.read(fresh,body.id,body.offset):archive.page(fresh,body.id,body.path,body.ref);await authorized();return send(200,data);}catch{return send(403,{error:"Fabric history unavailable"});}
+  let release=null;
+  try{const fresh=await authorized(),archive=options.fabricArchive;
+   if(action==="page"){if(!catalog||catalog.proofVersion(fresh,slug,body.ref)!==epoch)return send(403,{error:"Fabric citation unavailable"});release=catalog.gate.tryAcquire();if(!release)return send(429,{error:"Retrieval busy"});}
+   const data=action==="list"?archive.list(fresh,body.offset):action==="read"?archive.read(fresh,body.id,body.offset):archive.page(fresh,body.id,body.path,body.ref);
+   const last=await authorized();if(action==="page"&&(catalog.proofVersion(last,slug,body.ref)!==epoch||options.knowledge.checkpoint.get(slug)?.ref!==body.ref))throw Error("Fabric citation unavailable");return send(200,data);
+  }catch{return send(403,{error:"Fabric history unavailable"});}finally{release?.();}
  },recover:()=>false}:null;
  const routeFor=url=>fabricArchiveRoute&&["/auth/demo/fabric-history/archive/list","/auth/demo/fabric-history/archive/read","/auth/demo/fabric-history/archive/page"].includes(url)?fabricArchiveRoute:groups?.matches(url)?groups:catalog&&url==="/auth/demo/researcher/source-status"?researchSourceRoute:catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
  const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});

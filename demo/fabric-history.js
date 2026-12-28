@@ -1,13 +1,20 @@
 "use strict";
 // Hosted-only revision binding. Keep original chat/turn IDs and bodies in
 // the same private history DB; classify legacy provenance, never rewrite it.
-const {randomUUID}=require("node:crypto"),{canonicalSourcePath}=require("../shared/source-access-policy"),{safeText,hydrateHistoryArtifacts}=require("../runtime/history"),{parseChatImport}=require("../runtime/chat-import");
+const {randomUUID}=require("node:crypto"),{canonicalSourcePath}=require("../shared/source-access-policy"),{safeText,containsCredential}=require("../runtime/history"),{parseChatImport}=require("../runtime/chat-import");
 const F="ai-agent-fabric",REF=/^[a-f0-9]{40}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const fail=()=>Error("Fabric conversation unavailable"),own=i=>{if(i?.verified!==true||i.clientId!=="ai-brain"||!["admin","demo"].includes(i.role)||!UUID.test(i.subject??""))throw fail();return i.subject;},permit=p=>typeof p==="string"&&p.length<=512&&canonicalSourcePath(p)===F;
+const fail=()=>Error("Fabric conversation unavailable"),own=i=>{if(i?.verified!==true||i.clientId!=="ai-brain"||!["admin","demo"].includes(i.role)||!UUID.test(i.subject??""))throw fail();return i.subject;},permit=p=>typeof p==="string"&&p.length<=512&&canonicalSourcePath(p)===F&&!containsCredential(p);
+function archivedProjection(json){
+ const unavailable=()=>({status:"unavailable-legacy-result",answer:null,citations:[]});
+ if(typeof json!=="string"||Buffer.byteLength(json)>128*1024)return unavailable();
+ try{const r=JSON.parse(json);if(!r||typeof r!=="object"||Array.isArray(r)||!["retrieval-only","grounded-ai","no-evidence","imported-transcript"].includes(r.status)||!Array.isArray(r.citations)||r.citations.length>8||r.citations.some(c=>!c||!permit(c.path)||!REF.test(c.ref??""))||["grounded-ai","imported-transcript"].includes(r.status)&&typeof r.answer!=="string")return unavailable();
+  return {status:r.status,answer:["grounded-ai","imported-transcript"].includes(r.status)?safeText(r.answer,16000):null,citations:r.citations.map(c=>({path:c.path,ref:c.ref,title:safeText(c.title,512),excerpt:safeText(c.excerpt,2000)}))};
+ }catch{return unavailable();}
+}
 function classify(rows,ref,paths){
  const refs=new Set();let unknown=false,foreign=false;
  if(!rows.length)return {kind:"unknown",ref:null};
- for(const row of rows){let r;try{r=JSON.parse(row.result_json);}catch{unknown=true;continue;}
+ for(const row of rows){let r;try{if(Buffer.byteLength(row.result_json)>128*1024)throw Error();r=JSON.parse(row.result_json);}catch{unknown=true;continue;}
   if(!r||!["retrieval-only","grounded-ai","no-evidence","imported-transcript"].includes(r.status)||!Array.isArray(r.citations)||!r.citations.length){unknown=true;continue;}
   for(const c of r.citations){if(!c||!REF.test(c.ref??"")||!permit(c.path)){foreign=true;continue;}refs.add(c.ref);if(c.ref===ref&&!paths.has(c.path))unknown=true;}
  }
@@ -31,7 +38,7 @@ function createFabricHistory({db,base,ref,indexedPaths,readPage=null,clock=Date.
   // A rollback may have appended via the legacy handler. Never expose
   // unexpected citation refs as active just because the chat had a binding.
   const rows=db.prepare("SELECT result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid").all(r.chat_id,r.subject);
-  let invalid=null;for(const row of rows){let value;try{value=JSON.parse(row.result_json);}catch{invalid="unknown";break;}
+  let invalid=null;for(const row of rows){let value;try{if(Buffer.byteLength(row.result_json)>128*1024)throw Error();value=JSON.parse(row.result_json);}catch{invalid="unknown";break;}
    if(!Array.isArray(value?.citations)||value.status==="grounded-ai"&&!value.citations.length){invalid="unknown";break;}
    if(value.citations.some(c=>!c||!permit(c.path)||c.ref!==r.ref)){invalid="mixed";break;}
    if(r.ref===ref&&value.citations.some(c=>!paths.has(c.path))){invalid="unknown";break;}
@@ -61,9 +68,9 @@ function createFabricHistory({db,base,ref,indexedPaths,readPage=null,clock=Date.
    return {total:count,offset,chats:db.prepare("SELECT c.*,s.ref,s.kind FROM demo_chats c JOIN hosted_fabric_chat_scope s ON s.chat_id=c.id AND s.subject=c.subject WHERE "+predicate+" ORDER BY c.updated_at DESC,c.id LIMIT 100 OFFSET ?").all(subject,ref,offset).map(r=>({...shape(r),ref:r.ref,provenance:r.kind,readOnly:true}))};
   },
   read(i,id,offset=0){const s=archived(i,id),subject=own(i);if(!Number.isSafeInteger(offset)||offset<0||offset>500||offset%20!==0)throw fail();const chat=shape(db.prepare("SELECT * FROM demo_chats WHERE id=? AND subject=?").get(id,subject)),total=db.prepare("SELECT count(*) n FROM demo_chat_turns WHERE chat_id=? AND subject=?").get(id,subject).n;
-   const turns=db.prepare("SELECT request_id,question,mode,result_json,created_at FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid LIMIT 20 OFFSET ?").all(id,subject,offset).map(v=>({requestId:v.request_id,question:safeText(v.question,1000),mode:v.mode,result:(()=>{try{return hydrateHistoryArtifacts(JSON.parse(v.result_json));}catch{return {status:"unavailable-legacy-result",answer:null,citations:[]};}})(),createdAt:v.created_at}));
+   const turns=db.prepare("SELECT request_id,question,mode,result_json,created_at FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid LIMIT 20 OFFSET ?").all(id,subject,offset).map(v=>({requestId:v.request_id,question:safeText(v.question,1000),mode:v.mode,result:archivedProjection(v.result_json),createdAt:v.created_at}));
    return {scope:{slug:F,ref:s.ref,provenance:s.kind,readOnly:true,currentCitationRef:typeof readPage==="function"?ref:null},chat,total,offset,turns};},
-  page(i,id,p,requested){archived(i,id);if(typeof readPage!=="function"||requested!==ref||!paths.has(p))throw fail();let cited=false;for(const row of db.prepare("SELECT result_json FROM demo_chat_turns WHERE chat_id=? AND subject=?").iterate(id,own(i))){let r;try{r=JSON.parse(row.result_json);}catch{continue;}if(Array.isArray(r?.citations)&&r.citations.some(c=>c.path===p&&c.ref===requested)){cited=true;break;}}if(!cited)throw fail();const result=readPage(F,p,requested);if(result?.path!==p||result.ref!==requested)throw fail();return result;}
+  page(i,id,p,requested){archived(i,id);if(typeof readPage!=="function"||requested!==ref||!paths.has(p))throw fail();let cited=false;for(const row of db.prepare("SELECT result_json FROM demo_chat_turns WHERE chat_id=? AND subject=?").iterate(id,own(i))){const r=archivedProjection(row.result_json);if(r.citations.some(c=>c.path===p&&c.ref===requested)){cited=true;break;}}if(!cited)throw fail();const result=readPage(F,p,requested);if(result?.path!==p||result.ref!==requested)throw fail();return result;}
  });
  return Object.freeze({history:Object.freeze(history),archive});
 }
