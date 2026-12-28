@@ -6,6 +6,13 @@ function collectOtp(values){const code=values.join("");return values.length===6&
 if(typeof module!=="undefined"&&module.exports)module.exports={otpDigits,distributeOtp,collectOtp,clipboardOtp};
 if(typeof document!=="undefined")(()=>{
  const el=id=>document.getElementById(id);
+ // Browser-local presentation preference only; no account identity, OTP or credential.
+ const offer=el("loginDemoOffer"),recovery=el("requestAccessRecovery"),offerKey="project-brain.demo-offer.dismissed-until.v1",offerTtl=180*86400000;
+ function hideOffer(remember=false){if(offer)offer.hidden=true;if(recovery)recovery.hidden=false;
+  if(remember)try{localStorage.setItem(offerKey,String(Date.now()+offerTtl));}catch{/* Storage unavailable: current page still hides the offer. */}}
+ let offerSeen=false;try{const expiry=Number(localStorage.getItem(offerKey));offerSeen=Number.isSafeInteger(expiry)&&expiry>Date.now()&&expiry<=Date.now()+offerTtl;if(!offerSeen)localStorage.removeItem(offerKey);}catch{}
+ if(offer){if(offerSeen)hideOffer();else offer.hidden=false;}
+ el("loginDemoDismiss")?.addEventListener("click",()=>{hideOffer(true);el("otpEmail")?.focus();});
  const status=el("otpStatus"),cells=Array.from({length:6},(_,i)=>el("otpCode"+(i+1)));
  const values=()=>cells.map(cell=>cell.value);const resetCells=()=>{for(const cell of cells)cell.value="";};const clear=()=>{resetCells();cells[0].focus();};
  function fill(start,text){const digits=otpDigits(text);if(!digits){cells[start].value="";return;}if(digits.length===6)start=0;const next=distributeOtp(values(),start,digits);next.forEach((v,i)=>cells[i].value=v);cells[Math.min(5,start+digits.length)].focus();}
@@ -47,7 +54,7 @@ if(typeof document!=="undefined")(()=>{
  window.addEventListener("blur",clipboardLeft);window.addEventListener("focus",clipboardReturn);document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")clipboardLeft();else clipboardReturn();});
  function feedback(target,message,state="info"){target.textContent=message;target.dataset.state=message?state:"";}
  function select(method){const email=method==="email";el("methodEmail").setAttribute("aria-selected",String(email));el("methodGithub").setAttribute("aria-selected",String(!email));el("emailMethod").hidden=!email;el("githubMethod").hidden=email;feedback(status,"");}
- el("methodEmail").addEventListener("click",()=>select("email"));function showCode(){clipboardReset();el("otpStart").hidden=true;el("otpVerify").hidden=false;clear();void clipboardArm();}el("otpResume").addEventListener("click",()=>{if(busy)return;showCode();feedback(status,"Enter the code already sent to this browser. No new email has been sent.");});el("otpNewCode").addEventListener("click",()=>{if(busy)return;clipboardReset();resetCells();el("otpVerify").hidden=true;el("otpStart").hidden=false;feedback(status,"");el("otpEmail").focus();});
+ el("methodEmail").addEventListener("click",()=>select("email"));function showCode(){hideOffer(true);clipboardReset();el("otpStart").hidden=true;el("otpVerify").hidden=false;clear();void clipboardArm();}el("otpResume").addEventListener("click",()=>{if(busy)return;showCode();feedback(status,"Enter the code already sent to this browser. No new email has been sent.");});el("otpNewCode").addEventListener("click",()=>{if(busy)return;clipboardReset();resetCells();el("otpVerify").hidden=true;el("otpStart").hidden=false;feedback(status,"");el("otpEmail").focus();});
  async function send(path,data){
   if(busy)return null;busy=true;
   try{const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(data)});const result=await response.json();if(!response.ok)throw Object.assign(Error("Authentication failed"),{code:result?.code});return result;}
@@ -57,8 +64,9 @@ if(typeof document!=="undefined")(()=>{
  el("otpVerify").addEventListener("submit",async e=>{e.preventDefault();try{const code=collectOtp(values());if(!code){feedback(status,"Enter all six digits.","error");return;}const result=await send("/auth/verify",{code});if(result?.status==="authenticated")location.replace("/");}catch(e){if(e.code==="challenge-unavailable"){clipboardReset();clear();}feedback(status,e.code==="challenge-unavailable"?"This verification session has expired or is unavailable. Request a new code.":e.code==="unavailable"?"Authentication service is temporarily unavailable. Please try again later.":"Code could not be verified. Check the code or request a new one.","error");}});
  const accessDialog=el("accessRequestDialog");
  if(accessDialog){
-  el("requestAccessOpen").addEventListener("click",async()=>{await Promise.all([customElements.whenDefined("sl-dialog"),customElements.whenDefined("sl-input"),customElements.whenDefined("sl-textarea")]);accessDialog.show();});
+  const openAccess=async()=>{await Promise.all([customElements.whenDefined("sl-dialog"),customElements.whenDefined("sl-input"),customElements.whenDefined("sl-textarea")]);accessDialog.show();};
+  el("requestAccessOpen").addEventListener("click",openAccess);recovery?.addEventListener("click",openAccess);
   el("requestAccessCancel").addEventListener("click",()=>accessDialog.hide());
-  el("requestAccessSubmit").addEventListener("click",async()=>{const e=el("accessEmail"),m=el("accessMessage");if(!e.reportValidity()||!m.reportValidity())return;try{const result=await send("/auth/access-request",{email:e.value,message:m.value,website:el("accessWebsite").value});if(result){feedback(el("accessRequestStatus"),"Request received. The project administrator reviews access requests.");m.value="";}}catch{feedback(el("accessRequestStatus"),"Request unavailable. Please try later.","error");}});
+  el("requestAccessSubmit").addEventListener("click",async()=>{const e=el("accessEmail"),m=el("accessMessage");if(!e.reportValidity()||!m.reportValidity())return;try{const result=await send("/auth/access-request",{email:e.value,message:m.value,website:el("accessWebsite").value});if(result){hideOffer(true);feedback(el("accessRequestStatus"),"Request received. The project administrator reviews access requests.");m.value="";}}catch{feedback(el("accessRequestStatus"),"Request unavailable. Please try later.","error");}});
  } el("otpResend").addEventListener("click",async()=>{try{if(await send("/auth/resend",{})){clipboardReset();clear();void clipboardArm();feedback(status,"If eligible, a new verification code will arrive.");}}catch{feedback(status,"Authentication unavailable.","error");}});
 })();

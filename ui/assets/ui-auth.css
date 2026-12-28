@@ -367,3 +367,10 @@ html.sl-theme-dark #systemInstructionsSave:not([disabled])::part(base){color:var
 .hosted-repo-metrics{margin:8px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;font-size:13px}
 .hosted-repo-metrics dd{margin:0;text-align:right;font-weight:600}
 .hosted-repo-card p{margin:8px 0 0}
+
+/* Hosted login offer only; no standalone-login selectors. */
+#loginDemoOffer{margin-top:0;margin-bottom:16px}
+#loginDemoOffer .login-demo-offer-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
+#loginDemoOffer .login-demo-offer-heading .login-section-title{margin:6px 0 0}
+#loginDemoDismiss{flex:none;min-width:40px;min-height:40px;font-size:22px;line-height:1}
+#requestAccessRecovery{margin:0 0 12px;min-height:40px;text-align:left;text-decoration:underline}
