@@ -12,13 +12,7 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 - Hosted Phase 3c: opt-in approved ordinary public Fabric main tracking in the same shared index worker. Exact descendant candidates use verified unchanged blobs/BGE vectors, durable generation registry and bounded all-request drain before atomic activation; busy candidates defer without rebuild. Current revision-scoped history/group proof and retrieval quota stay isolated. Project Brain remains fixed to reviewed runtime manifest. Default disabled; no production activation.
 
-- Hosted Phase 3b: revision-bound Fabric Chat preserves exact current legacy IDs and exposes own mixed, unknown and previous-revision chats in a separate read-only archive. No stale history enters new Chat context; exact cited-file viewing only where current approved proof exists. Group history remains separate. No automatic source advance.
-
-- Hosted Phase 3a: optional reviewed same-pin immutable Fabric startup using independent read-only source SQLite and strict vector proof. Primary Chat and source status readers keep operational/auth stores unchanged; exact existing history is preserved, incompatible legacy history blocks adoption pending archive support. Default disabled; no tracked update or new revision activation.
-
 - Hosted Phase 2 (candidate only): explicitly approved immutable fixed-pin repair candidates use a fresh private vector namespace. Ordinary Fabric candidates can reuse verified unchanged Git blobs and vector bodies while staging a separately approved exact successor; serving SQLite and vectors remain unchanged. Reviewed Project Brain runtime inputs remain pinned. No activation, scheduler tracking or automatic pin advance.
-
-- Hosted Phase 1: opt-in single fixed-pin verification worker for AI Agent Fabric and Project Brain, exact per-source scheduler/status and read-only guest reporting. Existing ready pins are not re-indexed; no automatic remote update, pin advance or model call. Default disabled pending reviewed deployment.
 
 ### Deployed and verified
 
@@ -49,11 +43,18 @@ The source-status update was deployed and verified from demo commit `ba7f7808fe6
 
 ### Standalone source parity awaiting deployment
 
-- The branch includes standalone owner-only manual Researcher dispatch across exact authorized candidate pins, the existing shared worker’s approved deterministic initial-index queue, and group machine REST/SDK/CLI/stdio MCP with explicit owner-issued read-only credentials (#171, #172, #174, #176). These are local regression capabilities only, not remotely enabled hosted features. Runtime group retrieval helper and knowledge changes are source-only; the verified hosted checkpoint is still #175.
+- The branch includes standalone owner-only manual Researcher dispatch across exact authorized candidate pins, the existing shared worker’s approved deterministic initial-index queue, and group machine REST/SDK/CLI/stdio MCP with explicit owner-issued read-only credentials (#171, #172, #174, #176). These are local regression capabilities only, not remotely enabled hosted features. Runtime group retrieval helper and knowledge changes are source-only; the hosted fixed group was first verified at #175.
 
 ### Standalone tracked updates (source parity only)
 
 - Local owner-approved named-branch tracking, live two-step Git/folder onboarding, one-worker A/B/C priority and failure isolation, and explicit Linux public GitHub HTTPS polling with private bounded object storage are included in demo source for standalone local regression (#180, #181, #182). Fixed pins do not advance. The synthetic acceptance covered tracked update/registration behavior, while the existing hosted environment passed only a bounded credential-free HTTPS reference lookup. No hosted tracked update, fetch, rescan, schedule or republish is claimed by this parity promotion.
+
+### Immutable Fabric and fixed verification — live checkpoint
+
+- The hosted AI Agent Fabric source now uses an independently staged, read-only SQLite and strict semantic vector proof at the same approved revision `55be53177d3721b52f860ff7a893123db7ef1cf5`: 278 files and 2,386 verified embedding chunks (#187, #188). No source advance occurred. Project Brain retains its existing reviewed pin, 202 files and 2,203 chunks.
+- Revision-bound Fabric history preserved compatible current history in place. Older, mixed, unknown and incompatible revisions are available only through the user's read-only archive when present (#188).
+- One explicitly enabled fixed-pin verification worker handles both approved repositories in the existing app (#183, #187, #188). Both exact source handles and queue rows were confirmed on startup; the worker is configured to verify fixed proofs, not advance either pin. No tracked update is enabled, and no completed scheduled cycle is claimed by this deployment check.
+- Deployed and verified from demo commit `523c86e8b834dd9fa5215f38a8d45f411c3dca91`. One app restart followed a protected consistent backup of three mutable databases; both immutable source proofs, prior data, existing embedding service and public access remained intact. Public/local version, nine canonical assets and anonymous protected routes passed. No paid model or real OTP request was used.
 
 ### Scope and pending work
 
