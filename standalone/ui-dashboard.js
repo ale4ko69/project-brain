@@ -25,5 +25,5 @@
   finally{busy=false;refresh.disabled=false;}
  }
  refresh.addEventListener("click",load);
- (async()=>{try{const response=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"});const data=await response.json();if(!response.ok||data.status!=="authenticated"||!/^[A-Za-z0-9_-]{43}$/.test(data.csrf||""))throw Error();csrf=data.csrf;await load();}catch{status.textContent="Sign in with the local owner password to view the dashboard.";}})();
+ (async()=>{try{const response=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"});const data=await response.json();if(!response.ok||data.status!=="authenticated"||!/^[A-Za-z0-9_-]{43}$/.test(data.csrf||""))throw Error();csrf=data.csrf;void window.PBGroupChat?.renderSavedContext(document.getElementById("selectedChatGroupContext"),csrf,"Dashboard statistics below remain workspace-primary or workspace-wide, not group aggregates.");await load();}catch{status.textContent="Sign in with the local owner password to view the dashboard.";}})();
 })();
