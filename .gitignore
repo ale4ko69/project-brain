@@ -423,3 +423,5 @@
 !/mcp/group-stdio.js
 !/tests/standalone-group-clients.test.js
 !/tests/standalone-index-queue.test.js
+
+!/standalone/approved-github-sync.js

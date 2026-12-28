@@ -13,11 +13,11 @@ function client(origin){let cookie="",csrf="";async function post(route,body={},
 async function body(res,status=200){assert.equal(res.status,status);return res.json();}
 const payload=(row,other={})=>({sourceId:row.id,ref:row.ref,...other});
 async function services(t){
- const collections=new Map(),writes=[],queries=[],gets=[],embeds=[],deletions=[];let wrongEmbedding=false,afterQuery=null;
+ const collections=new Map(),writes=[],queries=[],gets=[],embeds=[],deletions=[];let wrongEmbedding=false,afterQuery=null,beforeEmbed=null;
  const unit=i=>Array.from({length:BGE_DIMENSIONS},(_,n)=>n===i?1:0);
- const embedding=await listen((req,body)=>{
+ const embedding=await listen(async(req,body)=>{
   if(req.method==="GET"&&req.url==="/health")return {body:{ready:true,model:BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest}};
-  assert.equal(req.method,"POST");assert.equal(req.url,"/embed");embeds.push(body.texts);return {body:{model:wrongEmbedding?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest,vectors:body.texts.map(x=>unit(/cedar/i.test(x)?0:1))}};
+  assert.equal(req.method,"POST");assert.equal(req.url,"/embed");embeds.push(body.texts);if(beforeEmbed)await beforeEmbed(body.texts);return {body:{model:wrongEmbedding?"wrong-model":BGE_MODEL,dims:BGE_DIMENSIONS,artifactDigest,vectors:body.texts.map(x=>unit(/cedar/i.test(x)?0:1))}};
  });
  const chroma=await listen((req,body)=>{
   assert(req.url.startsWith(CHROMA));const parts=req.url.slice(CHROMA.length).split("/").filter(Boolean).map(decodeURIComponent);
@@ -34,9 +34,9 @@ async function services(t){
  });
  function publicCol(c){return {id:c.id,name:c.name,metadata:c.metadata,dimension:c.dimension};}
  t.after(async()=>{await embedding.close();await chroma.close();});
- return {collections,writes,queries,gets,embeds,deletions,embedding,chroma,setWrongEmbedding:v=>wrongEmbedding=v,setAfterQuery:v=>afterQuery=v};
+ return {collections,writes,queries,gets,embeds,deletions,embedding,chroma,setWrongEmbedding:v=>wrongEmbedding=v,setAfterQuery:v=>afterQuery=v,setBeforeEmbed:v=>beforeEmbed=v};
 }
-async function fixture(t,mode="semantic-bge",sourceKind="local-folder"){
+async function fixture(t,mode="semantic-bge",sourceKind="local-folder",tracked=false){
  const servicesFixture=await services(t),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-multivector-")),source=folder(base,"one/docs","Orchid primary documentation.\n"),candidate=folder(base,"two/docs","Cedar candidate documentation.\n"),runtime=path.join(base,"runtime");let ws;
  t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
  if(sourceKind==="git"){const git=(...args)=>execFileSync("git",args,{cwd:source,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("init","-q","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");git("add",".");git("commit","-qm","old");}
@@ -47,7 +47,7 @@ async function fixture(t,mode="semantic-bge",sourceKind="local-folder"){
  fs.writeFileSync(installed.configFile,JSON.stringify(config,null,2)+"\n");
  const start=async(next=config,runtimeOptions={})=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false,...runtimeOptions});return ws;};
  await start();const o=client(config.origin);await o.setup(installed.accessKey);const chat=(await body(await o.post("/auth/chats/create"))).chat;await ws.close();
- const row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
+ let row;if(tracked){const git=(...args)=>execFileSync("git",args,{cwd:candidate,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("init","-q","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");fs.writeFileSync(path.join(candidate,"stable.md"),"Stable unchanged material.\n");git("add",".");git("commit","-qm","candidate");row=await addSource({configFile:installed.configFile,trackingPolicy:"tracked-branch",...terminal(["git",candidate,"candidate","docs","LOCAL","SCAN candidate","60"])});}else row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
  return {...servicesFixture,base,source,candidate,runtime,config,configFile:installed.configFile,row,chatId:chat.id,start,close:async()=>ws.close()};
 }
 const index=(f,mode,extra={})=>indexSource({configFile:f.configFile,slug:f.row.slug,...terminal([mode]),...extra});
@@ -402,4 +402,45 @@ test("approved initial semantic queue uses existing one worker, publishes immuta
  const f=await fixture(t);let callback=null;const schedulerTimers={pollMs:1000,setTimer(fn){assert.equal(callback,null);callback=fn;return 1;},clearTimer(){callback=null;}};
  assert.equal(f.collections.size,1);await f.start(f.config,{schedulerTimers,workloadRequest:async()=>assert.fail("No paid provider")});const o=client(f.config.origin);await o.login();assert.equal((await available(o)).length,0);assert(callback);const fire=callback;callback=null;await fire();
  const catalog=await available(o);assert.equal(catalog.length,1);assert.equal(catalog[0].sourceId,f.row.id);assert.equal(catalog[0].indexMode,"semantic-bge");assert.equal(f.collections.size,2);assert.notEqual(collection(f,"candidate").id,collection(f,"primary").id);const result=await body(await search(o,f.row));assert.equal(result.result.retrievalStatus.vector,"ready");assert(result.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===f.row.ref));assert(result.result.citations.some(c=>c.channels.includes("vector")));assert.equal(callback,null);assert.deepEqual(f.deletions,[]);await f.close();
+});
+
+test("tracked semantic update retains old live retrieval during immutable vector stage and reuses unchanged data; failed publish preserves prior proof",options,async t=>{
+ const f=await fixture(t,"semantic-bge","local-folder",true);let callback=null,time=Date.now();const schedulerTimers={pollMs:1000,setTimer(fn){assert.equal(callback,null);callback=fn;return 1;},clearTimer(){callback=null;}};
+ await f.start(f.config,{schedulerTimers,schedulerClock:()=>new Date(time),workloadRequest:async()=>assert.fail("No paid provider")});const o=client(f.config.origin);await o.login();async function tick(){assert(callback);const fire=callback;callback=null;await fire();}
+ await tick();const old=(await available(o))[0];assert.equal(old.ref,f.row.ref);const oldCol=collection(f,"candidate"),db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));t.after(()=>db.close());const q=()=>db.prepare("SELECT * FROM local_source_index_queue WHERE slug='candidate'").get();
+ fs.writeFileSync(path.join(f.candidate,"README.md"),"New cedar changed documentation.\n");const git=(...args)=>execFileSync("git",args,{cwd:f.candidate,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("add",".");git("commit","-qm","update");const next=git("rev-parse","HEAD");
+ let entered,release,held=false;const gate=new Promise(r=>entered=r);f.setBeforeEmbed(async texts=>{if(!held&&texts.some(x=>x.includes("New cedar"))){held=true;entered();await new Promise(r=>release=r);}});
+ db.exec("CREATE TRIGGER tracked_semantic_fail BEFORE INSERT ON wiki_page_hashes WHEN NEW.path LIKE 'candidate/%' BEGIN SELECT RAISE(ABORT,'fixture failed publish'); END");time=q().next_due;const updating=tick();await gate;
+ assert.equal(q().state,"update_due");assert(q().build_lease);assert.equal((await available(o))[0].ref,old.ref);const oldResult=await body(await search(o,{...f.row,ref:old.ref}));assert.equal(oldResult.result.retrievalStatus.vector,"ready");assert(oldResult.result.citations.every(c=>c.ref===old.ref&&c.path.startsWith("candidate/")));
+ release();await updating;f.setBeforeEmbed(null);assert.equal(q().reason,"TRACKED_UPDATE_FAILED");assert.equal((await available(o))[0].ref,old.ref);assert.equal(oldCol.metadata.state,"complete");assert.equal(f.collections.size,3);
+ const writes=f.writes.length,embeds=f.embeds.length;db.exec("DROP TRIGGER tracked_semantic_fail");time=q().next_due;await tick();assert.equal(q().state,"ready");assert.equal(q().ref,next);assert.equal(q().blob_reads,1);assert.equal(q().blob_reused,1);assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);assert.deepEqual(f.deletions,[]);const fresh=(await available(o))[0];assert.equal(fresh.ref,next);assert.equal((await search(o,{...f.row,ref:old.ref})).status,403);const result=await body(await search(o,{...f.row,ref:next}));assert(result.result.citations.every(c=>c.ref===next&&c.path.startsWith("candidate/")));await f.close();
+});
+test("live approved registration: routine A completes, C enters once in two groups and precedes B, safe initial retry backs off, then incremental C",options,async t=>{
+ const f=await fixture(t,"semantic-bge","local-folder",true);let callback=null,time=Date.now();const timers={pollMs:1000,setTimer(fn){assert.equal(callback,null);callback=fn;return 1;},clearTimer(){callback=null;}};
+ await f.start(f.config,{schedulerTimers:timers,schedulerClock:()=>new Date(time),workloadRequest:async()=>assert.fail("No paid model")});const o=client(f.config.origin);await o.login();
+ async function tick(){assert(callback);const fire=callback;callback=null;await fire();}
+ const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));t.after(()=>db.close());const q=slug=>db.prepare("SELECT * FROM local_source_index_queue WHERE slug=?").get(slug),cp=slug=>db.prepare("SELECT ref,state FROM local_knowledge_checkpoint WHERE slug=?").get(slug);
+ const makeRepo=(name,content)=>{const dir=folder(f.base,name,content),git=(...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("init","-q","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");fs.writeFileSync(path.join(dir,"stable.md"),"Stable unchanged material.\n");git("add",".");git("commit","-qm","initial");return {dir,git};};
+ const register=async(repo,slug)=>{const raw={approved:true,kind:"git",location:repo.dir,slug,label:slug,origin:null,policy:"tracked-branch",intervalMinutes:60};
+  const bad=await o.post("/local/source-management/register-preview",{...raw,approved:false});assert.notEqual(bad.status,200);
+  const preview=await body(await o.post("/local/source-management/register-preview",raw));assert.equal(preview.ref,repo.git("rev-parse","HEAD"));assert(!JSON.stringify(preview).includes(repo.dir));assert.equal(q(slug),undefined);
+  assert.notEqual((await o.post("/local/source-management/register-confirm",{token:preview.token,ref:"f".repeat(40),approved:true})).status,201);
+  const added=await body(await o.post("/local/source-management/register-confirm",{token:preview.token,ref:preview.ref,approved:true}),201);assert.equal(added.queue.state,"initial_required");assert.equal(cp(slug),undefined);
+  assert.notEqual((await o.post("/local/source-management/register-confirm",{token:preview.token,ref:preview.ref,approved:true})).status,201);return added.source;};
+ await tick();const A=(await available(o))[0];assert.equal(A.slug,"candidate");const B=makeRepo("routine-b","Routine B old material.");await register(B,"routine-b");await tick();assert.equal(q("routine-b").state,"ready");
+ const aGit=(...args)=>execFileSync("git",args,{cwd:f.candidate,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();fs.writeFileSync(path.join(f.candidate,"README.md"),"Routine A changed material.");aGit("add",".");aGit("commit","-qm","update A");const aNext=aGit("rev-parse","HEAD");
+ fs.writeFileSync(path.join(B.dir,"README.md"),"Routine B changed material.");B.git("add",".");B.git("commit","-qm","update B");const bNext=B.git("rev-parse","HEAD");time=Math.max(q("candidate").next_due,q("routine-b").next_due);
+ let entered,release,held=false;const gate=new Promise(r=>entered=r);f.setBeforeEmbed(async texts=>{if(!held&&texts.some(v=>v.includes("Routine A changed"))){held=true;entered();await new Promise(r=>release=r);}});const running=tick();await gate;
+ assert.equal(q("candidate").state,"update_due");assert(q("candidate").lease);assert.equal(cp("candidate").ref,A.ref);assert.notEqual(cp("routine-b").ref,bNext);assert.equal(callback,null);
+ const C=makeRepo("new-c","New C initial content."),c=await register(C,"new-c");assert.equal(callback,null);assert.equal(q("new-c").attempts,0);
+ const G="/local/project-groups/",all=(await body(await o.post(G+"list"))).sources,primary=all.find(x=>x.slug==="primary");
+ const g1=(await body(await o.post(G+"create",{label:"C group one",mainSourceId:primary.sourceId,sourceIds:[primary.sourceId,c.id]}))).group;
+ const g2=(await body(await o.post(G+"create",{label:"C group two",mainSourceId:A.sourceId,sourceIds:[A.sourceId,c.id]}))).group;assert(g1.sourceIds.includes(c.id)&&g2.sourceIds.includes(c.id));assert.equal(db.prepare("SELECT count(*) n FROM local_source_index_queue WHERE source_id=?").get(c.id).n,1);
+ db.exec("CREATE TRIGGER failed_c BEFORE INSERT ON wiki_page_hashes WHEN NEW.path LIKE 'new-c/%' BEGIN SELECT RAISE(ABORT,'fixture fail first C publish'); END");
+ release();await running;f.setBeforeEmbed(null);assert.equal(cp("candidate").ref,aNext);assert.equal(q("new-c").attempts,0);
+ await tick();assert.equal(q("new-c").attempts,1);assert.equal(q("new-c").state,"initial_required");assert.equal(q("new-c").reason,"INITIAL_INDEX_RETRY");assert.equal(cp("new-c"),undefined);assert.notEqual(cp("routine-b").ref,bNext);
+ await tick();assert.equal(cp("routine-b").ref,bNext);assert.equal(q("new-c").attempts,1);
+ db.exec("DROP TRIGGER failed_c");const cWrites=f.writes.length;time=q("new-c").next_due;await tick();assert.equal(q("new-c").state,"ready");assert.equal(q("new-c").attempts,2);assert.equal(cp("new-c").ref,c.ref);assert.equal(f.writes.length,cWrites);assert.equal((await available(o)).find(x=>x.slug==="new-c").ref,c.ref);assert.equal([...f.collections.values()].filter(x=>x.metadata.sourceSlug==="new-c").length,1);
+ let cDue=q("new-c").next_due;time=cDue;while(q("new-c").next_due===cDue)await tick();assert.equal(q("new-c").reason,"UNCHANGED");assert.equal(q("new-c").blob_reads,0);
+ fs.writeFileSync(path.join(C.dir,"README.md"),"New C modified content.");C.git("add",".");C.git("commit","-qm","update C");const cNext=C.git("rev-parse","HEAD");cDue=q("new-c").next_due;time=cDue;while(q("new-c").next_due===cDue)await tick();assert.equal(cp("new-c").ref,cNext);assert.equal(q("new-c").blob_reads,1);assert.equal(q("new-c").blob_reused,1);assert.deepEqual(f.deletions,[]);await f.close();
 });
