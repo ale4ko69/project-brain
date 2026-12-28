@@ -286,3 +286,5 @@
 !/standalone/ui-teams.html
 !/standalone/ui-teams.js
 !/tests/standalone-teams.test.js
+!/shared/research-week.js
+!/tests/research-week.test.js
