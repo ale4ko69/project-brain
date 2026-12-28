@@ -5,6 +5,7 @@ const {validateLocalSource,loadPinnedLocalSource,workspaceBindingIdentity}=requi
 const {canonicalSourcePath}=require("../shared/source-access-policy"),{verifyRegistryIndexes}=require("./source-registry");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MANIFEST="backup-manifest.json";
 const MAX_DB=1024*1024*1024,FILES=Object.freeze({"config.json":8192,"local-owner.json":1024,"workspace.json":1024,"workspace.sqlite":MAX_DB});
+const VECTOR_FILE="primary-vectors.json",MAX_VECTOR_BYTES=32*1024*1024;
 const SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const fail=message=>Object.assign(Error(message),{code:"LOCAL_BACKUP_REFUSED"});
 const keys=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k.split(",").sort().join(",");
@@ -44,12 +45,12 @@ function copyChecked(from,to,name,max,expected=null){
   if(out!==undefined)fs.fsyncSync(out);return result;
  }finally{if(out!==undefined)fs.closeSync(out);fs.closeSync(fd);}
 }
-function safeConfig(bytes,{runtimeDir=null}={}){
+function safeConfig(bytes,{runtimeDir=null,vectorExport=false}={}){
  const config=JSON.parse(bytes.toString("utf8"));
- if(!keys(config,"origin,runtimeDir,source,vector")||!keys(config.vector,"mode")||config.vector.mode!=="disabled"||!REF.test(config.source?.ref??""))throw fail("Only vector-disabled, pinned local workspaces are supported");
+ if(!keys(config,"origin,runtimeDir,source,vector")||(!vectorExport&&(!keys(config.vector,"mode")||config.vector.mode!=="disabled"))||!REF.test(config.source?.ref??""))throw fail("Only vector-disabled, pinned local workspaces are supported");
  const dir=absolute(config.runtimeDir),port=/^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})$/.exec(config.origin??"");
  if(runtimeDir!==null&&dir!==runtimeDir||!port||Number(port[1])<1024||Number(port[1])>65535)throw fail("Exact private workspace configuration and loopback origin required");
- validateLocalSource(config.source,dir);return config;
+ validateLocalSource(config.source,dir);if(vectorExport){require("./vector-runtime").validateLocalVector(config.vector,config.origin);if(config.vector.mode==="disabled")throw fail("Primary vector backup requires an existing verified vector mode");}return config;
 }
 function stateConfig(dir,config){
  const owner=readLocalOwnerBinding({directory:dir}),workspace=JSON.parse(readSmall(dir,"workspace.json",FILES["workspace.json"]).toString("utf8"));
@@ -59,7 +60,7 @@ function stateConfig(dir,config){
 function quiet(dir){
  for(const name of ["folder-repin.json",".folder-repin-recovery.lock",".local-owner.lock","workspace.sqlite-journal","workspace.sqlite-wal","workspace.sqlite-shm"])if(exists(path.join(dir,name)))throw fail("Workspace has a pending journal, owner operation or SQLite sidecar. Stop and recover/checkpoint it first; no files changed");
 }
-function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
+function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=false}={}){
  quiet(dir);const file=path.join(dir,"workspace.sqlite"),{fd}=input(file,MAX_DB);fs.closeSync(fd);
  const db=new DatabaseSync(file,{readOnly:!mutate});
  try{
@@ -73,8 +74,9 @@ function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
   // candidate is independently verified against its approved registry pin.
   // Do not access candidate directories merely to validate a backup.
   const {owner,workspace}=stateConfig(dir,config);let roots;
-  try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
+  try{roots=verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector}}:{})});}catch(e){if(vectorExport&&e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED")throw fail(e.message);throw fail("Private source registry or candidate index failed verification; backup/restore refused");}
   try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Private source-scoped history failed verification; backup/restore refused");}
+  try{require("./team-metadata").verifyTeamMetadata(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team metadata failed verification");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -98,6 +100,32 @@ function ensureDatabase(dir,config,{mutate=false,destination=null}={}){
   return {sourceDigest:row.source_digest,storageDigest:row.storage_digest,fileCount:row.file_count};
  }finally{db.close();}
 }
+function vectorSnapshot(dir,config){
+ const {owner,workspace}=stateConfig(dir,config),db=new DatabaseSync(path.join(dir,"workspace.sqlite"),{readOnly:true});
+ try{
+  const proof=require("./source-registry").primaryVectorBackupProof(db,config,owner.subject,workspace),entries=db.prepare("SELECT path,blob_hash AS blobHash,content_hash AS contentHash FROM local_index_files WHERE slug=? ORDER BY path").all(proof.slug);
+  const materialize=require("../shared/local-index-manifest").materializer(proof.slug,proof.ref,entries,2),body=require("../runtime/graph-search").body,rows=db.prepare("SELECT path,title,content,teams,category FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(proof.slug+"/%");
+  if(rows.length!==entries.length||rows.length>1000)throw fail("Exact approved primary vector source rows unavailable");
+  const pages=rows.map(row=>{const page=materialize(row);if(!page)throw fail("Primary vector page integrity mismatch");const content=proof.mode==="semantic-bge"?body(page,proof.ref):page.content;if(typeof content!=="string")throw fail("Primary vector page integrity mismatch");return {path:page.path,content};});
+  return {binding:proof,pages};
+ }finally{db.close();}
+}
+function verifyVectorBundle(bundle,snapshot){
+ const {binding,pages}=snapshot,{proof}=binding,semantic=binding.mode==="semantic-bge",{splitEmbeddingChunks}=require("../runtime/semantic"),{lexicalVector}=require("../runtime/knowledge"),{containsCredential}=require("../runtime/history");
+ if(!keys(bundle,"format,binding,rows")||bundle.format!=="project-brain-primary-vector-v1"||JSON.stringify(bundle.binding)!==JSON.stringify(binding)||!Array.isArray(bundle.rows)||bundle.rows.length!==proof.count||bundle.rows.length>(semantic?2600:2000))throw fail("Primary vector bundle proof mismatch");
+ const chunks=pages.flatMap(p=>semantic?splitEmbeddingChunks(p.content).map((content,chunk)=>({path:p.path,content,chunk})):[{...p,chunk:0}]),expected=new Map(chunks.map(p=>[hash(p.path+":"+p.chunk),p]));
+ if(chunks.length!==proof.count||expected.size!==chunks.length||hash(JSON.stringify(chunks.map(p=>JSON.stringify([p.path,p.chunk,hash(p.content)])).sort()))!==proof.snapshotDigest)throw fail("Primary vector bundle snapshot mismatch");
+ const digest=vector=>hash(JSON.stringify(vector.map(Math.fround)));
+ for(const row of bundle.rows){const p=expected.get(row?.id),v=row?.vector;if(!keys(row,"id,path,chunk,chunkHash,vectorDigest,vector")||!p||row.path!==p.path||canonicalSourcePath(row.path)!==binding.slug||containsCredential(row.path)||row.chunk!==p.chunk||row.chunkHash!==hash(p.content)||!Array.isArray(v)||v.length!==proof.dimensions||v.some(x=>typeof x!=="number"||!Number.isFinite(x)||Math.fround(x)!==x)||row.vectorDigest!==digest(v)||semantic&&Math.abs(Math.hypot(...v)-1)>0.05||!semantic&&digest(v)!==digest(lexicalVector(p.content)))throw fail("Primary vector bundle row integrity mismatch");expected.delete(row.id);}
+ if(expected.size)throw fail("Primary vector bundle missing rows");
+ return true;
+}
+async function exportPrimaryVector(dir,config,{vectorRequest=fetch,embeddingRequest=fetch}={}){
+ const snapshot=vectorSnapshot(dir,config),{binding,pages}=snapshot,{workspace}=stateConfig(dir,config),{adapter}=await require("./vector-runtime").createLocalVector({vector:config.vector,namespace:workspace.namespace,request:vectorRequest,embeddingRequest});
+ if(!adapter)throw fail("Primary vector adapter unavailable");
+ const rows=await adapter.exportSnapshot(binding.slug,binding.ref,pages,binding.proof),bundle={format:"project-brain-primary-vector-v1",binding,rows};verifyVectorBundle(bundle,snapshot);
+ const bytes=Buffer.from(JSON.stringify(bundle)+"\n");if(bytes.length>MAX_VECTOR_BYTES)throw fail("Primary vector backup exceeds byte limit");return bytes;
+}
 function acquireExisting(dir){
  const id=randomUUID(),file=path.join(dir,LOCK),bytes=Buffer.from("backup "+id+"\n");
  try{writeNew(dir,LOCK,bytes);syncDir(dir);}catch(e){if(e.code==="EEXIST")throw fail("Stop the workspace first; existing lock retained");throw e;}
@@ -106,6 +134,7 @@ function acquireExisting(dir){
 function manifestBytes(dir){return readSmall(dir,MANIFEST,8192);}
 function verifyManifest(dir){
  const bytes=manifestBytes(dir),m=JSON.parse(bytes.toString("utf8"));
+ if(m.format==="project-brain-local-backup-v2-primary-vector")throw fail("Primary vector backup export is verified separately; vector restore is not supported yet");
  if(!keys(m,"format,createdAt,source,ref,index,files")||m.format!=="project-brain-local-backup-v1"||!Number.isSafeInteger(m.createdAt)||!REF.test(m.ref??"")||typeof m.source!=="string"||!keys(m.index,"sourceDigest,storageDigest,fileCount")||!SHA.test(m.index.sourceDigest??"")||!SHA.test(m.index.storageDigest??"")||!Number.isSafeInteger(m.index.fileCount)||m.index.fileCount<1||m.index.fileCount>1000||!Array.isArray(m.files)||m.files.length!==Object.keys(FILES).length)throw fail("Invalid or incomplete private backup manifest");
  if(fs.readdirSync(dir).sort().join(",")!==[...Object.keys(FILES),MANIFEST].sort().join(","))throw fail("Backup has missing or unexpected entries");
  for(const [i,name] of Object.keys(FILES).entries()){const entry=m.files[i];if(!keys(entry,"name,size,sha256")||entry.name!==name||!Number.isSafeInteger(entry.size)||entry.size<1||entry.size>FILES[name]||!SHA.test(entry.sha256??""))throw fail("Invalid backup manifest entry");}
@@ -113,26 +142,39 @@ function verifyManifest(dir){
 }
 function sameIndex(a,b){return a.sourceDigest===b.sourceDigest&&a.storageDigest===b.storageDigest&&a.fileCount===b.fileCount;}
 function sanitize(e){return e?.code==="LOCAL_BACKUP_REFUSED"?e:fail("Backup/restore refused; original workspace was not replaced. Check private paths, stopped state, and verified snapshot");}
-async function backupWorkspace({configFile,destination,ask,write}={}){
+async function backupWorkspace({configFile,destination,ask,write,vectorExport=false,vectorRequest=fetch,embeddingRequest=fetch}={}){
  if(typeof ask!=="function"||typeof write!=="function")throw fail("Explicit private terminal approval required");
  let release;
  try{
   if(path.basename(configFile)!=="config.json")throw fail("Use the exact private runtime config.json");
   const dir=privateDirectory(path.dirname(absolute(configFile)));release=acquireExisting(dir);quiet(dir);
-  const original=readSmall(dir,"config.json",FILES["config.json"]),config=safeConfig(original,{runtimeDir:dir});stateConfig(dir,config);
-  const target=newDirectory(destination,[dir,config.source.sourceRoot]),index=ensureDatabase(dir,config,{destination:target});
-  write("Sensitive backup includes owner password hash, private configuration, indexed evidence, history and database records. External source, provider/SMTP credential files, environment, and extension ZIP are excluded. No encryption; keep the destination on trusted encrypted storage.");
-  if(await ask("Copy this stopped workspace to the specified NEW private directory? Type BACKUP: ")!=="BACKUP")throw fail("Backup cancelled; no destination created");
-  quiet(dir);stateConfig(dir,config);if(!readSmall(dir,"config.json",FILES["config.json"]).equals(original)||!sameIndex(index,ensureDatabase(dir,config,{destination:target})))throw fail("Workspace changed during approval");
+  const original=readSmall(dir,"config.json",FILES["config.json"]),config=safeConfig(original,{runtimeDir:dir,vectorExport});stateConfig(dir,config);
+  const target=newDirectory(destination,[dir,config.source.sourceRoot]),index=ensureDatabase(dir,config,{destination:target,vectorExport});
+  write("Sensitive backup includes owner password hash, private configuration, indexed evidence, history and database records. External source, provider/SMTP credential files, environment, and extension ZIP are excluded. No encryption; keep the destination on trusted encrypted storage."+(vectorExport?" Vector export adds sensitive numeric evidence and is not yet restorable by the v1 command.":""));
+  const approval=vectorExport?"BACKUP VECTOR":"BACKUP";if(await ask("Copy this stopped workspace to the specified NEW private directory? Type "+approval+": ")!==approval)throw fail("Backup cancelled; no destination created");
+  quiet(dir);stateConfig(dir,config);if(!readSmall(dir,"config.json",FILES["config.json"]).equals(original)||!sameIndex(index,ensureDatabase(dir,config,{destination:target,vectorExport})))throw fail("Workspace changed during approval");
+  const vectorBytes=vectorExport?await exportPrimaryVector(dir,config,{vectorRequest,embeddingRequest}):null;
   newDirectory(target,[dir,config.source.sourceRoot]);fs.mkdirSync(target,{mode:0o700});syncDir(path.dirname(target));
   const files=Object.entries(FILES).map(([name,max])=>copyChecked(dir,target,name,max));
-  const copied=safeConfig(readSmall(target,"config.json",FILES["config.json"]),{runtimeDir:dir});stateConfig(target,copied);
-  if(!sameIndex(index,ensureDatabase(target,copied)))throw fail("Copied SQLite snapshot did not verify");
+  const copied=safeConfig(readSmall(target,"config.json",FILES["config.json"]),{runtimeDir:dir,vectorExport});stateConfig(target,copied);
+  if(!sameIndex(index,ensureDatabase(target,copied,{vectorExport})))throw fail("Copied SQLite snapshot did not verify");
   for(const entry of files){copyChecked(target,null,entry.name,FILES[entry.name],entry);copyChecked(dir,null,entry.name,FILES[entry.name],entry);}
+  if(vectorBytes){verifyVectorBundle(JSON.parse(vectorBytes.toString("utf8")),vectorSnapshot(target,copied));writeNew(target,VECTOR_FILE,vectorBytes);files.push(copyChecked(target,null,VECTOR_FILE,MAX_VECTOR_BYTES));}
   quiet(dir);
-  writeNew(target,MANIFEST,JSON.stringify({format:"project-brain-local-backup-v1",createdAt:Date.now(),source:config.source.slug,ref:config.source.ref,index,files},null,2)+"\n");syncDir(target);
-  write("Verified private backup complete. Keep every file together; checksum detects corruption, not a malicious replacement.");return {status:"backed-up",ref:config.source.ref,fileCount:index.fileCount};
+  writeNew(target,MANIFEST,JSON.stringify({format:vectorExport?"project-brain-local-backup-v2-primary-vector":"project-brain-local-backup-v1",createdAt:Date.now(),source:config.source.slug,ref:config.source.ref,index,files},null,2)+"\n");syncDir(target);
+  write("Verified private backup complete. Keep every file together; checksum detects corruption, not a malicious replacement.");return {status:"backed-up",ref:config.source.ref,fileCount:index.fileCount,...(vectorExport?{vectorExport:true}: {})};
  }catch(e){throw sanitize(e);}finally{if(release)release();}
+}
+function verifyPrimaryVectorBackup(backup){
+ try{
+  const dir=privateDirectory(backup),manifest=manifestBytes(dir),m=JSON.parse(manifest.toString("utf8")),limits={...FILES,[VECTOR_FILE]:MAX_VECTOR_BYTES};
+  if(!keys(m,"format,createdAt,source,ref,index,files")||m.format!=="project-brain-local-backup-v2-primary-vector"||!Number.isSafeInteger(m.createdAt)||!Array.isArray(m.files)||m.files.length!==Object.keys(limits).length||fs.readdirSync(dir).sort().join(",")!==[...Object.keys(limits),MANIFEST].sort().join(","))throw fail("Invalid primary vector backup manifest");
+  for(const [i,name] of Object.keys(limits).entries()){const entry=m.files[i];if(!keys(entry,"name,size,sha256")||entry.name!==name||!Number.isSafeInteger(entry.size)||entry.size<1||entry.size>limits[name]||!SHA.test(entry.sha256??""))throw fail("Invalid primary vector backup member");copyChecked(dir,null,name,limits[name],entry);}
+  const config=safeConfig(readSmall(dir,"config.json",FILES["config.json"]),{vectorExport:true});if(m.source!==config.source.slug||m.ref!==config.source.ref||!sameIndex(m.index,ensureDatabase(dir,config,{vectorExport:true})))throw fail("Primary vector backup SQLite proof mismatch");
+  const vectorBytes=readSmall(dir,VECTOR_FILE,MAX_VECTOR_BYTES),entry=m.files.find(x=>x.name===VECTOR_FILE);if(hash(vectorBytes)!==entry.sha256||vectorBytes.length!==entry.size)throw fail("Primary vector backup checksum changed");const bundle=JSON.parse(vectorBytes.toString("utf8"));verifyVectorBundle(bundle,vectorSnapshot(dir,config));
+  for(const member of m.files)copyChecked(dir,null,member.name,limits[member.name],member);if(!manifestBytes(dir).equals(manifest))throw fail("Primary vector backup manifest changed");
+  return {status:"verified",ref:m.ref,vectorCount:bundle.rows.length,restoreSupported:false};
+ }catch(e){throw sanitize(e);}
 }
 async function restoreWorkspace({backup,destination,port,ask,write}={}){
  if(typeof ask!=="function"||typeof write!=="function")throw fail("Explicit private terminal approval required");
@@ -165,9 +207,9 @@ async function restoreWorkspace({backup,destination,port,ask,write}={}){
 }
 async function main(){
  process.umask(0o077);const [op,input,destination,port,...extra]=process.argv.slice(2);
- if(!process.stdin.isTTY||!process.stdout.isTTY||extra.length||!input||!destination||!(op==="backup"&&port===undefined||op==="restore"&&/^\d{4,5}$/.test(port??"")))throw fail("Use a private interactive terminal: backup <config.json> <new-backup> OR restore <backup> <new-runtime> <new-port>");
+ if(!process.stdin.isTTY||!process.stdout.isTTY||extra.length||!input||!(op==="verify-primary-vector"&&destination===undefined&&(port===undefined)||(op==="backup"||op==="backup-primary-vector")&&destination&&port===undefined||op==="restore"&&destination&&/^\d{4,5}$/.test(port??"")))throw fail("Use a private interactive terminal: backup/backup-primary-vector <config.json> <new-backup> OR verify-primary-vector <backup> OR restore <backup> <new-runtime> <new-port>");
  const rl=require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout}),io={ask:q=>rl.question(q),write:message=>process.stdout.write(message+"\n")};
- try{if(op==="backup")await backupWorkspace({configFile:input,destination,...io});else await restoreWorkspace({backup:input,destination,port:Number(port),...io});}finally{rl.close();}
+ try{if(op==="verify-primary-vector")io.write(JSON.stringify(verifyPrimaryVectorBackup(input)));else if(op==="backup"||op==="backup-primary-vector")await backupWorkspace({configFile:input,destination,...io,vectorExport:op==="backup-primary-vector"});else await restoreWorkspace({backup:input,destination,port:Number(port),...io});}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(sanitize(e).message);process.exitCode=1;});
-module.exports={backupWorkspace,restoreWorkspace};
+module.exports={backupWorkspace,restoreWorkspace,verifyPrimaryVectorBackup};

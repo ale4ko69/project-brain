@@ -76,3 +76,11 @@ test("durable claim before dispatch, concurrent tick blocked, pause revokes in-f
  s.pause(x.input,{id:schedule.id,version:1});assert.equal(proof.authorize(),false);assert.equal(proof.signal.aborted,true);release();assert.equal((await pending).status,"cancelled");
  assert.equal((await s.tick()).status,"idle");assert.equal(x.dispatched.length,1);assert.equal(s.list(x.input).runs[0].state,"cancelled");
 });
+
+test("weekly occurrence history uses UTC due time, includes grouped skipped records and no dispatch",{skip},async t=>{
+ const x=await fixture(t),s=createLocalResearchSchedule({...x.options,workerEnabled:true,execute:x.execute});const schedule=approve(x,s,{maxOccurrences:4});
+ x.advance(2*HOUR+10*60000);assert.equal((await s.tick()).occurrences,2);
+ const input=await x.signin(),report=s.weekly(input,"2026-12-21");assert.equal(report.length,1);assert.equal(report[0].scheduleId,schedule.id);assert.equal(report[0].path,x.path);assert.equal(report[0].ref,x.source.ref);assert.equal(report[0].state,"skipped");assert.equal(report[0].occurrences,2);
+ assert.deepEqual(s.weekly(input,"2026-12-28"),[]);assert.throws(()=>s.weekly(input,"2026-12-22"));assert.throws(()=>s.weekly({...input,csrf:"A".repeat(43)},"2026-12-21"));
+ assert(!/evidence_hash|owner_proof|lease|synthetic-research-secret/.test(JSON.stringify(report)));assert.equal(x.dispatched.length,0);assert.equal(x.modelCalls(),0);
+});

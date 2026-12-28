@@ -9,3 +9,14 @@ The hosted embedding launcher is explicit: `npm run embedding:demo` is equivalen
 ### Fixed hosted chat source
 
 The authenticated hosted chat displays one disabled Project / source ComboBox for the approved public AI Agent Fabric repository. It shows the full currently published ready index commit only when the current session has valid Fabric source-policy proof, otherwise the revision is unavailable. This is read-only metadata, not a branch claim, selector, source-discovery API or new access grant. Both guest and administrator chat remain bound to the same hosted source. The standalone password-owner multi-source selector and OTP primary-only behavior are unchanged.
+
+### Weekly manual scan history
+
+Researcher Stats includes a Monday UTC week selector. The administrator
+can inspect the recorded manual pinned-scan counts and export the aggregate
+JSON; invited demo viewers see only counts for their currently authorized
+public Git revision. The counts reflect persisted scan starting events
+and their current recorded outcomes. Missing history storage is reported
+as not collected; zero means no matching recorded cycles. This does not
+schedule scans, invoke the AI Researcher, estimate its quality, or expose
+other sources, private paths, account details or internal cycle identifiers.

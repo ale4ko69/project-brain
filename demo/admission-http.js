@@ -2,7 +2,7 @@
 
 // The shared HTTP auth transport owns cookie/CSRF, method, origin,
 // identity revalidation, bounded JSON and generic failure handling.
-const paths=new Set(["/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/demo/observability"]);
+const paths=new Set(["/auth/access-request","/auth/notifications/list","/auth/notifications/retry","/auth/invitations/list","/auth/invitations/create","/auth/invitations/revoke","/auth/invitations/limit","/auth/demo/observability","/auth/demo/observability/weekly"]);
 function createHostedAdmissionRoutes({invitations=null,notifications=null,guestObservability=null,sourcePolicy=null,sourceSlug}={}){
  if(typeof sourceSlug!=="string"||!sourceSlug)throw Error("Explicit hosted source required");
  return Object.freeze({
@@ -24,10 +24,12 @@ function createHostedAdmissionRoutes({invitations=null,notifications=null,guestO
     if(fresh.subject!==identity.subject||fresh.role!=="admin"||typeof body.id!=="string"||body.id.length>128)throw Error("Administrator required");
     return send(200,{delivery:await notifications.retry(fresh,body.id)});
    }
-   if(req.url==="/auth/demo/observability"){
+   if(req.url==="/auth/demo/observability"||req.url==="/auth/demo/observability/weekly"){
     if(!guestObservability||!sourcePolicy)throw Error("Demo view unavailable");
     const identity=await authenticateRequest(req);if(identity.role!=="demo")return send(403,{error:"Demo viewer required"});
-    const version=sourcePolicy.proof(identity,sourceSlug),result=await guestObservability.view(identity);
+    const body=req.url.endsWith("/weekly")?await json(req):{};
+    if(req.url.endsWith("/weekly")&&(Object.keys(body).join(",")!=="weekStart"||typeof body.weekStart!=="string"))return send(400,{error:"Monday UTC required"});
+    const version=sourcePolicy.proof(identity,sourceSlug),result=await guestObservability.view(identity,body.weekStart);
     const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!=="demo")throw Error("Demo access unavailable");
     if(sourcePolicy.proof(fresh,sourceSlug)!==version)return send(403,{error:"Demo access changed"});
     return send(200,result);
