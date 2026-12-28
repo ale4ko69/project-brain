@@ -280,3 +280,9 @@
 !/tests/chat-artifacts.test.js
 
 !/tests/candidate-api-grants.test.js
+
+!/standalone/team-metadata.js
+!/standalone/teams-http.js
+!/standalone/ui-teams.html
+!/standalone/ui-teams.js
+!/tests/standalone-teams.test.js
