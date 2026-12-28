@@ -14,10 +14,10 @@ const MAX_PENDING=20,MAX_JOBS=1000;
 const terminal=["complete","failed","cancelled","interrupted"];
 // Single exclusively locked standalone runtime. No background worker or
 // automatic paid calls. Caller must supply live server-side source approval.
-function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null}={}){
- if(!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function"||typeof clock!=="function"||typeof scheduledExecution!=="boolean"||scheduledExecution&&typeof ownerDirectory!=="string"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||"")))throw problem("RESEARCHER_UNAVAILABLE");
+function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
+ if(!Number.isSafeInteger(heartbeatMs)||heartbeatMs<10||heartbeatMs>60000||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function"||typeof clock!=="function"||typeof scheduledExecution!=="boolean"||scheduledExecution&&typeof ownerDirectory!=="string"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||"")))throw problem("RESEARCHER_UNAVAILABLE");
  const approvedSource=Object.freeze({...source}),slug=approvedSource.slug,ref=approvedSource.ref,active=new Map();
- db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE)");
+ db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_retries (previous_id TEXT PRIMARY KEY,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_heartbeats (job_id TEXT PRIMARY KEY,at INTEGER NOT NULL)");
  const now=()=>clock().getTime();
  function owner(input){
   try{
@@ -39,7 +39,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   if(!found)throw problem("JOB_UNAVAILABLE");return found;
  }
  function link(id){return db.prepare("SELECT occurrence_id,schedule_id FROM local_research_schedule_jobs WHERE job_id=?").get(id);}
- function view(r){const scheduled=link(r.id);return {id:r.id,source:r.slug,ref:r.ref,path:r.path,state:r.state,stage:r.stage,createdAt:r.created_at,updatedAt:r.updated_at,reason:r.reason,provider:r.provider,model:r.model,...(scheduled?{scheduleId:scheduled.schedule_id,occurrenceId:scheduled.occurrence_id}:{})};}
+ function view(r){const scheduled=link(r.id),retry=db.prepare("SELECT previous_id FROM local_research_retries WHERE job_id=?").get(r.id),successor=db.prepare("SELECT job_id FROM local_research_retries WHERE previous_id=?").get(r.id),beat=db.prepare("SELECT at FROM local_research_heartbeats WHERE job_id=?").get(r.id);return {heartbeatAt:beat?.at??null,...(retry?{retryOf:retry.previous_id}:{}),...(successor?{retryQueued:successor.job_id}:{}),id:r.id,source:r.slug,ref:r.ref,path:r.path,state:r.state,stage:r.stage,createdAt:r.created_at,updatedAt:r.updated_at,reason:r.reason,provider:r.provider,model:r.model,...(scheduled?{scheduleId:scheduled.schedule_id,occurrenceId:scheduled.occurrence_id}:{})};}
  function transaction(fn){db.exec("BEGIN IMMEDIATE");try{const out=fn();db.exec("COMMIT");return out;}catch(e){db.exec("ROLLBACK");throw e;}}
  function enqueue(input,{path,ref:requestedRef,approved=false}={}){
   const principal=owner(input);
@@ -53,6 +53,21 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    db.prepare("INSERT INTO local_research_jobs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)").run(id,principal.subject,slug,ref,path,evidence.digest,"queued","queued",time,time);
   });
   return view(row(principal.subject,id));
+ }
+ // Retry creates a new immutable attempt lineage, never replays an uncertain
+ // request. The new job is queued, and needs its own explicit Run approval.
+ function retry(input,{id,approved=false}={}){
+  const principal=owner(input),previous=row(principal.subject,id);
+  if(approved!==true||!["failed","interrupted"].includes(previous.state)||link(id)||previous.ref!==ref||indexed(previous.path).digest!==previous.evidence_hash)throw problem("EXPLICIT_APPROVAL_REQUIRED");
+  const nextId=randomUUID(),time=now();
+  transaction(()=>{
+   if(!ready()||!["failed","interrupted"].includes(row(principal.subject,id).state)||db.prepare("SELECT 1 FROM local_research_retries WHERE previous_id=?").get(id))throw problem("EXPLICIT_APPROVAL_REQUIRED");
+   const n=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=? AND state IN ('queued','running')").get(principal.subject,slug).n,total=db.prepare("SELECT count(*) AS n FROM local_research_jobs WHERE owner=? AND slug=?").get(principal.subject,slug).n;
+   if(n>=MAX_PENDING||total>=MAX_JOBS)throw problem("QUEUE_LIMIT");
+   db.prepare("INSERT INTO local_research_jobs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL)").run(nextId,principal.subject,slug,ref,previous.path,previous.evidence_hash,"queued","queued",time,time);
+   db.prepare("INSERT INTO local_research_retries VALUES(?,?)").run(id,nextId);
+  });
+  return view(row(principal.subject,nextId));
  }
  function capability(input){
   owner(input);const unavailable={available:false,remainingRequests:0,tokenBudgetAvailable:false,concurrencyAvailable:false};
@@ -96,6 +111,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
  }
  async function runBound({principal,queued,signal,authorized,preparedOverride=null,commitCompleted=null}){
   const id=queued.id;
+  if(active.size)throw problem("JOB_BUSY");
   if(queued.ref!==ref||!ready()||authorized()!==true)throw problem("SOURCE_UNAVAILABLE");
   const lease=randomUUID(),controller=new AbortController();
   transaction(()=>{
@@ -105,7 +121,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   });
   active.set(id,controller);
   const abortSignal=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
-  let prepared,ledger,reservation,usage=null,reason="RESEARCHER_UNAVAILABLE",result;
+  let heartbeat=null,prepared,ledger,reservation,usage=null,reason="RESEARCHER_UNAVAILABLE",result;
   // Source checkpoint and exact evidence are checked before model dispatch
   // and again before publication, as are owner session and provider version.
   const stillCurrent=()=>{
@@ -131,8 +147,18 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    reservation=ledger.reserve({role:"researcher",runner,questionChars:question.length,evidenceBytes:Buffer.byteLength(evidence[0].content),inputTokenBound:estimate()});
    if(!reservation.allowed)throw problem("QUOTA_EXCEEDED");
    stage("analyzing");
+   function beat(){
+    try{
+     // The timestamp is proof of a live local lease, not provider progress.
+     if(!stillCurrent()){controller.abort();return;}
+     const changed=db.prepare("INSERT INTO local_research_heartbeats(job_id,at) SELECT id,? FROM local_research_jobs WHERE id=? AND owner=? AND lease=? AND state='running' ON CONFLICT(job_id) DO UPDATE SET at=MAX(at,excluded.at)").run(now(),id,principal.subject,lease);
+     if(changed.changes!==1)controller.abort();
+    }catch{controller.abort();}
+   }
+   beat();heartbeat=setInterval(beat,heartbeatMs);heartbeat.unref?.();
    reason="PROVIDER_FAILED";
    result=await prepared.answer({question,evidence,runner,reservation,signal:abortSignal,authorizeDispatch:stillCurrent});
+   clearInterval(heartbeat);heartbeat=null;
    usage=result.usage||null;
    reason="INVALID_RESULT";
    if(typeof result.text!=="string"||!result.text.trim()||result.text.length>16000||containsCredential(result.text)||!Array.isArray(result.citations)||result.citations.length!==1||result.citations[0]!==queued.path)throw problem("INVALID_RESULT");
@@ -158,7 +184,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    const safe=["SOURCE_UNAVAILABLE","AUTH_OR_SOURCE_CHANGED","QUOTA_EXCEEDED","INVALID_RESULT","LEDGER_UNAVAILABLE"].includes(e?.code)?e.code:reason;
    db.prepare("UPDATE local_research_jobs SET state=?,stage=?,reason=?,lease=NULL,updated_at=? WHERE id=? AND lease=? AND state='running'").run(abortSignal.aborted?"cancelled":"failed",abortSignal.aborted?"cancelled":"failed",abortSignal.aborted?"CANCELLED":safe,now(),id,lease);
    return view(row(principal.subject,id));
-  }finally{active.delete(id);}
+  }finally{clearInterval(heartbeat);active.delete(id);}
  }
  // Internal typed scheduled dispatcher. Only available to a trusted runtime
  // that explicitly opts in; never exposed as a password/session bypass route.
@@ -198,6 +224,6 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    return {jobId,state:row(item.owner,jobId).state};
   }
  }
- return Object.freeze({capability,enqueue,list,get,artifact,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
+ return Object.freeze({capability,enqueue,retry,list,get,artifact,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
 }
 module.exports={createLocalResearcher};
