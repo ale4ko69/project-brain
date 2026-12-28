@@ -138,6 +138,27 @@
   $("scheduleCostApproval").checked=false;void scheduleAction("schedule-approve",{path:$("researchFile").value,ref:data.source.ref,intervalMinutes,maxOccurrences,approved:true});
  });
  $("scheduleRecover").addEventListener("click",()=>{if($("scheduleStopped").checked){$("scheduleStopped").checked=false;void scheduleAction("schedule-recover",{previousWorkerStopped:true});}});
+ let weekReport=null,weekGeneration=0;
+ function clearWeek(){weekReport=null;$("researchWeekExport").disabled=true;$("researchWeekFiles").replaceChildren();}
+ $("researchWeekStart").addEventListener("sl-input",()=>{weekGeneration++;clearWeek();text("researchWeekStatus","Load the selected week.");});
+ $("researchWeekForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(!csrf)return;const generation=++weekGeneration;clearWeek();text("researchWeekStatus","Loading stored metadata…");
+  try{
+   const report=await endpoint("weekly",{weekStart:$("researchWeekStart").value.trim()});if(generation!==weekGeneration||!csrf)return;
+   const groups=new Map();for(const [kind,rows] of [["Job",report.jobs],["Occurrence",report.occurrences]])for(const row of rows){const key=JSON.stringify([row.path,row.ref]);if(!groups.has(key))groups.set(key,{path:row.path,ref:row.ref,rows:[]});groups.get(key).rows.push({kind,row});}
+   for(const group of groups.values()){
+    const pane=document.createElement("details"),heading=document.createElement("summary"),revision=document.createElement("p");
+    heading.textContent=group.path+" · "+group.rows.length+" stored records";revision.textContent="Revision: "+group.ref;pane.append(heading,revision);
+    for(const {kind,row} of group.rows){const line=document.createElement("p");line.textContent=kind+" "+row.id+" · "+row.state+(row.stage?" · "+row.stage:"")+(row.reason?" · "+row.reason:"")+(row.occurrences>1?" · "+row.occurrences+" grouped occurrences":"")+(row.retryOf?" · retry of "+row.retryOf:"")+" · "+new Date(kind==="Job"?row.createdAt:row.dueAt).toISOString();pane.append(line);}
+    $("researchWeekFiles").append(pane);
+   }
+   weekReport=report;$("researchWeekExport").disabled=false;text("researchWeekStatus",report.jobs.length+" job attempts; "+report.occurrences.length+" scheduled occurrence records; current state as of "+report.generatedAtUtc+(report.schedulingHistoryAvailable?"":" · scheduling history unavailable"));
+  }catch(error){if(generation===weekGeneration){clearWeek();text("researchWeekStatus",error.message);}}
+ });
+ $("researchWeekExport").addEventListener("click",()=>{
+  if(!csrf||!weekReport)return;const blob=new Blob([JSON.stringify(weekReport,null,2)+"\n"],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="project-brain-researcher-"+weekReport.weekStartUtc+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ const week=new Date();week.setUTCHours(0,0,0,0);week.setUTCDate(week.getUTCDate()-((week.getUTCDay()+6)%7));$("researchWeekStart").value=week.toISOString().slice(0,10);
  async function bootstrap(){
   try{
    await Promise.all(["sl-input","sl-select","sl-option","sl-checkbox","sl-button"].map(n=>customElements.whenDefined(n)));

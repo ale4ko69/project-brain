@@ -270,3 +270,16 @@ a provider (every five seconds); the job shows its last recorded timestamp
 separately from stage. It is not model progress, a percentage, or permission
 to steal a lease or assume a dead worker. Recovery still requires explicit
 confirmation of stopped worker and never automatically dispatches.
+
+### Weekly UTC history and metadata export
+
+The password-owner Researcher page loads an explicit Monday UTC week,
+including job attempts created in that half-open week and recorded scheduled
+occurrences whose due time falls in it. Grouped missed slots remain one
+record with the stored occurrence count. File/ref drill-down shows actual
+current persisted state, stage, retry linkage and errors, not an invented work
+percentage or a reconstruction of historical state on a past date. Export
+downloads the complete loaded metadata as JSON; no note text, source content,
+owner identifier, lease, secret or evidence hash is included. Reports above
+1,000 jobs or 1,000 occurrence records are refused, not silently truncated.
+No model or schedule dispatch is triggered by viewing or exporting.

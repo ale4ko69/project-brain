@@ -12,6 +12,13 @@ const problem=code=>Object.assign(Error(code),{code});
 const question="Create a concise technical note from this bounded indexed source excerpt. Explain its purpose and verified behavior; explicitly mark omitted or uncertain content. Do not invent implementation details.";
 const MAX_PENDING=20,MAX_JOBS=1000;
 const terminal=["complete","failed","cancelled","interrupted"];
+// Monday UTC, half-open [start,end) interval; no locale-dependent parsing.
+function researchWeek(weekStart){
+ if(typeof weekStart!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart))throw problem("INVALID_WEEK");
+ const start=Date.parse(weekStart+"T00:00:00.000Z"),date=new Date(start);
+ if(!Number.isSafeInteger(start)||start<0||date.getUTCDay()!==1||date.toISOString().slice(0,10)!==weekStart)throw problem("INVALID_WEEK");
+ return {start,end:start+7*86400000};
+}
 // Single exclusively locked standalone runtime. No background worker or
 // automatic paid calls. Caller must supply live server-side source approval.
 function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
@@ -80,6 +87,12 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   }catch{return unavailable;}
  }
  function list(input){const principal=owner(input);return db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 100").all(principal.subject,slug).map(view);}
+ function weekly(input,weekStart){
+  const principal=owner(input),{start,end}=researchWeek(weekStart);
+  const rows=db.prepare("SELECT * FROM local_research_jobs WHERE owner=? AND slug=? AND created_at>=? AND created_at<? ORDER BY created_at,id LIMIT 1001").all(principal.subject,slug,start,end);
+  if(rows.length>1000)throw problem("WEEK_LIMIT");
+  return rows.map(view);
+ }
  function get(input,id){const principal=owner(input);return view(row(principal.subject,id));}
  function artifact(input,id){
   const principal=owner(input),job=row(principal.subject,id);
@@ -224,6 +237,6 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
    return {jobId,state:row(item.owner,jobId).state};
   }
  }
- return Object.freeze({capability,enqueue,retry,list,get,artifact,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
+ return Object.freeze({capability,enqueue,retry,list,weekly,get,artifact,run,cancel,recoverInterrupted,...(scheduledExecution?{executeScheduled}:{})});
 }
-module.exports={createLocalResearcher};
+module.exports={createLocalResearcher,researchWeek};
