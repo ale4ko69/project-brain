@@ -27,31 +27,37 @@ function pureKnowledgeSchema(db){
   const actual=rows(db),expected=rows(reference);return actual.every(r=>r.type!=="table"||sourceTables.has(r.name))&&JSON.stringify(actual)===JSON.stringify(expected);
  }finally{reference.close();}
 }
-function readFabricPrior(previous,expected,{allowSame=false}={}){
- if(!exact(previous,"directory,expected,proofSha256")||!approvedExpected(previous.expected)||previous.expected.slug!==FABRIC||previous.expected.origin!==FABRIC_ORIGIN||expected.slug!==FABRIC||expected.origin!==FABRIC_ORIGIN||!allowSame&&previous.expected.ref===expected.ref||!SHA.test(previous.proofSha256)||typeof previous.directory!=="string"||!path.isAbsolute(previous.directory)||path.resolve(previous.directory)!==previous.directory)throw Error("Exact prior Fabric staged approval required");
+function readApprovedPrior(previous,expected,{allowSame=false,brainReview=null,brainReviewSha256=null}={}){
+ const source=expected?.slug,origin=source===FABRIC?FABRIC_ORIGIN:source===SLUG?ORIGIN:null;let review=null,reviewFile=null;
+ if(source===SLUG){review=require("../shared/reviewed-runtime-successor").validateReviewRecord(brainReview);const m=review.manifest,p=previous?.expected;if(m.ref===REF&&review.digest!==require("../shared/reviewed-runtime-successor").baseBrainReview().digest||m.ref!==REF&&!SHA.test(brainReviewSha256??"")||m.ref!==p?.ref||m.combinedManifest!==p.combinedManifest||m.files!==p.files||m.bodyChunks!==p.bodyChunks)throw Error("Prior reviewed Brain manifest mismatch");}
+ if(!exact(previous,"directory,expected,proofSha256")||!approvedExpected(previous.expected)||!origin||previous.expected.slug!==source||previous.expected.origin!==origin||expected.origin!==origin||source===FABRIC&&(brainReview!==null||brainReviewSha256!==null)||!allowSame&&previous.expected.ref===expected.ref||!SHA.test(previous.proofSha256)||typeof previous.directory!=="string"||!path.isAbsolute(previous.directory)||path.resolve(previous.directory)!==previous.directory)throw Error("Exact prior Fabric staged approval required");
  const dir=previous.directory,stat=fs.lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||fs.realpathSync(dir)!==dir)throw Error("Invalid prior staged directory");
  const proofFile=path.join(dir,PROOF),dbFile=path.join(dir,DB),p=readPrivate(proofFile,65536),d=readPrivate(dbFile,MAX_DB),proof=JSON.parse(p.bytes);
- if(hash(p.bytes)!==previous.proofSha256||!exact(proof,"db,fileCount,manifestDigest,namespace,origin,ref,schemaVersion,source,storageDigest,vectorProof")||proof.schemaVersion!==1||proof.source!==FABRIC||proof.origin!==FABRIC_ORIGIN||proof.ref!==previous.expected.ref||proof.manifestDigest!==previous.expected.combinedManifest||proof.fileCount!==previous.expected.files||!SHA.test(proof.storageDigest??"")||!/^pb-local-[a-f0-9]{16}$/.test(proof.namespace??"")||!exact(proof.db,"bytes,name,sha256")||proof.db.name!==DB||proof.db.bytes!==d.bytes.length||proof.db.sha256!==hash(d.bytes)||!proofValid(proof.vectorProof,{slug:FABRIC,ref:proof.ref,mode:"semantic-bge",namespace:proof.namespace})||proof.vectorProof.count!==previous.expected.bodyChunks||["-wal","-shm","-journal"].some(x=>fs.existsSync(dbFile+x)))throw Error("Prior staged Fabric proof mismatch");
- const current=()=>currentStat(proofFile,p.stat)&&currentStat(dbFile,d.stat)&&!["-wal","-shm","-journal"].some(x=>fs.existsSync(dbFile+x));
- if(!current())throw Error("Prior staged Fabric changed");
+ if(hash(p.bytes)!==previous.proofSha256||!exact(proof,"db,fileCount,manifestDigest,namespace,origin,ref,schemaVersion,source,storageDigest,vectorProof")||proof.schemaVersion!==1||proof.source!==source||proof.origin!==origin||proof.ref!==previous.expected.ref||proof.manifestDigest!==previous.expected.combinedManifest||proof.fileCount!==previous.expected.files||!SHA.test(proof.storageDigest??"")||!/^pb-local-[a-f0-9]{16}$/.test(proof.namespace??"")||!exact(proof.db,"bytes,name,sha256")||proof.db.name!==DB||proof.db.bytes!==d.bytes.length||proof.db.sha256!==hash(d.bytes)||!proofValid(proof.vectorProof,{slug:source,ref:proof.ref,mode:"semantic-bge",namespace:proof.namespace})||proof.vectorProof.count!==previous.expected.bodyChunks||["-wal","-shm","-journal"].some(x=>fs.existsSync(dbFile+x)))throw Error("Prior staged Fabric proof mismatch");
+ if(review&&review.manifest.ref!==REF){const file=path.join(dir,"runtime-review.json"),r=readPrivate(file,65536),stored=require("../shared/reviewed-runtime-successor").validateReviewRecord(JSON.parse(r.bytes));if(stored.digest!==review.digest||hash(r.bytes)!==brainReviewSha256)throw Error("Prior reviewed Brain record mismatch");reviewFile={file,stat:r.stat};}
+ const current=()=>!reviewFile||currentStat(reviewFile.file,reviewFile.stat);const originalCurrent=()=>current()&&currentStat(proofFile,p.stat)&&currentStat(dbFile,d.stat)&&!["-wal","-shm","-journal"].some(x=>fs.existsSync(dbFile+x));
+ if(!originalCurrent())throw Error("Prior staged source changed");
  const db=new DatabaseSync(dbFile,{readOnly:true});try{db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
-  if(!pureKnowledgeSchema(db)||db.prepare("PRAGMA integrity_check").get().integrity_check!=="ok"||db.prepare("PRAGMA foreign_key_check").get()||!current())throw Error("Prior pure knowledge DB required");
-  const m=db.prepare("SELECT * FROM local_index_manifest").all(),cp=db.prepare("SELECT * FROM local_knowledge_checkpoint").all(),build=db.prepare("SELECT * FROM local_knowledge_builds").all(),materialize=createLocalIndexManifest(db).publishedMaterializer(FABRIC,proof.ref);
-  if(m.length!==1||m[0].slug!==FABRIC||m[0].ref!==proof.ref||m[0].source_digest!==proof.manifestDigest||m[0].storage_digest!==proof.storageDigest||m[0].file_count!==proof.fileCount||m[0].wiki_format!==2||cp.length!==1||cp[0].slug!==FABRIC||cp[0].ref!==proof.ref||cp[0].state!=="ready"||build.length!==1||build[0].slug!==FABRIC||build[0].ref!==proof.ref||build[0].state!=="ready"||!materialize||storageDigest(db,FABRIC)!==proof.storageDigest)throw Error("Prior staged knowledge proof mismatch");
-  const rows=db.prepare("SELECT path,title,category,content,teams FROM wiki_search ORDER BY path").all(),entries=db.prepare("SELECT path,blob_hash AS blobHash FROM local_index_files WHERE slug=? ORDER BY path").all(FABRIC);
+  if(!pureKnowledgeSchema(db)||db.prepare("PRAGMA integrity_check").get().integrity_check!=="ok"||db.prepare("PRAGMA foreign_key_check").get()||!originalCurrent())throw Error("Prior pure knowledge DB required");
+  const m=db.prepare("SELECT * FROM local_index_manifest").all(),cp=db.prepare("SELECT * FROM local_knowledge_checkpoint").all(),build=db.prepare("SELECT * FROM local_knowledge_builds").all(),materialize=createLocalIndexManifest(db).publishedMaterializer(source,proof.ref);
+  if(m.length!==1||m[0].slug!==source||m[0].ref!==proof.ref||m[0].source_digest!==proof.manifestDigest||m[0].storage_digest!==proof.storageDigest||m[0].file_count!==proof.fileCount||m[0].wiki_format!==2||cp.length!==1||cp[0].slug!==source||cp[0].ref!==proof.ref||cp[0].state!=="ready"||build.length!==1||build[0].slug!==source||build[0].ref!==proof.ref||build[0].state!=="ready"||!materialize||storageDigest(db,source)!==proof.storageDigest)throw Error("Prior staged knowledge proof mismatch");
+  const rows=db.prepare("SELECT path,title,category,content,teams FROM wiki_search ORDER BY path").all(),entries=db.prepare("SELECT path,blob_hash AS blobHash FROM local_index_files WHERE slug=? ORDER BY path").all(source);
   if(rows.length!==proof.fileCount||entries.length!==rows.length||rows.some((r,i)=>!materialize(r)||r.path!==entries[i].path))throw Error("Prior staged source rows mismatch");
-  const files=rows.map((r,i)=>({relativePath:r.path.slice(FABRIC.length+1),content:r.content,hash:entries[i].blobHash}));
-  if(sourceManifest(FABRIC,files).digest!==proof.manifestDigest||!current())throw Error("Prior staged source manifest changed");
-  return {bytes:d.bytes,proof,current,files};
+  const files=rows.map((r,i)=>({relativePath:r.path.slice(source.length+1),content:r.content,hash:entries[i].blobHash}));
+  if(sourceManifest(source,files).digest!==proof.manifestDigest||!originalCurrent())throw Error("Prior staged source manifest changed");
+  if(review&&review.manifest.allow.some(e=>files.find(f=>f.relativePath===e.path)?.hash!==e.sha256))throw Error("Prior reviewed Brain source coverage mismatch");
+  return {bytes:d.bytes,proof,current:originalCurrent,files};
  }finally{db.close();}
 }
-async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=fetch,embeddingRequest=fetch,previous=null,authorize=()=>true,finalAuthorize=authorize,signal=null}){
+function readFabricPrior(previous,expected,options={}){if(expected?.slug!==FABRIC)throw Error("Exact prior Fabric staged approval required");return readApprovedPrior(previous,expected,options);}
+async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=fetch,embeddingRequest=fetch,previous=null,previousReview=null,previousReviewSha256=null,reviewRecord=null,authorize=()=>true,finalAuthorize=authorize,signal=null}){
  const guard=()=>{if(signal?.aborted||authorize()!==true)throw Error("Staging approval changed");};
  guard();if(!approvedExpected(expected)||typeof authorize!=="function"||typeof finalAuthorize!=="function")throw Error("Explicit approved staging manifest required");
  const {slug,ref,files}=snapshot,manifest=sourceManifest(slug,files),chunks=files.reduce((n,f)=>n+splitEmbeddingChunks(f.content).length,0);
  if(slug!==expected.slug||ref!==expected.ref||origin!==expected.origin||manifest.digest!==expected.combinedManifest||files.length!==expected.files||chunks!==expected.bodyChunks||chunks<1||chunks>2600)throw Error("Approved staging source manifest mismatch");
  vector=validateLocalVector(vector,"");if(vector.mode!=="semantic-bge")throw Error("Explicit strict semantic staging required");
- const prior=previous===null?null:readFabricPrior(previous,expected);
+ const prior=previous===null?null:readApprovedPrior(previous,expected,{brainReview:previousReview,brainReviewSha256:previousReviewSha256});
+ if( reviewRecord!==null){const checked=require("../shared/reviewed-runtime-successor").validateReviewRecord(reviewRecord);if(slug!==SLUG||checked.manifest.ref!==ref||checked.manifest.combinedManifest!==manifest.digest||checked.manifest.files!==files.length||checked.manifest.bodyChunks!==chunks||previousReview&&checked.manifest.parentReviewDigest!==previousReview.digest)throw Error("Staged reviewed Brain record mismatch");reviewRecord=checked;}else if(prior&&slug===SLUG)throw Error("Reviewed Brain successor record required");
  const alive=()=>{guard();if(prior&&!prior.current())throw Error("Prior staged publication changed");return true;};alive();
  const dir=privateDestination(outputDir),dbFile=path.join(dir,DB),proofFile=path.join(dir,PROOF),namespace=prior?.proof.namespace??"pb-local-"+randomBytes(8).toString("hex");
  // Reserve a private NEW destination; only a fully verified source-only DB
@@ -62,10 +68,10 @@ async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=
   db.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL");
   alive();const {adapter}=await createLocalVector({vector,namespace,request,embeddingRequest,signal});alive();
   const knowledge=createKnowledge(db,{vectorAdapter:adapter,atomicLocal:true,...(prior?{repinTransaction:{
-   verifyPrior:async({slug,ref,pages})=>{alive();if(slug!==FABRIC||ref!==prior.proof.ref)throw Error("Prior source mismatch");const p=await adapter.verifySnapshot(slug,ref,pages,{signal,authorize:alive});if(!same(p,prior.proof.vectorProof))throw Error("Prior vector proof changed");alive();return p;},
-   verifyStaged:async({slug,ref:stagedRef,pages})=>{alive();if(slug!==FABRIC||stagedRef!==ref)throw Error("Staged source mismatch");vectorProof=await adapter.verifySnapshot(slug,stagedRef,pages,{signal,authorize:alive});await adapter.verifyProof(slug,prior.proof.ref,prior.proof.vectorProof,{signal,authorize:alive});alive();},
-   bindLease:({slug,ref:stagedRef})=>{alive();if(slug!==FABRIC||stagedRef!==ref)throw Error("Build scope mismatch");},
-   publish:({slug,ref:stagedRef,manifest:next,previous:old})=>{alive();if(slug!==FABRIC||stagedRef!==ref||old?.ref!==prior.proof.ref||next.digest!==manifest.digest||!vectorProof)throw Error("Staged publication proof mismatch");}
+   verifyPrior:async({slug,ref,pages})=>{alive();if(slug!==snapshot.slug||ref!==prior.proof.ref)throw Error("Prior source mismatch");const p=await adapter.verifySnapshot(slug,ref,pages,{signal,authorize:alive});if(!same(p,prior.proof.vectorProof))throw Error("Prior vector proof changed");alive();return p;},
+   verifyStaged:async({slug,ref:stagedRef,pages})=>{alive();if(slug!==snapshot.slug||stagedRef!==ref)throw Error("Staged source mismatch");vectorProof=await adapter.verifySnapshot(slug,stagedRef,pages,{signal,authorize:alive});await adapter.verifyProof(slug,prior.proof.ref,prior.proof.vectorProof,{signal,authorize:alive});alive();},
+   bindLease:({slug,ref:stagedRef})=>{alive();if(slug!==snapshot.slug||stagedRef!==ref)throw Error("Build scope mismatch");},
+   publish:({slug,ref:stagedRef,manifest:next,previous:old})=>{alive();if(slug!==snapshot.slug||stagedRef!==ref||old?.ref!==prior.proof.ref||next.digest!==manifest.digest||!vectorProof)throw Error("Staged publication proof mismatch");}
   }}:{})});
   const indexed=await knowledge.index(slug,files,ref,{signal,authorize:alive});alive();
   if(indexed?.state!=="ready"||indexed.ref!==ref)throw Error("Staged source not ready");
@@ -84,10 +90,10 @@ async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=
  const stat=fs.lstatSync(dbFile);
  if(!stat.isFile()||stat.nlink!==1||stat.size<1||stat.size>MAX_DB||stat.mode&0o077)throw Error("Invalid staged DB");
  const proof={schemaVersion:1,source:slug,ref,origin,manifestDigest:manifest.digest,storageDigest:storedDigest,fileCount:files.length,namespace,vectorProof,db:{name:DB,bytes:stat.size,sha256:hash(fs.readFileSync(dbFile))}};
- const raw=Buffer.from(JSON.stringify(proof,null,2)+"\n");
+ const raw=Buffer.from(JSON.stringify(proof,null,2)+"\n");let reviewSha256=null;if(reviewRecord){const reviewedRaw=Buffer.from(JSON.stringify(reviewRecord,null,2)+"\n"),reviewFile=path.join(dir,"runtime-review.json");fs.writeFileSync(reviewFile,reviewedRaw,{flag:"wx",mode:0o600});sync(reviewFile);reviewSha256=hash(reviewedRaw);alive();}
  // Atomic candidate readiness marker only. Never mutate live activation.
  const tmp=path.join(dir,".source-proof.pending");fs.writeFileSync(tmp,raw,{flag:"wx",mode:0o600});sync(tmp);alive();if(finalAuthorize()!==true)throw Error("Final staging authority changed");alive();fs.renameSync(tmp,proofFile);sync(dir);sync(path.dirname(dir));
- return {proof,proofSha256:hash(raw),indexChanges};
+ return {proof,proofSha256:hash(raw),indexChanges,...(reviewSha256?{reviewSha256}:{})};
 }
 async function stageFixedCandidate({expected,checkoutDir,outputDir,vector,authorize,signal,request,embeddingRequest}){
  if(typeof authorize!=="function"||authorize()!==true||signal?.aborted||!approvedExpected(expected)||![[FABRIC,FABRIC_ORIGIN],[SLUG,ORIGIN]].some(([slug,origin])=>expected.slug===slug&&expected.origin===origin)||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir||path.resolve(checkoutDir)!==checkoutDir)throw Error("Explicit approved fixed-pin candidate required");
@@ -134,6 +140,19 @@ async function stageTrackedFabricCandidate({policy,previous,checkoutDir,outputDi
  const old=new Map(prior.files.map(f=>[f.relativePath,f.hash])),fresh=new Map(snapshot.files.map(f=>[f.relativePath,f.hash])),filesChanged=[...new Set([...old.keys(),...fresh.keys()])].filter(p=>old.get(p)!==fresh.get(p)).length;
  const staged=await stageSnapshot({snapshot,origin:FABRIC_ORIGIN,expected,outputDir,vector,previous,authorize:stageAllowed,finalAuthorize:exactObserved,signal,request,embeddingRequest});return {state:"staged",ref:observed.ref,expected,blobReads:snapshot.blobReads,filesChanged,...staged};
 }
+async function stageTrackedBrainCandidate({policy,previous,previousReview,previousReviewSha256=null,approval=null,checkoutDir,outputDir,vector,originSync,authorize,signal,request,embeddingRequest}){
+ const REVIEW=require("../shared/reviewed-runtime-successor"),sourceId="05578896-af0d-4bbb-ac88-2142ab0dbe48";
+ if(!exact(policy,"branch,mode,origin,sourceId")||policy.mode!=="approved-reviewed-tracking"||policy.sourceId!==sourceId||policy.origin!==ORIGIN||policy.branch!=="main"||!approvedExpected(previous?.expected)||previous.expected.slug!==SLUG||previous.expected.origin!==ORIGIN||typeof originSync?.observe!=="function"||typeof originSync?.exact!=="function"||typeof originSync?.fence!=="function"||originSync.refName!=="refs/project-brain/observed"||typeof authorize!=="function"||authorize()!==true||signal?.aborted||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir)throw Error("Explicit reviewed Brain tracking approval required");
+ const reviewed=REVIEW.validateReviewRecord(previousReview),prior=readApprovedPrior(previous,previous.expected,{allowSame:true,brainReview:reviewed,brainReviewSha256:previousReviewSha256}),currentRef=prior.proof.ref,allowed=()=>!signal?.aborted&&authorize()===true&&prior.current()&&(!approval||approval.current()===true);
+ const observed=await originSync.observe({sourceId,origin:ORIGIN,branch:"main",currentRef,signal,authorize:allowed});if(!allowed()||!GIT_REF.test(observed?.ref??""))throw Error("Brain tracking observation changed");
+ if(observed.ref===currentRef)return {state:"unchanged",ref:currentRef,blobReads:{read:0,reused:0},filesChanged:0,indexChanges:{embedded:0,reused:0}};
+ const observation={sourceId,ref:observed.ref,directory:observed.directory},exactObserved=()=>allowed()&&originSync.exact(observation)===true;if(!exactObserved())throw Error("Tracked Brain candidate unavailable");const fenced=originSync.fence(observation),stageAllowed=()=>allowed()&&fenced();
+ let snapshot;try{snapshot=await loadApprovedGitSource({approvedSource:true,slug:SLUG,sourceRoot:checkoutDir,checkoutDir,ref:observed.ref,expectedOrigin:ORIGIN},{reviewedTracking:REVIEW.createBrainReviewContext({previousReview:reviewed,ref:observed.ref,approval}),allowed:stageAllowed,reuseVerified:reuseFabricBlobs(prior.files,observed.ref),objectStore:{directory:observed.directory,refName:originSync.refName}});}catch(e){if(e?.code==="REVIEWED_RUNTIME_REQUIRED"&&stageAllowed()&&exactObserved())return {state:"review-required",ref:observed.ref,review:e.review};throw e;}
+ if(!stageAllowed()||!exactObserved()||!snapshot.reviewRecord||!snapshot.blobReads)throw Error("Tracked Brain review changed");
+ const m=snapshot.reviewRecord.manifest,expected={slug:SLUG,origin:ORIGIN,ref:observed.ref,combinedManifest:m.combinedManifest,files:m.files,bodyChunks:m.bodyChunks};
+ const old=new Map(prior.files.map(f=>[f.relativePath,f.hash])),fresh=new Map(snapshot.files.map(f=>[f.relativePath,f.hash])),filesChanged=[...new Set([...old.keys(),...fresh.keys()])].filter(p=>old.get(p)!==fresh.get(p)).length;
+ const staged=await stageSnapshot({snapshot,origin:ORIGIN,expected,outputDir,vector,previous,previousReview:reviewed,previousReviewSha256,reviewRecord:snapshot.reviewRecord,authorize:stageAllowed,finalAuthorize:exactObserved,signal,request,embeddingRequest});return {state:"staged",ref:observed.ref,expected,reviewRecord:snapshot.reviewRecord,blobReads:snapshot.blobReads,filesChanged,...staged};
+}
 async function stagePublicProjectBrain({checkoutDir,outputDir,chromaUrl,bgeUrl}){
  if(typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir||path.resolve(checkoutDir)!==checkoutDir)throw Error("Explicit canonical approved checkout required");
  const {manifest}=loadReviewedRuntimePolicy({slug:SLUG,expectedOrigin:ORIGIN,ref:REF});
@@ -145,4 +164,4 @@ if(require.main===module){
  if(!checkoutDir||!outputDir||!chromaUrl||!bgeUrl||extra.length){console.error("Usage: node tools/stage-public-project-brain.js <approved checkout> <new private directory> <loopback Chroma URL> <loopback BGE URL>");process.exitCode=2;}
  else stagePublicProjectBrain({checkoutDir,outputDir,chromaUrl,bgeUrl}).then(({proof,proofSha256})=>console.log(JSON.stringify({source:proof.source,ref:proof.ref,fileCount:proof.fileCount,chunkCount:proof.vectorProof.count,proofSha256}))).catch(()=>{console.error("Staging failed; no activation performed. Retain partial artifacts for operator review.");process.exitCode=1;});
 }
-module.exports={stagePublicProjectBrain,stageSnapshot,stageFixedCandidate,stageObservedFabricCandidate,stageTrackedFabricCandidate,readFabricPrior};
+module.exports={stagePublicProjectBrain,stageSnapshot,stageFixedCandidate,stageObservedFabricCandidate,stageTrackedFabricCandidate,stageTrackedBrainCandidate,readFabricPrior,readApprovedPrior};

@@ -6,6 +6,8 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ### Prepared, not deployed
 
+- Hosted Brain reviewed successor candidate contract: exact reviewed runtime exceptions automatically carry forward only when unchanged; changed, removed or newly eligible runtime files hold until independently SHA-approved per-commit review. Source-only Brain candidates preserve prior immutable SQLite/vector proof and verified bodies. No Brain tracking worker or activation yet.
+
 - Hosted Phase 3c: opt-in approved ordinary public Fabric main tracking in the same shared index worker. Exact descendant candidates use verified unchanged blobs/BGE vectors, durable generation registry and bounded all-request drain before atomic activation; busy candidates defer without rebuild. Current revision-scoped history/group proof and retrieval quota stay isolated. Project Brain remains fixed to reviewed runtime manifest. Default disabled; no production activation.
 
 - Hosted Phase 3b: revision-bound Fabric Chat preserves exact current legacy IDs and exposes own mixed, unknown and previous-revision chats in a separate read-only archive. No stale history enters new Chat context; exact cited-file viewing only where current approved proof exists. Group history remains separate. No automatic source advance.

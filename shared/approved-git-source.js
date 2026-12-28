@@ -31,7 +31,7 @@ async function verifyCheckout({dir,ref,expectedOrigin,sourceRoot}){
 // expectedOrigin is explicit local-repository approval, not a fallback for hosted sources.
 // Registry owns unique stable slugs; this loader never creates or infers one from a basename.
 async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir,ref,expectedOrigin}={},{
- maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true,reviewedRuntime=false,reuseVerified=null,objectStore=null
+ maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true,reviewedRuntime=false,reviewedTracking=null,reuseVerified=null,objectStore=null
 }={}){
  if(approvedSource!==true||typeof slug!=="string"||!SLUG.test(slug)||typeof ref!=="string"||!SHA.test(ref)||
     typeof sourceRoot!=="string"||!path.isAbsolute(sourceRoot)||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||
@@ -39,8 +39,11 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
   throw Error("Explicit approved Git source, root, checkout, slug, origin policy and full ref required");
  if(!Number.isSafeInteger(maxFiles)||maxFiles<1||maxFiles>5000||!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>1024*1024||
     !Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>64*1024*1024||typeof allowed!=="function"||typeof reviewedRuntime!=="boolean"||reuseVerified!==null&&(typeof reuseVerified!=="function"||reviewedRuntime)||objectStore!==null&&(reviewedRuntime||!objectStore||Object.keys(objectStore).sort().join(",")!=="directory,refName"||objectStore.refName!=="refs/project-brain/observed"||typeof objectStore.directory!=="string"||!path.isAbsolute(objectStore.directory)||!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(expectedOrigin??"")))throw Error("Invalid source scan limits");
- if(!allowed())throw Error("Source disabled");
- const review=reviewedRuntime?require("./reviewed-public-runtime").loadReviewedRuntimePolicy({slug,expectedOrigin,ref}):null,reviewedSeen=new Set();
+ const successor=reviewedTracking===null?null:require("./reviewed-runtime-successor");
+ if(successor&&(!objectStore||reviewedRuntime||!successor.isBrainReviewContext(reviewedTracking,slug,expectedOrigin,ref)))throw Error("Explicit reviewed Brain tracking context required");
+ const permitted=()=>allowed()&&(!successor||successor.isBrainReviewContext(reviewedTracking,slug,expectedOrigin,ref));
+ if(!permitted())throw Error("Source disabled");
+ let review=reviewedRuntime?require("./reviewed-public-runtime").loadReviewedRuntimePolicy({slug,expectedOrigin,ref}):null;const reviewedSeen=new Set();
  const root=fs.realpathSync(sourceRoot),checkout=resolveInside(root,checkoutDir,"Approved source directory");
  if(!fs.statSync(checkout).isDirectory()||fs.realpathSync(checkout)!==checkout)throw Error("Approved source directory required");
  const dir=objectStore?.directory??checkout,approval={dir,ref,expectedOrigin,sourceRoot:root};
@@ -49,9 +52,10 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
  // Exact commit objects only: never ingest ignored/untracked file contents.
  // The clean-check above may enumerate untracked filenames, not their data.
  const entries=text(await git(dir,["ls-tree","-r","-l","-z","--full-tree",ref])).split("\0").filter(Boolean);
+ if(successor)review=successor.planBrainRuntimeReview(reviewedTracking,entries);
  const files=[];let skipped=0,total=0,reused=0,read=0,scannedBytes=0;
  for(const entry of entries){
-  if(!allowed())throw Error("Source disabled");
+  if(!permitted())throw Error("Source disabled");
   const tab=entry.indexOf("\t");
   if(tab<0)throw Error("Invalid Git tree entry");
   const [mode,type,oid,size]=entry.slice(0,tab).trim().split(/\s+/),relativePath=entry.slice(tab+1);
@@ -75,9 +79,9 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
   files.push({relativePath,content,hash:createHash("sha256").update(raw).digest("hex")});
  }
  if(!files.length)throw Error("No indexable files");
- if(review){const manifest=require("./local-index-manifest").sourceManifest(slug,files);if(reviewedSeen.size!==review.files.size||files.length!==review.manifest.files||total!==review.manifest.bytes||manifest.digest!==review.manifest.combinedManifest)throw Error("Reviewed public runtime combined manifest mismatch");}
+ let reviewRecord=null;if(review){if(reviewedSeen.size!==review.files.size)throw Error("Reviewed public runtime coverage mismatch");if(successor)reviewRecord=review.complete(files);else{const manifest=require("./local-index-manifest").sourceManifest(slug,files);if(files.length!==review.manifest.files||total!==review.manifest.bytes||manifest.digest!==review.manifest.combinedManifest)throw Error("Reviewed public runtime combined manifest mismatch");}}
  await verify();
- if(!allowed())throw Error("Source disabled");
- return {slug,ref,files,skipped,...(reuseVerified?{blobReads:{read,reused}}:{})};
+ if(!permitted())throw Error("Source disabled");
+ return {slug,ref,files,skipped,...(reuseVerified?{blobReads:{read,reused}}:{}),...(reviewRecord?{reviewRecord}:{})};
 }
 module.exports={loadApprovedGitSource};
