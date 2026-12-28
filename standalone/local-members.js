@@ -40,7 +40,7 @@ function createLocalMembers(db,{auth,ownerSubject,workspaceIdentity,origin,clock
    }else if(action==="disable"){
     if(!keys(input,"id,version")||!UUID.test(input.id??"")||!Number.isSafeInteger(input.version))throw deny();
     const old=row(input.id);if(!old||old.state==="disabled"||old.version!==input.version||old.version>=Number.MAX_SAFE_INTEGER)throw deny();
-    db.prepare("UPDATE local_members SET state='disabled',version=version+1,generation=?,invite_hash=NULL,invite_owner=NULL,invite_expires=NULL,updated_at=? WHERE id=?").run(randomBytes(32).toString("hex"),Math.max(clock(),old.updated_at),old.id);out={member:publicRow(row(old.id))};
+    db.prepare("UPDATE local_members SET state='disabled',version=version+1,generation=?,invite_hash=NULL,invite_owner=NULL,invite_expires=NULL,updated_at=? WHERE id=?").run(randomBytes(32).toString("hex"),Math.max(clock(),old.updated_at),old.id);require("./team-memberships").revokeMemberships(db,clock(),{memberId:old.id});out={member:publicRow(row(old.id))};
    }else throw deny();
    if(!authorized())throw deny();return out;
   });

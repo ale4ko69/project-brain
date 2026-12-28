@@ -295,3 +295,6 @@
 !/standalone/ui-member.html
 !/standalone/ui-members.js
 !/tests/standalone-members.test.js
+
+!/standalone/team-memberships.js
+!/tests/standalone-memberships.test.js
