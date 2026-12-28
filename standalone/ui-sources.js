@@ -16,6 +16,7 @@
    line(card,"Pinned revision",s.ref);line(card,"Registry status",label(s.state,{primary:"Primary source",registered:"Registered candidate",disabled:"Permanently disabled"}));
    line(card,"Verified local index",label(s.indexStatus,{ready:"Ready",failed:"Failed",pending:"Pending / recovery required",unavailable:"Unavailable or unverified","not-indexed":"Not indexed",disabled:"Disabled candidate"}));
    line(card,"Index mode",label(s.indexMode,{"fts-only":"FTS / CodeGraph only","semantic-bge":"Semantic BGE + Chroma","lexical-chroma":"Lexical Chroma (not semantic AI)","unverified":"Unverified"}));
+   if(s.state==="primary")line(card,"Primary vector proof",label(s.vectorProofStatus,{"not-applicable":"No vector mode","unverified":"Configured, not explicitly bound","verified":"Bound (stored proof verified)","invalidated":"Invalidated / recovery required"}));
    line(card,"Selected access configuration",label(s.selectedAccess,{"primary-only":"Primary only","activated":"Activation configured","invalidated":"Invalidated","not-activated":"Not activated","deactivated":"Deactivated","disabled":"Disabled"}));
    line(card,"Approved file count",s.fileCount);line(card,"Verified indexed files",s.indexedFileCount);
    const delta=s.indexChanges;if(delta){line(card,"Index comparison baseline",delta.baselineAvailable?"Previous published snapshot":"Initial snapshot / no previous baseline");for(const key of ["added","modified","removed","renamed","unchanged"])line(card,"Index change · "+key,delta.counts?.[key]);}
@@ -23,10 +24,10 @@
    if(s.state==="primary"&&s.kind==="local-folder"&&d.workspaceVectorMode==="fts-only"&&s.indexStatus==="ready")allowRepin=true;
    host.append(card);
   }
-  el("primaryRepinGuide").hidden=!allowRepin;content.hidden=false;
+  el("primaryRepinGuide").hidden=!allowRepin;el("primaryVectorGuide").hidden=d.workspaceVectorMode==="fts-only";content.hidden=false;
  }
  async function load(){
-  if(busy||!csrf)return;busy=true;refresh.disabled=true;content.hidden=true;el("primaryRepinGuide").hidden=true;status.textContent="Checking existing source metadata…";
+  if(busy||!csrf)return;busy=true;refresh.disabled=true;content.hidden=true;el("primaryRepinGuide").hidden=true;el("primaryVectorGuide").hidden=true;status.textContent="Checking existing source metadata…";
   try{const response=await fetch("/local/source-management/status",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:"{}"});if(!response.ok)throw Error();render(await response.json());status.textContent="Source inventory updated. No source operation was performed.";}catch{status.textContent="Source inventory unavailable. Reauthenticate with the owner password or refresh manually.";content.hidden=true;}finally{busy=false;refresh.disabled=false;}
  }
  refresh.addEventListener("click",load);

@@ -129,3 +129,87 @@ leases, and verify the resulting remote refs afterward. Never blanket-delete
 unknown or unmerged branches, enable automatic deletion as a substitute for
 review, rewrite a branch, or force-push. This is separate from staging or
 deploying releases.
+
+## Promoting shared main changes into the permanent demo branch
+
+Develop shared features against `main`. The default branch is the private
+standalone source distribution and contains no `demo/` implementation.
+Develop demo-only policy or UI changes against `demo`, and never merge that
+implementation back into `main`. Promotion is a reviewed source operation,
+not activation of the online demonstration.
+
+### Preserve the hosted overlay, not a second copy of the product
+
+The physical branch split was validated in demo merge #109 (tree
+`30e5c1c40782d7f3e58653f5bcbcd06c72f44338`). At that baseline the hosted
+overlay had 38 files under `demo/`, ten original hosted-only test suites, and
+13 separate `tests/hosted-*.test.js` suites split from formerly mixed tests.
+The hosted tests live at the same directory level as common tests, so their
+relative imports retain the original paths. Common tests remain under their
+ordinary filenames and run in both branch checkouts.
+
+Before each promotion refresh and record the **full** main and demo tip SHAs.
+Inspect the previous approved demo tree, for example:
+
+```sh
+git ls-tree -r <reviewed-demo-sha> -- demo
+git ls-tree -r <reviewed-demo-sha> -- tests
+git merge-tree --write-tree <reviewed-demo-sha> <reviewed-main-sha>
+```
+
+Record path, Git blob ID and SHA-256 of the approved hosted-only files. Do
+not reuse an old inventory blindly if the hosted source has changed. Preserve:
+
+- The exact reviewed hosted-only `demo/` paths (including the supervised
+  entrypoint, fixed admission/source policy, browser and authentication
+  adapters, and hosted README). A main-side deletion of this directory is
+  intentional and must **not** delete the deployment variant.
+- The hosted-only tests `admin-observability`, `auth-transient`,
+  `config-env`, `guest-observability`, `notifications`, `otp-clipboard`,
+  `provider-settings`, `r10-budget`, `scanner`, and `source-policy`
+  (each named `tests/<name>.test.js`), plus the exact reviewed hosted split
+  suites `tests/hosted-*.test.js`. Retain their cases without restoring old
+  copies of the ordinary mixed/common test files.
+- The hosted-only root `.env.example`, `docs/configuration.md` and
+  `docs/operations.md` examples. They describe neutral inactive
+  configuration shapes only; never copy active deployment files, keys,
+  data, account details or addresses.
+- The branch-specific `package.json` command aliases and
+  `tests/standalone-entry.test.js`. Demo must retain explicit
+  `start:demo`, `index:demo`, `embedding:demo`, the existing supervised
+  `node demo/index.js serve` command and the local test/setup aliases
+  from latest main. Do not introduce bare `npm start` or bare index
+  startup on demo. Main retains its own default standalone start.
+- The product README and standalone guide: reconcile their shared latest
+  content with the current demo branch introduction and explicit local
+  test alias; bare `npm start` is the main-only command. Reconcile
+  `.gitignore` by keeping current common allowlist changes and adding
+  precise hosted paths/tests. Do not replace newer common ignore rules
+  with an older whole-file copy.
+
+In a fresh isolated review branch from the recorded demo SHA, reconcile the
+recorded main SHA, including modify/delete conflicts from the intentional
+standalone split. Restore the exact recorded hosted-only blobs, resolving any
+genuine hosted changes explicitly. Review the final tree against both
+parents: shared application code, UI, dependencies, common tests and
+current documentation should match main except the narrow declared
+profile overrides above. Never restore old shared runtime, Chat or
+standalone modules from the previous demo tree. Check all hosted test
+cases remain present; do not use skipped tests to conceal a removal.
+Record the expected resulting tree and file digests before merging.
+
+Run the appropriate focused grouped tests during individual changes and
+one complete main and demo integration group for the reviewed promotion
+boundary. Verify pinned browser assets, actual package versions, source
+closures, local standalone behavior and fixed hosted source/guest/OTP/
+quota protections; source/fixture tests do not by themselves establish
+visual browser or live service acceptance. Review both profile builds
+and update each external release allowlist for added, moved and removed
+paths. Staging must use the exact reviewed branch and commit and remains
+separate from the controlled activation/rollback procedure above.
+
+After merge and remote verification, clean up only positively identified
+merged feature/review refs using the branch hygiene checks above. Keep
+the permanent branches and unmerged/open work; do not delete a branch
+that appeared after the inventory without a fresh ancestry and open-PR
+check. No branch promotion or cleanup changes a running release.

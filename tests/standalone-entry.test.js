@@ -12,12 +12,14 @@ test("demo profile exposes explicit hosted commands, with separate local aliases
  assert.equal(scripts["setup:folder"],"node standalone/index.js setup-folder");
  assert.equal(scripts["repin:folder"],"node standalone/index.js repin-folder");
  assert.equal(scripts["recover:folder"],"node standalone/index.js recover-folder");
+ assert.equal(scripts["repin:git"],"node standalone/index.js repin-git");
+ assert.equal(scripts["recover:git"],"node standalone/index.js recover-git");
  assert.equal(scripts["recover:local"],"node standalone/index.js recover");
  assert.equal(scripts["embedding"],"node runtime/bge-worker.mjs");
  assert.equal(scripts["embedding:demo"],"node demo/bge-worker.mjs");
  assert.equal(scripts["backup:local"],"node standalone/workspace-backup.js backup");
  assert.equal(scripts["restore:local"],"node standalone/workspace-backup.js restore");
- for(const command of ["list","add","index","activate","deactivate","disable","rename","repin","recover","bind-primary-git"]){
+ for(const command of ["list","add","index","activate","deactivate","disable","rename","repin","recover","bind-primary-git","verify-primary-vector"]){
   assert.equal(scripts["sources:"+command],"node standalone/source-registry.js "+command);
  }
  assert.equal(scripts["publish:demo"],"node tools/release/publish-demo.mjs");

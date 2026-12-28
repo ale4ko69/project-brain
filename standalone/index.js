@@ -71,7 +71,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   try{await Promise.all([worker?.stop(),server?.listening?new Promise(resolve=>server.close(resolve)):null]);}finally{try{db?.close();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
  }
  try{
-  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});require("./source-registry").assertBoundPrimaryGit(config);
+  assertNoRepinJournal(runtimeDir);assertCurrentFolderConfig(config,{required:requireInstallerConfig});const primaryVector=require("./source-registry");primaryVector.assertBoundPrimaryGit(config);const primaryVectorGuard=primaryVector.readPrimaryVectorGuard(config);
   const snapshot=await loadPinnedLocalSource(source);
   const binding=bindWorkspace(config,auth.getAdminSubject());
   const {adapter:vectorAdapter,health:vectorHealth}=await createLocalVector({vector,namespace:binding.namespace,request:vectorRequest,embeddingRequest});
@@ -85,9 +85,11 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
    if(mailTransport)auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin,mailTransport});
   }catch{smtp=null;} // Optional email config must never prevent password startup.
   const smtpHttp=createSmtpSettingsHttp({auth,settings:smtp});
-  const knowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
+  const baseKnowledge=createKnowledge(db,vectorAdapter?{vectorAdapter,atomicLocal:true}:{vectorDisabled:true,atomicLocal:true});
+  if(primaryVectorGuard)await primaryVector.verifyPrimaryVectorGuard(db,config,primaryVectorGuard,snapshot,vectorAdapter);
+  const knowledge=primaryVectorGuard?primaryVector.guardPrimaryVectorKnowledge(baseKnowledge,db,config,primaryVectorGuard):baseKnowledge;
   const profiles=createDemoProfiles(db);
-  const indexed=await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
+  const indexed=primaryVectorGuard?knowledge.checkpoint.get(snapshot.slug):await knowledge.index(snapshot.slug,snapshot.files,snapshot.ref);
   if(indexed.state!=="ready"||indexed.ref!==source.ref)throw Error("Approved snapshot unavailable");
   const selectedAuthority=await createSelectedSourceAuthority({db,auth,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,vectorAdapter});
   const history=createPrimaryHistoryFacade({db,auth,config,workspaceIdentity:binding.identity,lockFd:fd,selectedAuthority});
@@ -104,7 +106,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace});
   const dashboard=createLocalDashboard({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),workloads,worker});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,chatGate,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
-  const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin});
+  const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin,candidateAuthority:selectedAuthority,ftsKnowledge:selectedFts});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
   server=http.createServer(async(req,res)=>{
    if(await apiRoutes.machine(req,res))return;
@@ -142,7 +144,7 @@ function showBootstrapKey(accessKey){
 async function main(){
  process.umask(0o077);
  const [command,arg,...rest]=process.argv.slice(2);
- if(rest.length||!["init","serve","setup","setup-folder","repin-folder","recover-folder","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR npm run repin:folder|recover:folder -- <private-config> OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
+ if(rest.length||!["init","serve","setup","setup-folder","repin-folder","recover-folder","repin-git","recover-git","recover","bind-mailbox"].includes(command)||["setup","setup-folder"].includes(command)&&arg!==undefined||!["setup","setup-folder"].includes(command)&&!arg)throw Error("Usage: npm run setup:local OR npm run setup:folder OR npm run repin:folder|recover:folder|repin:git|recover:git -- <private-config> OR node standalone/index.js init|serve|recover|bind-mailbox <path>");
  let config;
  if(["setup","setup-folder"].includes(command)){
   const readline=privateTerminal();let result;
@@ -150,9 +152,9 @@ async function main(){
   showBootstrapKey(result.accessKey);
   process.stdout.write("Restart config: "+result.configFile+"\n");
   config=result.config;
- }else if(["repin-folder","recover-folder"].includes(command)){
-  const readline=privateTerminal(),{repinLocalFolder,recoverFolderRepin}=require("./folder-repin");
-  try{await (command==="repin-folder"?repinLocalFolder:recoverFolderRepin)({configFile:arg,ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}return;
+ }else if(["repin-folder","recover-folder","repin-git","recover-git"].includes(command)){
+  const readline=privateTerminal(),{repinLocalFolder,repinPrimaryGit,recoverFolderRepin}=require("./folder-repin");
+  try{await (command==="repin-folder"?repinLocalFolder:command==="repin-git"?repinPrimaryGit:recoverFolderRepin)({configFile:arg,ask:q=>readline.question(q),write:message=>process.stdout.write(message+"\n")});}finally{readline.close();}return;
  }else if(command==="recover"){
   const readline=privateTerminal();
   try{

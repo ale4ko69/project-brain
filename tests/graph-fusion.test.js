@@ -61,3 +61,15 @@ test("typed Python relation prompt validates exact ref, endpoints, kind, name an
  await assert.rejects(()=>provider({...input,graphContext:{symbolRelations:Array(9).fill(fact)}}),/graph context bounds/);
  assert.equal(calls,0);assert.deepEqual((await provider(input)).citations,[a,b]);assert.equal(calls,1);
 });
+
+test("typed TS implements prompt accepts exact same-file declaration and denies cross-file claims",async()=>{
+ const {estimateInputTokens}=require("../runtime/ai-provider"),path="fixture/src/contract.ts",ref="a".repeat(40),evidence=[{path,ref,content:"interface Contract {}\nclass Service implements Contract {}"}];
+ const fact={source:path,target:path,sourceSymbol:"Service",sourceLine:2,line:2,column:25,targetSymbol:"Contract",targetLine:1,kind:"typescript-declared-implements",ref};
+ let calls=0;const provider=createChatProvider({endpoint:"https://example.invalid/v1/chat/completions",model:"fixture",resolveSecret:()=>"fixture",request:async(_,opts)=>{
+  calls++;const messages=JSON.parse(opts.body).messages;assert.deepEqual(JSON.parse(messages[1].content).graphContext.symbolRelations,[fact]);assert.match(messages[0].content,/not compiler type compatibility/);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Declared interface.",citations:[path]})}}]}));
+ }});
+ const input={question:"fixture",evidence,graphContext:{symbolRelations:[fact]},runner:{role:"chat",userId:"fixture",model:"fixture",secretRef:"s"},reservation:{allowed:true,role:"chat",principal:"fixture"}};
+ assert(estimateInputTokens(input)>0);
+ await assert.rejects(()=>provider({...input,evidence:[...evidence,{path:"fixture/other.ts",ref,content:"interface Contract {}"}],graphContext:{symbolRelations:[{...fact,target:"fixture/other.ts"}]}}),/static symbol relation evidence/);
+ assert.equal(calls,0);assert.deepEqual((await provider(input)).citations,[path]);assert.equal(calls,1);
+});

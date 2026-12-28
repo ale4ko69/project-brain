@@ -4,7 +4,7 @@
 // source, expose any HTTP route, or grant an OTP session additional access.
 const {randomUUID}=require("node:crypto");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
-const {createDemoHistory,safeText,serializeHistoryResult}=require("../runtime/history");
+const {createDemoHistory,safeText,serializeHistoryResult,hydrateHistoryArtifacts}=require("../runtime/history");
 const {parseChatImport}=require("../runtime/chat-import");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,SHA=/^[a-f0-9]{64}$/;
 const fail=()=>Error("Private source-scoped history unavailable");
@@ -23,14 +23,14 @@ function registryOwner(db,{ownerSubject,workspaceIdentity,primarySlug}){
 }
 function parseStored(raw,slug,ref=null){
  if(typeof raw!=="string"||Buffer.byteLength(raw)>128*1024)throw fail();
- const r=JSON.parse(raw),allowed=new Set(["status","answer","citations","graph","vectorMode","retrievalSources","retrievalStatus","symbolRelations","symbolRelationCoverage","fallbackReason","provider","model","relatedQuestions"]);
+ const r=JSON.parse(raw),allowed=new Set(["status","answer","citations","graph","vectorMode","retrievalSources","retrievalStatus","symbolRelations","symbolRelationCoverage","tsRelationCoverage","fallbackReason","provider","model","relatedQuestions","artifacts"]);
  if(!r||typeof r!=="object"||Array.isArray(r)||Object.keys(r).some(k=>!allowed.has(k))||!["grounded-ai","retrieval-only","no-evidence","imported-transcript"].includes(r.status)||!Array.isArray(r.citations)||r.citations.length>8||!Array.isArray(r.graph)||r.graph.length>30)throw fail();
  if(r.citations.some(c=>!c||!permitted(c.path,slug)||!REF.test(c.ref||"")||ref!==null&&c.ref!==ref)||r.graph.some(e=>!e||!permitted(e.source,slug)||!permitted(e.target,slug)))throw fail();
  if(r.retrievalSources!==undefined&&(!r.retrievalSources||Object.keys(r.retrievalSources).some(k=>!["fts","vector","graph"].includes(k))||Object.values(r.retrievalSources).some(v=>!Array.isArray(v)||v.length>20||v.some(p=>!permitted(p,slug)))))throw fail();
  if(r.symbolRelations!==undefined&&(!Array.isArray(r.symbolRelations)||r.symbolRelations.length>30||r.symbolRelations.some(e=>!e||!permitted(e.source,slug)||!permitted(e.target,slug)||!REF.test(e.ref||"")||ref!==null&&e.ref!==ref)))throw fail();
  if(r.status==="imported-transcript"&&(r.citations.length||r.graph.length||r.symbolRelations?.length))throw fail();
  const refs=[...new Set([...r.citations.map(c=>c.ref),...(r.symbolRelations||[]).map(e=>e.ref)])];if(refs.length>1)throw fail();
- return {result:r,inferredRef:refs[0]||null};
+ return {result:hydrateHistoryArtifacts(r),inferredRef:refs[0]||null};
 }
 function scopeMarker(db,authority){
  const present=["local_history_scope","local_chat_source","local_chat_turn_ref"].map(n=>table(db,n));

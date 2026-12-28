@@ -41,6 +41,7 @@ function storageDigest(db,slug){
  if(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='local_graph_symbol_relations'").get()&&(db.prepare("SELECT 1 FROM local_graph_symbol_relation_stats WHERE slug=?").get(slug)||db.prepare("SELECT 1 FROM local_graph_symbol_relations WHERE slug=? LIMIT 1").get(slug)))queries.push(
   ["symbol-relations","SELECT * FROM local_graph_symbol_relations WHERE slug=? ORDER BY ref,source,source_symbol,source_line,line,column_no,target,target_symbol,target_line,kind",slug],
   ["symbol-relation-stats","SELECT * FROM local_graph_symbol_relation_stats WHERE slug=?",slug]);
+ if(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='local_graph_ts_relation_stats'").get()&&db.prepare("SELECT 1 FROM local_graph_ts_relation_stats WHERE slug=?").get(slug))queries.push(["ts-relation-stats","SELECT * FROM local_graph_ts_relation_stats WHERE slug=?",slug]);
  for(const [key,query,value] of queries){digest.update(key+"\0");for(const row of db.prepare(query).iterate(value))digest.update(JSON.stringify(row)+"\n");}
  return digest.digest("hex");
 }

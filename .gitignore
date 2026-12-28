@@ -276,6 +276,10 @@
 !/tests/source-picker-ui.test.js
 
 !/tests/chat-json-export.test.js
+
+!/tests/chat-artifacts.test.js
+
+!/tests/candidate-api-grants.test.js
 !/demo/
 !/demo/README.md
 !/demo/admin-observability.js
