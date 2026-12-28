@@ -18,12 +18,17 @@ function readPointer(root,sha){
 }
 async function loadFabricPublication({env,root,sourcePolicy,request=fetch,embeddingRequest=fetch}={}){
  if(env?.DEMO_FABRIC_PUBLICATION_ENABLED!=="true")return null;
+ const {pointer,descriptor}=readPointer(root,env.DEMO_FABRIC_PUBLICATION_POINTER_SHA256);
+ if(env.SOURCE_PINNED_REF!==pointer.expected.ref)throw fail();
+ return loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVersion:pointer.policyVersion,request,embeddingRequest});
+}
+async function loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVersion,request=fetch,embeddingRequest=fetch}={}){
  let db;
  try{
-  if(env.AUTH_CENTER_ENABLED!=="true"||env.VECTOR_MODE!=="bge"||typeof sourcePolicy?.record!=="function")throw fail();
-  const {pointer,descriptor}=readPointer(root,env.DEMO_FABRIC_PUBLICATION_POINTER_SHA256),expected=pointer.expected;
-  const authorized=()=>{const p=sourcePolicy.record(FABRIC);return p?.state==="active"&&p.version===pointer.policyVersion;};
-  if(!authorized()||env.SOURCE_PINNED_REF!==expected.ref)throw fail();
+  if(env?.DEMO_FABRIC_PUBLICATION_ENABLED!=="true"||env.AUTH_CENTER_ENABLED!=="true"||env.VECTOR_MODE!=="bge"||typeof sourcePolicy?.record!=="function"||!Number.isSafeInteger(policyVersion)||policyVersion<1||!exact(descriptor,"directory,expected,proofSha256")||path.dirname(descriptor.directory)!==root||!/^fabric-publication-[a-f0-9]{32}$/.test(path.basename(descriptor.directory)))throw fail();
+  privateStat(root,true);const expected=descriptor.expected;
+  const authorized=()=>{const p=sourcePolicy.record(FABRIC);return p?.state==="active"&&p.version===policyVersion;};
+  if(!authorized())throw fail();
   const prior=readFabricPrior(descriptor,expected,{allowSame:true}),file=path.join(descriptor.directory,"knowledge.sqlite");
   if(!prior.current())throw fail();
   db=new DatabaseSync(file,{readOnly:true});db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
@@ -34,7 +39,7 @@ async function loadFabricPublication({env,root,sourcePolicy,request=fetch,embedd
   const actual=await adapter.verifySnapshot(FABRIC,expected.ref,rows);
   if(!same(actual,prior.proof.vectorProof)||!prior.current()||!authorized())throw fail();
   const base=createKnowledge(db,{atomicLocal:true,vectorAdapter:adapter});
-  const publication=Object.freeze({slug:FABRIC,ref:expected.ref,version:pointer.policyVersion,vectorProof:Object.freeze({...actual})});
+  const publication=Object.freeze({slug:FABRIC,ref:expected.ref,version:policyVersion,vectorProof:Object.freeze({...actual})});
   const currentProof=()=>{try{return prior.current()?publication:null;}catch{return null;}};
   const counts=Object.freeze({indexedFiles:rows.length,graphNodes:db.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(FABRIC).n,graphEdges:db.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(FABRIC).n,vectorCount:actual.count});
   if(counts.graphNodes!==rows.length)throw fail();
@@ -65,4 +70,4 @@ function assertSamePinHistory(db,ref,indexedPaths=null){
   if(!Array.isArray(r.citations)||r.citations.some(c=>!c||c.ref!==ref||typeof c.path!=="string"||require("../shared/source-access-policy").canonicalSourcePath(c.path)!==FABRIC||allowedPaths&&!allowedPaths.has(c.path))||r.status==="grounded-ai"&&!r.citations.length||!["grounded-ai","retrieval-only","no-evidence","imported-transcript"].includes(r.status))throw fail();
  }
 }
-module.exports={loadFabricPublication,readPointer,assertSamePinHistory};
+module.exports={loadFabricPublication,loadFabricDescriptor,readPointer,assertSamePinHistory};

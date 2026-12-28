@@ -41,7 +41,8 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
    if(!transactionManaged)db.exec("COMMIT");
   }catch(e){if(!transactionManaged)db.exec("ROLLBACK");throw e;}
  }
- async function index(slug,files,ref){
+ async function index(slug,files,ref,{signal=null,authorize=()=>true}={}){
+  const guard=()=>{if(signal?.aborted||authorize()!==true)throw Error("Index stage approval changed");};guard();
   const snapshot=prepareSnapshot(slug,files,ref,{skipEdges:atomicLocal});
   if(!vectorAdapter&&!vectorDisabled)throw Error("Private Chroma adapter required");
   if(atomicLocal){
@@ -60,14 +61,14 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
        }
       }
       if(repinTransaction){if(!previousPages||!previous?.ref)throw Error("Approved prior indexed snapshot required");previousProof=await repinTransaction.verifyPrior({slug,ref:previous.ref,pages:previousPages});if(!previousProof)throw Error("Verified prior vector proof required");}
-      if(vectorAdapter.bodyOnlySemantic===true)await vectorAdapter.replace(slug,ref,wikiPages,{previousRef:previousPages?previous.ref:null,previousPages,previousProof});
-      else await vectorAdapter.replace(slug,ref,snapshot.pages);
-      if(repinTransaction)await repinTransaction.verifyStaged({slug,ref,pages:vectorAdapter.bodyOnlySemantic===true?wikiPages:snapshot.pages});
+      if(vectorAdapter.bodyOnlySemantic===true)await vectorAdapter.replace(slug,ref,wikiPages,{previousRef:previousPages?previous.ref:null,previousPages,previousProof,signal,authorize});
+      else await vectorAdapter.replace(slug,ref,snapshot.pages,{signal,authorize});
+      guard();if(repinTransaction)await repinTransaction.verifyStaged({slug,ref,pages:vectorAdapter.bodyOnlySemantic===true?wikiPages:snapshot.pages});
      }
      if(initialPublication){await initialPublication.staged({slug,ref,pages:vectorAdapter?.bodyOnlySemantic===true?wikiPages:snapshot.pages});if(initialPublication.guard({slug,ref,manifest})!==true)throw Error("Initial source approval changed");}
      return {ref,complete:true};
     },
-    publish:({previous})=>{
+    publish:({previous})=>{guard();
      if(initialPublication&&(previous||initialPublication.guard({slug,ref,manifest})!==true))throw Error("Initial source approval changed");
      // Reuse a verified identical SQLite snapshot; vector stage has independently
      // verified or rebuilt the exact immutable collection for this source/ref.
@@ -89,7 +90,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
   return checkpoint.reconcile({slug,ref,snapshot:[snapshot],vectorDisabled,stores:{
    wiki:async()=>{updateWikiIndex(db,slug,snapshot.pages,{complete:true});return {ref,complete:true};},
    graph:async()=>{replaceGraph(slug,snapshot);return {ref,complete:true};},
-   ...(vectorDisabled?{}:{vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages);return {ref,complete:true};}})
+   ...(vectorDisabled?{}:{vector:async()=>{await vectorAdapter.replace(slug,ref,snapshot.pages,{signal,authorize});return {ref,complete:true};}})
   }});
  }
  async function search(slug,question,{authorized=()=>true,signal=null,vectorProof=null}={}){

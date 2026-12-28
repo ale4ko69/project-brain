@@ -57,7 +57,7 @@ async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=
  // Reserve a private NEW destination; only a fully verified source-only DB
  // may seed an ordinary Fabric increment. Never copy the operational DB.
  if(prior)fs.writeFileSync(dbFile,prior.bytes,{flag:"wx",mode:0o600});else{const fd=fs.openSync(dbFile,"wx",0o600);fs.closeSync(fd);}
- const db=new DatabaseSync(dbFile);let vectorProof,storedDigest;
+ const db=new DatabaseSync(dbFile);let vectorProof,storedDigest,indexChanges=null;
  try{
   db.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL");
   alive();const {adapter}=await createLocalVector({vector,namespace,request,embeddingRequest});alive();
@@ -67,11 +67,12 @@ async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=
    bindLease:({slug,ref:stagedRef})=>{alive();if(slug!==FABRIC||stagedRef!==ref)throw Error("Build scope mismatch");},
    publish:({slug,ref:stagedRef,manifest:next,previous:old})=>{alive();if(slug!==FABRIC||stagedRef!==ref||old?.ref!==prior.proof.ref||next.digest!==manifest.digest||!vectorProof)throw Error("Staged publication proof mismatch");}
   }}:{})});
-  const indexed=await knowledge.index(slug,files,ref);alive();
+  const indexed=await knowledge.index(slug,files,ref,{signal,authorize:alive});alive();
   if(indexed?.state!=="ready"||indexed.ref!==ref)throw Error("Staged source not ready");
   if(prior){const p=await adapter.verifyProof(slug,ref,vectorProof,{signal});if(!same(p,vectorProof))throw Error("New vector proof changed");await adapter.verifyProof(slug,prior.proof.ref,prior.proof.vectorProof,{signal});}
   else vectorProof=await adapter.verifySnapshot(slug,ref,files.map(f=>({path:slug+"/"+f.relativePath,content:f.content})),{signal});
   alive();if(!proofValid(vectorProof,{slug,ref,mode:vector.mode,namespace})||vectorProof.count!==chunks)throw Error("Staged vector proof mismatch");
+  const detail=await adapter.describe(slug,ref,{signal});alive();if(detail?.status!=="ready"||detail.count!==chunks||!Number.isSafeInteger(detail.indexChanges?.embedded)||!Number.isSafeInteger(detail.indexChanges?.reused)||detail.indexChanges.embedded<0||detail.indexChanges.reused<0||detail.indexChanges.embedded+detail.indexChanges.reused!==chunks)throw Error("Staged vector delta unavailable");indexChanges=detail.indexChanges;
   const row=db.prepare("SELECT * FROM local_index_manifest WHERE slug=?").get(slug);
   storedDigest=storageDigest(db,slug);
   if(!row||row.ref!==ref||row.source_digest!==manifest.digest||row.file_count!==files.length||row.storage_digest!==storedDigest||row.wiki_format!==2||
@@ -86,7 +87,7 @@ async function stageSnapshot({snapshot,origin,expected,outputDir,vector,request=
  const raw=Buffer.from(JSON.stringify(proof,null,2)+"\n");
  // Atomic candidate readiness marker only. Never mutate live activation.
  const tmp=path.join(dir,".source-proof.pending");fs.writeFileSync(tmp,raw,{flag:"wx",mode:0o600});sync(tmp);alive();fs.renameSync(tmp,proofFile);sync(dir);sync(path.dirname(dir));
- return {proof,proofSha256:hash(raw)};
+ return {proof,proofSha256:hash(raw),indexChanges};
 }
 async function stageFixedCandidate({expected,checkoutDir,outputDir,vector,authorize,signal,request,embeddingRequest}){
  if(typeof authorize!=="function"||authorize()!==true||signal?.aborted||!approvedExpected(expected)||![[FABRIC,FABRIC_ORIGIN],[SLUG,ORIGIN]].some(([slug,origin])=>expected.slug===slug&&expected.origin===origin)||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir||path.resolve(checkoutDir)!==checkoutDir)throw Error("Explicit approved fixed-pin candidate required");
@@ -116,6 +117,23 @@ async function stageObservedFabricCandidate({policy,previous,expected,checkoutDi
  const stage=await stageSnapshot({snapshot,origin:FABRIC_ORIGIN,expected,outputDir,vector,previous,authorize:exactObserved,signal,request,embeddingRequest});
  return {state:"staged",ref:observed.ref,blobReads:snapshot.blobReads,...stage};
 }
+// Only the operator-approved hosted Fabric main policy can derive an ordinary
+// public candidate manifest automatically. Project Brain's reviewed runtime
+// policy is intentionally excluded. No activation or mutable serving state.
+async function stageTrackedFabricCandidate({policy,previous,checkoutDir,outputDir,vector,originSync,authorize,signal,request,embeddingRequest}){
+ if(!exact(policy,"branch,mode,origin,sourceId")||policy.mode!=="approved-ordinary-tracking"||policy.sourceId!==FABRIC_STAGE_ID||policy.origin!==FABRIC_ORIGIN||policy.branch!=="main"||!approvedExpected(previous?.expected)||previous.expected.slug!==FABRIC||previous.expected.origin!==FABRIC_ORIGIN||typeof originSync?.observe!=="function"||typeof originSync?.exact!=="function"||originSync.refName!=="refs/project-brain/observed"||typeof authorize!=="function"||authorize()!==true||signal?.aborted||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir)throw Error("Explicit ordinary Fabric tracking approval required");
+ const prior=readFabricPrior(previous,previous.expected,{allowSame:true}),currentRef=prior.proof.ref,allowed=()=>!signal?.aborted&&authorize()===true&&prior.current();
+ const observed=await originSync.observe({sourceId:policy.sourceId,origin:policy.origin,branch:policy.branch,currentRef,signal,authorize:allowed});
+ if(!allowed()||!GIT_REF.test(observed?.ref??""))throw Error("Fabric tracking observation changed");
+ if(observed.ref===currentRef)return {state:"unchanged",ref:currentRef,blobReads:{read:0,reused:0},filesChanged:0,indexChanges:{embedded:0,reused:0}};
+ const exactObserved=()=>allowed()&&originSync.exact({sourceId:policy.sourceId,ref:observed.ref,directory:observed.directory})===true;if(!exactObserved())throw Error("Tracked Fabric candidate unavailable");
+ const snapshot=await loadApprovedGitSource({approvedSource:true,slug:FABRIC,sourceRoot:checkoutDir,checkoutDir,ref:observed.ref,expectedOrigin:FABRIC_ORIGIN},{allowed,reuseVerified:reuseFabricBlobs(prior.files,observed.ref),objectStore:{directory:observed.directory,refName:originSync.refName}});
+ if(!exactObserved()||!snapshot.blobReads)throw Error("Tracked Fabric candidate approval changed");
+ const manifest=sourceManifest(FABRIC,snapshot.files),expected={slug:FABRIC,origin:FABRIC_ORIGIN,ref:observed.ref,combinedManifest:manifest.digest,files:snapshot.files.length,bodyChunks:snapshot.files.reduce((n,f)=>n+splitEmbeddingChunks(f.content).length,0)};
+ if(!approvedExpected(expected))throw Error("Tracked Fabric manifest outside approved limits");
+ const old=new Map(prior.files.map(f=>[f.relativePath,f.hash])),fresh=new Map(snapshot.files.map(f=>[f.relativePath,f.hash])),filesChanged=[...new Set([...old.keys(),...fresh.keys()])].filter(p=>old.get(p)!==fresh.get(p)).length;
+ const staged=await stageSnapshot({snapshot,origin:FABRIC_ORIGIN,expected,outputDir,vector,previous,authorize:exactObserved,signal,request,embeddingRequest});return {state:"staged",ref:observed.ref,expected,blobReads:snapshot.blobReads,filesChanged,...staged};
+}
 async function stagePublicProjectBrain({checkoutDir,outputDir,chromaUrl,bgeUrl}){
  if(typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||fs.realpathSync(checkoutDir)!==checkoutDir||path.resolve(checkoutDir)!==checkoutDir)throw Error("Explicit canonical approved checkout required");
  const {manifest}=loadReviewedRuntimePolicy({slug:SLUG,expectedOrigin:ORIGIN,ref:REF});
@@ -127,4 +145,4 @@ if(require.main===module){
  if(!checkoutDir||!outputDir||!chromaUrl||!bgeUrl||extra.length){console.error("Usage: node tools/stage-public-project-brain.js <approved checkout> <new private directory> <loopback Chroma URL> <loopback BGE URL>");process.exitCode=2;}
  else stagePublicProjectBrain({checkoutDir,outputDir,chromaUrl,bgeUrl}).then(({proof,proofSha256})=>console.log(JSON.stringify({source:proof.source,ref:proof.ref,fileCount:proof.fileCount,chunkCount:proof.vectorProof.count,proofSha256}))).catch(()=>{console.error("Staging failed; no activation performed. Retain partial artifacts for operator review.");process.exitCode=1;});
 }
-module.exports={stagePublicProjectBrain,stageSnapshot,stageFixedCandidate,stageObservedFabricCandidate,readFabricPrior};
+module.exports={stagePublicProjectBrain,stageSnapshot,stageFixedCandidate,stageObservedFabricCandidate,stageTrackedFabricCandidate,readFabricPrior};

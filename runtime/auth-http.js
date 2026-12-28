@@ -39,7 +39,7 @@ function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=nu
   if(!adapter)throw Error("Auth disabled");
   checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName,localOtp?otpName:null);
   const identity=await adapter.authenticate({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
-  if(hostedSourceGuard&&hostedSourceGuard(req,identity)!==true)throw Error("Source access unavailable");return identity;
+  if(hostedSourceGuard&&hostedSourceGuard(req,identity)!==true)throw Object.assign(Error("Source access unavailable"),{publicCode:"source-unavailable"});return identity;
  }
  async function resumeRequest(req){if(!adapter||req.headers["sec-fetch-site"]==="cross-site"||req.headers["sec-fetch-site"]==="same-site")throw Error("Session unavailable");checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName,localOtp?otpName:null);return adapter.resume({sessionId:jar.get(sessionName)});}
  async function handle(req,res){
@@ -142,7 +142,7 @@ function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=nu
    if(req.url==="/auth/start"&&localOtp)return send(202,{status:"pending"},localOtp.decoyCookie());
    if(req.url==="/auth/start")return send(202,{status:"pending"},"__Host-ai-brain-otp="+randomBytes(32).toString("base64url")+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=600");
    if(req.url==="/auth/resend")return send(202,{status:"pending"});
-   return send(e?.publicCode==="unavailable"?503:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":"Authentication unavailable or access denied"});
+   return send(e?.publicCode==="unavailable"?503:e?.publicCode==="source-unavailable"?403:401,{error:e?.publicCode==="unavailable"?"Authentication service temporarily unavailable. Please retry.":e?.publicCode==="source-unavailable"?"Source access unavailable":"Authentication unavailable or access denied"});
   }
  }
  return {handle,authenticateRequest,resumeRequest};
