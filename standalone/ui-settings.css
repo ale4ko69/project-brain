@@ -66,3 +66,19 @@
 body:has(.local-settings-layout) .db-dialog::part(panel){background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-panel);color:var(--text-primary)}
 body:has(.local-settings-layout) .db-dialog::part(close-button__base){position:relative;display:grid;place-items:center;font-size:0;width:32px;height:32px;color:var(--text-secondary)}
 body:has(.local-settings-layout) .db-dialog::part(close-button__base)::before{content:"×";font-size:24px;line-height:1;position:absolute;inset:0;display:grid;place-items:center}
+
+/* Project groups use the existing cards and Shoelace fields. Full repository
+   pins remain visible in selected/saved source detail, not in picker tags. */
+#projectGroupCancel[hidden],#projectGroupSelection[hidden]{display:none!important}
+#projectGroupSelection{margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--bg-inset)}
+#projectGroupSelection h4{margin:0 0 8px}
+#projectGroupList{display:grid;gap:14px;margin-top:18px;min-width:0}
+.project-group-card{padding:14px;min-width:0}
+.project-group-card .project-group-state{margin:4px 0 10px;font-size:13px}
+.project-group-sources{list-style:none;display:grid;gap:8px;margin:0;padding:0;min-width:0}
+.project-group-source{display:grid;gap:4px;padding:9px 0;border-top:1px solid var(--border);min-width:0;overflow-wrap:anywhere}
+.project-group-source-status,.project-group-source-ref{font-size:12px;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+.project-group-source-ref code{word-break:break-word}
+#projectGroupForm sl-select::part(tag__remove-button__base){position:relative;display:grid;place-items:center;font-size:0;width:24px;height:24px;color:var(--text-secondary)}
+#projectGroupForm sl-select::part(tag__remove-button__base)::before{content:"×";font-size:18px;line-height:1;position:absolute;inset:0;display:grid;place-items:center}
+#projectGroupForm sl-select::part(listbox){max-width:calc(100vw - 36px)}

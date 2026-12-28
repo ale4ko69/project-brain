@@ -172,6 +172,10 @@
 !/chrome-extension/test/zip.test.js
 
 !/standalone/project-settings.js
+!/standalone/project-groups.js
+!/standalone/project-groups-http.js
+!/standalone/ui-project-groups.js
+!/tests/standalone-project-groups.test.js
 !/standalone/ui-settings.html
 !/standalone/ui-settings.js
 !/standalone/ui-settings.css
