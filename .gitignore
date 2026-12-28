@@ -298,3 +298,7 @@
 
 !/standalone/team-memberships.js
 !/tests/standalone-memberships.test.js
+!/runtime/graph-js-ast.js
+!/shared/graph-runtime/
+!/shared/graph-runtime/package.json
+!/shared/graph-runtime/package-lock.json
