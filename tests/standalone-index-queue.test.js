@@ -57,3 +57,16 @@ test("explicit tracked local branch: unchanged no-op, changed/add/delete/rename 
  ws=await start();await login("/auth/local/password/login",{password});assert.equal((await catalog()).ref,next);
  git("checkout","-qb","unapproved-branch");fs.writeFileSync(path.join(repo,"modify.md"),"Never publish this");git("add",".");git("commit","-qm","foreign branch");time=q().next_due;await tick();assert.equal(q().state,"failed");assert.equal(q().reason,"TRACKING_AUTHORITY_CHANGED");assert.equal(cp().ref,next);assert.equal((await catalog()).ref,next);assert.equal(timers.size,0);
 });
+test("interrupted recovery cannot mutate durable claims while the shared Researcher lease is held",async()=>{
+ const db=new DatabaseSync(":memory:");try{
+  db.exec("CREATE TABLE local_source_index_queue(source_id TEXT PRIMARY KEY,slug TEXT,ref TEXT,source_proof TEXT,owner_proof TEXT,workspace_identity TEXT,mode TEXT,policy TEXT,state TEXT,queued_at INTEGER,attempts INTEGER,lease TEXT,reason TEXT,next_due INTEGER,last_success INTEGER); INSERT INTO local_source_index_queue VALUES('fixture','fixture','old','p','o','w','disabled','tracked-branch','update_due',1,1,'held',NULL,1,NULL)");
+  let claims=0;const {createRuntimeIndexQueue}=require("../standalone/source-registry"),queue=createRuntimeIndexQueue({db,config:{runtimeDir:"/unavailable"},researcher:{tryIndexLease(){claims++;return null;}}});
+  const before=db.prepare("SELECT * FROM local_source_index_queue").all();assert.equal((await queue.tick()).status,"busy");assert.equal(claims,1);assert.deepEqual(db.prepare("SELECT * FROM local_source_index_queue").all(),before);
+ }finally{db.close();}
+});
+test("tracked Git inspection counts rejected blobs within bounded work before reading another",async t=>{
+ const repo=fs.mkdtempSync(path.join(os.tmpdir(),"pb-track-limit-"));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ const git=(...args)=>require("node:child_process").execFileSync("git",args,{cwd:repo,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();git("init","-q","-b","main");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");
+ for(let i=0;i<4;i++)fs.writeFileSync(path.join(repo,String(i)+".md"),Buffer.from([0xff,0xff]));git("add",".");git("commit","-qm","invalid text fixtures");
+ let seen=0;const {loadApprovedGitSource}=require("../shared/approved-git-source");await assert.rejects(()=>loadApprovedGitSource({approvedSource:true,slug:"limited",sourceRoot:repo,checkoutDir:repo,ref:git("rev-parse","HEAD"),expectedOrigin:null},{maxFiles:3,reuseVerified:()=>{seen++;return null;}}),/inspection budget exceeded/);assert.equal(seen,3);
+});

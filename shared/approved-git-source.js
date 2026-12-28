@@ -47,7 +47,7 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
  // Exact commit objects only: never ingest ignored/untracked file contents.
  // The clean-check above may enumerate untracked filenames, not their data.
  const entries=text(await git(dir,["ls-tree","-r","-l","-z","--full-tree",ref])).split("\0").filter(Boolean);
- const files=[];let skipped=0,total=0,reused=0,read=0;
+ const files=[];let skipped=0,total=0,reused=0,read=0,scannedBytes=0;
  for(const entry of entries){
   if(!allowed())throw Error("Source disabled");
   const tab=entry.indexOf("\t");
@@ -58,6 +58,8 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
   if(!SHA.test(oid)||!/^\d+$/.test(size)||!Number.isSafeInteger(Number(size)))throw Error("Invalid Git blob metadata");
   const bytes=Number(size);
   if(bytes>maxBytes){if(reviewed)throw Error("Reviewed runtime exceeds source scan budget");skipped++;continue;}
+  if(reuseVerified&&(read+reused>=maxFiles||scannedBytes+bytes>maxTotalBytes*2))throw Error("Tracked Git blob inspection budget exceeded; prior snapshot retained");
+  scannedBytes+=bytes;
   let raw=null;
   if(reuseVerified){const cached=reuseVerified({oid,size:bytes});if(cached&&typeof cached.content==="string"&&/^[a-f0-9]{64}$/.test(cached.hash||"")){
    const plain=Buffer.from(cached.content,"utf8"),variants=[plain,Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),plain])];
