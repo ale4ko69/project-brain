@@ -352,3 +352,5 @@
 
 !/standalone/research-source-status.js
 !/tests/research-source-status.test.js
+
+!/tests/standalone-index-queue.test.js
