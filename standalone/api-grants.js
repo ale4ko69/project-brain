@@ -37,9 +37,9 @@ function createApiGrantStore(db,{auth,source,origin,knowledge,candidateAuthority
   if(candidate&&(!binding||binding.sourceId!==input.sourceId||binding.ref!==input.ref||binding.slug===source.slug))throw denied();
   if(!candidate){const cp=knowledge.checkpoint.get(source.slug);if(cp?.state!=="ready"||cp.ref!==source.ref)throw denied();}
   db.exec("BEGIN IMMEDIATE");try{
-   const rows=all();if(rows.filter(row=>valid(row,current)).length>=MAX_ACTIVE)throw denied();
+   const rows=all(),group=require("./group-api-grants").grantCounts(db,"local_group_api_grants",current,clock());if(rows.filter(row=>valid(row,current)).length+group.active>=MAX_ACTIVE)throw denied();
    // Keep bounded historical records, never remove currently valid credentials.
-   if(rows.length>=MAX_RECORDS){const inactive=rows.filter(row=>!valid(row,current)).reverse();const removeScope=db.prepare("DELETE FROM local_api_candidate_scopes WHERE grant_id=?"),remove=db.prepare("DELETE FROM local_api_grants WHERE id=?");for(const row of inactive.slice(0,rows.length-MAX_RECORDS+1)){removeScope.run(row.id);remove.run(row.id);}}
+   if(rows.length+group.records>=MAX_RECORDS){const inactive=rows.filter(row=>!valid(row,current)).reverse();const removeCount=rows.length+group.records-MAX_RECORDS+1;const ownRemove=Math.min(inactive.length,removeCount);if(ownRemove<removeCount&&require("./group-api-grants").pruneRetired(db,"local_group_api_grants",current,clock(),removeCount-ownRemove)!==removeCount-ownRemove)throw denied();const removeScope=db.prepare("DELETE FROM local_api_candidate_scopes WHERE grant_id=?"),remove=db.prepare("DELETE FROM local_api_grants WHERE id=?");for(const row of inactive.slice(0,ownRemove)){removeScope.run(row.id);remove.run(row.id);}}
    const token=randomBytes(32).toString("base64url"),id=randomUUID(),now=clock(),expires=now+ttl*60000;
    db.prepare("INSERT INTO local_api_grants VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)").run(id,digest(token),current.subject,current.generationProof,binding?.slug??source.slug,binding?.ref??source.ref,origin,kind,extensionOrigin,now,expires);
    if(binding)db.prepare("INSERT INTO local_api_candidate_scopes VALUES(?,?,?,?)").run(id,binding.sourceId,binding.version,binding.sourceProof);

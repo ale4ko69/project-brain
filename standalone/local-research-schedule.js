@@ -16,7 +16,7 @@ const safeReason=new Set(["SOURCE_CHANGED","OWNER_CHANGED","WORKLOAD_CHANGED","B
 // Optional durable scheduling primitive. No timers, no network, no provider
 // calls in this module. A future exclusively locked runtime must explicitly
 // inject the approved typed Researcher dispatcher and enable the worker.
-function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,workloads,sourceAllowed,exclusiveRuntime=false,workerEnabled=false,execute=null,atomicCommitRequired=false,clock=()=>new Date()}={}){
+function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,workloads,sourceAllowed,exclusiveRuntime=false,workerEnabled=false,execute=null,atomicCommitRequired=false,dispatchBusy=()=>false,clock=()=>new Date()}={}){
  if(exclusiveRuntime!==true||typeof workerEnabled!=="boolean"||typeof atomicCommitRequired!=="boolean"||workerEnabled&&typeof execute!=="function"||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||""))||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function")throw error("SCHEDULER_UNAVAILABLE");
  const approvedSource=Object.freeze({...source}),slug=source.slug,ref=source.ref;let active=null;
  db.exec("CREATE TABLE IF NOT EXISTS local_research_schedules (id TEXT PRIMARY KEY,owner TEXT NOT NULL,owner_proof TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,workload_version INTEGER NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,limits_proof TEXT NOT NULL,interval_ms INTEGER NOT NULL,next_due INTEGER NOT NULL,remaining INTEGER NOT NULL,version INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('active','paused','blocked','exhausted')),reason TEXT,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS local_research_schedules_due ON local_research_schedules(state,next_due); CREATE TABLE IF NOT EXISTS local_research_schedule_runs (id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,due_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','complete','failed','cancelled','interrupted','skipped')),reason TEXT,lease TEXT,job_id TEXT,occurrences INTEGER NOT NULL,created_at INTEGER NOT NULL,finished_at INTEGER,UNIQUE(schedule_id,due_at))");
@@ -85,6 +85,7 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
   // A durable in-flight claim may have reached the provider before a crash.
   // Never replay it or start another until explicit stopped-worker recovery.
   if(db.prepare("SELECT 1 FROM local_research_schedule_runs WHERE state='running' LIMIT 1").get())return {status:"recovery-required"};
+  if(dispatchBusy())return {status:"busy"};
   const time=now(),due=db.prepare("SELECT * FROM local_research_schedules WHERE slug=? AND state='active' AND remaining>0 AND next_due<=? ORDER BY next_due,id LIMIT 1").get(slug,time);
   if(!due)return {status:"idle"};
   const valid=validate(due);

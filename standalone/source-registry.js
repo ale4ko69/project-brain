@@ -116,6 +116,22 @@ function activationRows(db){if(!hasTable(db,ACTIVATION))return [];const rows=db.
 function exactActivation(acl,row,owner,mode){return Boolean(validActivation(acl)&&row.state==="registered"&&acl.enabled===1&&acl.source_id===row.id&&acl.source_slug===row.slug&&acl.source_ref===row.source.ref&&mode&&acl.source_proof===mode.scope&&owner?.passwordConfigured===true&&acl.owner_subject===owner.subject&&acl.owner_proof===ownerProof(owner));}
 function activationStatus(db,row,authority){if(row.state==="primary")return "primary-only";if(row.state==="disabled")return "disabled";const acl=activationRows(db).find(x=>x.source_id===row.id);return !acl?"not-activated":acl.enabled===0?"deactivated":exactActivation(acl,row,authority.owner,sourceMode(db,row,authority))?"activated":"invalidated";}
 function revokeActivation(db,id){if(hasTable(db,ACTIVATION))db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1,updated_at=? WHERE source_id=? AND enabled=1").run(Date.now(),id);}
+const INDEX_QUEUE="local_source_index_queue";
+function ensureIndexQueue(db){db.exec("CREATE TABLE IF NOT EXISTS local_source_index_queue(source_id TEXT PRIMARY KEY,slug TEXT NOT NULL,ref TEXT NOT NULL,source_proof TEXT NOT NULL,owner_proof TEXT NOT NULL,workspace_identity TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('disabled','lexical-chroma','semantic-bge')),policy TEXT NOT NULL CHECK(policy IN ('fixed-pin','tracked-branch')),state TEXT NOT NULL CHECK(state IN ('initial_required','initial_running','ready','failed','update_due','cancelled')),queued_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,lease TEXT,reason TEXT,next_due INTEGER,last_success INTEGER,FOREIGN KEY(source_id) REFERENCES local_source_registry(id))");}
+function queueRecord(db,id){return hasTable(db,INDEX_QUEUE)?db.prepare("SELECT * FROM local_source_index_queue WHERE source_id=?").get(id):null;}
+function queueInitial(db,row,authority){
+ if(!db.isTransaction||row.state!=="registered")throw fail("Explicit registration transaction required");ensureIndexQueue(db);
+ db.prepare("INSERT INTO local_source_index_queue(source_id,slug,ref,source_proof,owner_proof,workspace_identity,mode,policy,state,queued_at) VALUES(?,?,?,?,?,?,?,'fixed-pin','initial_required',?)").run(row.id,row.slug,row.source.ref,sourceProof(row),ownerProof(authority.owner),authority.workspace.identity,authority.config.vector.mode,Date.now());
+}
+function queueSupersede(db,row,state="cancelled"){if(hasTable(db,INDEX_QUEUE))db.prepare("UPDATE local_source_index_queue SET state=?,reason='EXPLICIT_OPERATOR_OPERATION',lease=NULL,next_due=NULL WHERE source_id=? AND state IN ('initial_required','ready','failed','update_due')").run(state,row.id);}
+function verifyIndexQueue(db,rows,ownerSubject,workspaceIdentity){
+ if(!hasTable(db,INDEX_QUEUE))return;
+ const entries=db.prepare("SELECT * FROM local_source_index_queue LIMIT ?").all(MAX_SOURCES+1);if(entries.length>MAX_SOURCES)throw fail("Invalid initial queue records");
+ for(const q of entries){const row=rows.find(r=>r.id===q.source_id);if(!row||row.state==="primary"||row.slug!==q.slug||!REF.test(q.ref??"")||!SHA.test(q.source_proof??"")||!SHA.test(q.owner_proof??"")||q.workspace_identity!==workspaceIdentity||!ID.test(ownerSubject??"")||!["disabled","lexical-chroma","semantic-bge"].includes(q.mode)||q.policy!=="fixed-pin"||!["initial_required","initial_running","ready","failed","update_due","cancelled"].includes(q.state)||!Number.isSafeInteger(q.queued_at)||!Number.isSafeInteger(q.attempts)||q.attempts<0||q.attempts>1||q.next_due!==null||q.last_success!==null&&!Number.isSafeInteger(q.last_success)||q.state==="initial_running"||q.lease!==null)throw fail("Invalid or interrupted initial queue record");
+  if(["initial_required","ready"].includes(q.state)&&(row.state!=="registered"||q.ref!==row.source.ref||q.source_proof!==sourceProof(row)))throw fail("Initial queue source authority mismatch");
+ }
+}
+function safeQueue(db,row){const q=queueRecord(db,row.id);return q&&q.slug===row.slug&&REF.test(q.ref)&&["initial_required","initial_running","ready","failed","update_due","cancelled"].includes(q.state)&&["fixed-pin","tracked-branch"].includes(q.policy)&&["disabled","lexical-chroma","semantic-bge"].includes(q.mode)&&Number.isSafeInteger(q.attempts)?{state:q.state,policy:q.policy,mode:modeLabel(q.mode),revision:q.ref,attempts:q.attempts,reason:["EXPLICIT_OPERATOR_OPERATION","SOURCE_OR_OPERATOR_CHANGED","INTERRUPTED_REVIEW_REQUIRED","STOPPED","INITIAL_INDEX_FAILED","RETRIEVAL_VERIFICATION_UNAVAILABLE","RESTORED_APPROVAL_REQUIRED"].includes(q.reason)?q.reason:null,lastSuccess:Number.isSafeInteger(q.last_success)?q.last_success:null,nextDue:Number.isSafeInteger(q.next_due)?q.next_due:null}:null;}
 function sourceMode(db,row,authority){return readMode(db,row,authority.config.vector,authority.workspace.namespace,sourceProof(row));}
 function publicRow(db,row,authority){return {id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:row.state==="primary",indexStatus:row.state==="primary"?"ready":row.state==="disabled"?"disabled":indexEvidence(db,row),indexMode:row.state==="primary"?modeLabel(authority.config.vector.mode):modeLabel(sourceMode(db,row,authority)?.mode??"unverified"),selectedAccess:activationStatus(db,row,authority),ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
 function inspect(db,authority){return allRows(db).map(row=>publicRow(db,row,authority));}
@@ -157,6 +173,7 @@ function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity,
   const slugs=db.prepare("SELECT DISTINCT substr(path,1,instr(path,'/')-1) AS slug FROM "+table+" LIMIT ?").all(MAX_SOURCES+1);
   if(slugs.length>MAX_SOURCES||slugs.some(x=>!ready.has(x.slug)))throw fail("Unapproved indexed evidence namespace; backup refused");
  }
+ verifyIndexQueue(db,registry?allRows(db):[],ownerSubject,workspaceIdentity);
  return roots;
 }
 function collisions(rows,candidate,binding){if(rows.length>=MAX_SOURCES)throw fail("Registry capacity reached; disabled identities are retained");const dir=pathOf(candidate);for(const row of rows){if(row.slug===candidate.slug)throw fail("Source slug is already reserved, including disabled entries");if(overlap(pathOf(row.source),dir)||row.binding.folderDevice===binding.folderDevice&&row.binding.folderInode===binding.folderInode)throw fail("Approved source directories overlap or share the same physical binding; use a separate checkout or folder");}}
@@ -356,17 +373,17 @@ async function addSource({configFile,ask,write}={}){
   const provisional={approvedSource:true,slug,sourceRoot:location,...(kind==="git"?{checkoutDir:location,expectedOrigin}:{kind:"local-folder",folderDir:location})};
   const stat=fs.lstatSync(location,{bigint:true}),observed={rootDevice:String(stat.dev),rootInode:String(stat.ino),folderDevice:String(stat.dev),folderInode:String(stat.ino)};
   collisions(allRows(db),provisional,observed);
-  write("This only registers a non-serving candidate. The current primary remains the sole live source. No checkout, network access, provider, indexing or source execution will occur.");
+  write("Registration itself is non-serving and performs no indexing, network, provider or source execution. Approval also queues one full deterministic index in the configured local mode, then exact verified password-owner retrieval activation only after publication. The existing single worker runs it after the next normal workspace startup; this fixed pin never advances automatically.");
   if(await ask("Approve reading this exact source to preview its pinned content? Type SCAN "+slug+": ")!=="SCAN "+slug)throw fail("Source scan cancelled; no candidate registered");
   let source,snapshot,pin;
   if(kind==="git"){pin=gitPin(location);source={...provisional,ref:pin.ref};validateLocalSource(source,dir);snapshot=await loadPinnedLocalSource(source);if(!equal(pin,gitPin(location)))throw fail("Checked-out Git branch/commit changed during preview");}
   else{snapshot=await loadApprovedFolderSource(provisional);source={...provisional,ref:snapshot.ref,expectedBinding:snapshot.binding};validateLocalSource(source,dir);pin={branchKind:"not-applicable",branchName:null};}
   const binding=physical(source);if(!equal(binding,observed))throw fail("Approved source directory binding changed during preview");const manifest=sourceManifest(slug,snapshot.files);
-  write("Candidate "+slug+" ("+kind+"), "+(pin.branchKind==="branch"?"branch "+pin.branchName:pin.branchKind)+", exact revision "+source.ref+", "+snapshot.files.length+" included files, "+snapshot.skipped+" excluded. It will NOT be available to chat, API or Researcher yet.");
+  write("Candidate "+slug+" ("+kind+"), "+(pin.branchKind==="branch"?"branch "+pin.branchName:pin.branchKind)+", exact revision "+source.ref+", "+snapshot.files.length+" included files, "+snapshot.skipped+" excluded. It will NOT be available to chat, API or Researcher until the verified first index is published.");
   if(await ask("Approve this exact staged source and revision? Type REGISTER "+slug+" "+source.ref+": ")!=="REGISTER "+slug+" "+source.ref)throw fail("Registration cancelled; no candidate registered");
   const verified=await loadPinnedLocalSource(source);if(sourceManifest(slug,verified.files).digest!==manifest.digest||!equal(physical(source),binding)||kind==="git"&&!equal(pin,gitPin(location)))throw fail("Candidate changed after approval; no registration committed");
-  current();let id;tx(db,()=>{collisions(allRows(db),source,binding);id=insert(db,{source,binding,displayLabel,branchKind:pin.branchKind,branchName:pin.branchName,digest:manifest.digest,count:verified.files.length,state:"registered"});});
-  write("Registered source. Its slug and identity are reserved; no index or access activation was performed.");return publicRow(db,allRows(db).find(r=>r.id===id),authority);
+  current();let id;tx(db,()=>{collisions(allRows(db),source,binding);id=insert(db,{source,binding,displayLabel,branchKind:pin.branchKind,branchName:pin.branchName,digest:manifest.digest,count:verified.files.length,state:"registered"});queueInitial(db,allRows(db).find(r=>r.id===id),authority);});
+  write("Registered source and queued its initial index. No immediate index or access activation was performed. Start the workspace normally; no separate process is required.");return publicRow(db,allRows(db).find(r=>r.id===id),authority);
  });
 }
 async function loadRegisteredCandidate(row,dir){
@@ -402,7 +419,7 @@ async function indexSource({configFile,slug,ask,write,onPhase=()=>{},vectorReque
   if(mode!=="disabled"){({adapter}=await createLocalVector({vector,namespace,request:vectorRequest,embeddingRequest}));if(!adapter)throw fail("Configured local vector adapter unavailable");}
   if(initial==="ready"&&previous?.mode===mode){
    if(adapter)await verifyVectorSnapshot(adapter,row,snapshot,mode,namespace,{expected:previous.vectorProof});
-   write("Existing exact candidate index/mode proof is independently verified; no writes needed.");return publicRow(db,row,authority);
+   tx(db,()=>queueSupersede(db,row));write("Existing exact candidate index/mode proof is independently verified; no index writes needed. Explicit operator path supersedes queued auto activation.");return publicRow(db,row,authority);
   }
   if(active)throw fail("Deactivate selected-source access before publishing a different index mode");
   onPhase("before-index",{slug,ref:row.source.ref});
@@ -414,7 +431,7 @@ async function indexSource({configFile,slug,ask,write,onPhase=()=>{},vectorReque
   onPhase("index-published",{slug,ref:row.source.ref});current();
   // An interrupted vector publication has no new mode authority. Only after
   // the completed collection and SQLite manifest agree, bind this exact mode.
-  tx(db,()=>{if(!equal(sourceMode(db,row,authority),previous))throw fail("Candidate mode authority changed");storeMode(db,row,vector,namespace,sourceProof(row),mode,proof);revokeActivation(db,row.id);});
+  tx(db,()=>{if(!equal(sourceMode(db,row,authority),previous))throw fail("Candidate mode authority changed");storeMode(db,row,vector,namespace,sourceProof(row),mode,proof);revokeActivation(db,row.id);queueSupersede(db,row);});
   write("Verified isolated candidate index ready in "+modeLabel(mode)+" mode. Activate separately if desired.");return publicRow(db,row,authority);
  });
 }
@@ -484,6 +501,7 @@ async function repinCandidate({configFile,slug,ask,write,onPhase=()=>{},vectorRe
      if(db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=? AND descriptor_json=? AND state='registered'").run(next.descriptor_json,next.source_digest,next.file_count,Date.now(),row.id,row.descriptor_json).changes!==1)throw fail("Candidate row changed");
      const j=candidateJournal(db);if(j?.id!==id||j.old_mode_json!==JSON.stringify(oldMode)||adapter&&(!newVectorProof||j.new_vector_proof_json!==JSON.stringify(newVectorProof)))throw fail("Candidate mode proof changed");
      const nextMode=storeMode(db,next,authority.config.vector,authority.workspace.namespace,sourceProof(next),vectorMode,newVectorProof);
+     queueSupersede(db,row);
      if(active){if(db.prepare("UPDATE local_source_activation SET source_ref=?,source_proof=?,version=version+1,updated_at=? WHERE source_id=? AND enabled=0 AND version=?").run(ref,nextMode.scope,Date.now(),row.id,active.version).changes!==1)throw fail("Candidate ACL changed");}
      onPhase("registry-written");
      if(db.prepare("DELETE FROM local_candidate_repin_journal WHERE singleton=1 AND id=? AND lease IS NOT NULL").run(id).changes!==1)throw fail("Candidate repin journal changed");
@@ -532,7 +550,7 @@ async function renameSource({configFile,slug,ask,write}={}){
 }
 async function disableSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
- return withRegistry(configFile,async({db,authority,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row,authority);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");revokeActivation(db,row.id);});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id),authority);});
+ return withRegistry(configFile,async({db,authority,current})=>{const row=allRows(db).find(r=>r.slug===slug);if(!row)throw fail("Source unavailable");if(row.state==="primary")throw fail("Current serving primary cannot be disabled until multi-source runtime gates are implemented");if(row.state==="disabled")return publicRow(db,row,authority);if(await ask("Permanently reserve and disable this non-serving source? Type DISABLE "+slug+": ")!=="DISABLE "+slug)throw fail("Disable cancelled; source unchanged");current();tx(db,()=>{if(db.prepare("UPDATE local_source_registry SET state='disabled',updated_at=? WHERE id=? AND state='registered'").run(Date.now(),row.id).changes!==1)throw fail("Registry changed");revokeActivation(db,row.id);queueSupersede(db,row);});write("Staged source disabled. Its UUID, slug and binding remain reserved; no source files were read or deleted.");return publicRow(db,allRows(db).find(r=>r.id===row.id),authority);});
 }
 async function activateSource({configFile,slug,ask,write,vectorRequest=fetch,embeddingRequest=fetch}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
@@ -561,10 +579,58 @@ async function deactivateSource({configFile,slug,ask,write}={}){
  requireIo(ask,write);if(!SLUG.test(slug??""))throw fail("Exact registered source slug required");
  return withRegistry(configFile,async({db,authority,current})=>{
   const row=allRows(db).find(r=>r.slug===slug);if(!row||row.state!=="registered")throw fail("Only a registered candidate can be deactivated");
-  const existing=activationRows(db).find(a=>a.source_id===row.id);if(!existing||existing.enabled===0)return publicRow(db,row,authority);
+  const existing=activationRows(db).find(a=>a.source_id===row.id);if(!existing||existing.enabled===0){const pending=queueRecord(db,row.id);if(pending?.state==="initial_required"){if(await ask("Cancel pending initial selected access? Type DEACTIVATE "+slug+": ")!=="DEACTIVATE "+slug)throw fail("Deactivation cancelled");current();tx(db,()=>queueSupersede(db,row));}return publicRow(db,row,authority);}
   if(await ask("Revoke selected-source access without deleting the index? Type DEACTIVATE "+slug+": ")!=="DEACTIVATE "+slug)throw fail("Deactivation cancelled");
-  current();tx(db,()=>{if(!equal(activationRows(db).find(a=>a.source_id===row.id),existing))throw fail("Activation changed");revokeActivation(db,row.id);});write("Selected-source access deactivated. Index and stable identity retained.");return publicRow(db,row,authority);
+  current();tx(db,()=>{if(!equal(activationRows(db).find(a=>a.source_id===row.id),existing))throw fail("Activation changed");revokeActivation(db,row.id);queueSupersede(db,row);});write("Selected-source access deactivated. Index and stable identity retained.");return publicRow(db,row,authority);
  });
+}
+/** One existing worker, private locked-runtime initial-index dispatcher. No
+ * CLI lock bypass, network fetch, provider, or caller-controlled repository. */
+function createRuntimeIndexQueue({db,config,workspaceIdentity,workspaceNamespace,lockFd,selectedAuthority,researcher,vectorAdapter=null,clock=()=>new Date()}={}){
+ const dir=config.runtimeDir;let running=false;
+ function locked(){
+  const held=fs.fstatSync(lockFd),live=fs.lstatSync(path.join(dir,LOCK));if(!held.isFile()||!live.isFile()||live.isSymbolicLink()||held.dev!==live.dev||held.ino!==live.ino||held.uid!==process.getuid()||held.nlink!==1||(held.mode&0o077)!==0)throw fail("Verified runtime lock required");
+  const a=configState(dir);if(a.config.origin!==config.origin||a.config.runtimeDir!==config.runtimeDir||!equal(a.config.source,config.source)||!equal(a.config.vector,config.vector)||a.workspace.identity!==workspaceIdentity||a.workspace.namespace!==workspaceNamespace)throw fail("Runtime source authority changed");return a;
+ }
+ function hasWork(){return hasTable(db,INDEX_QUEUE)&&Boolean(db.prepare("SELECT 1 FROM local_source_index_queue WHERE state IN ('initial_required','initial_running') LIMIT 1").get());}
+ const now=()=>clock().getTime();
+ function mark(q,state,reason){db.prepare("UPDATE local_source_index_queue SET state=?,reason=?,lease=NULL WHERE source_id=? AND state='initial_running' AND lease=?").run(state,reason,q.source_id,q.lease);}
+ async function tick({signal}={}){
+  if(signal?.aborted||!hasWork())return {status:"idle"};
+  if(running)return {status:"busy"};
+  if(db.prepare("SELECT 1 FROM local_source_index_queue WHERE state='initial_running' LIMIT 1").get()){locked();db.prepare("UPDATE local_source_index_queue SET state='failed',reason='INTERRUPTED_REVIEW_REQUIRED',lease=NULL WHERE state='initial_running'").run();return {status:"recovery-required"};}
+  const release=researcher.tryIndexLease();if(!release)return {status:"busy"};
+  let q=null;running=true;
+  try{
+   const selected=db.prepare("SELECT * FROM local_source_index_queue WHERE state='initial_required' ORDER BY queued_at,rowid LIMIT 1").get();if(!selected)return {status:"idle"};
+   const a=locked(),row=allRows(db).find(r=>r.id===selected.source_id),existing=activationRows(db).find(r=>r.source_id===selected.source_id);
+   function valid(record){return row?.state==="registered"&&record.slug===row.slug&&record.ref===row.source.ref&&record.source_proof===sourceProof(row)&&record.owner_proof===ownerProof(a.owner)&&record.workspace_identity===a.workspace.identity&&record.mode===a.config.vector.mode&&record.policy==="fixed-pin"&&!existing;}
+   // Manual operator action or changed authority never authorizes an automatic activation.
+   if(!valid(selected)||indexEvidence(db,row)!=="not-indexed"){db.prepare("UPDATE local_source_index_queue SET state='cancelled',reason='SOURCE_OR_OPERATOR_CHANGED' WHERE source_id=? AND state='initial_required'").run(selected.source_id);return {status:"blocked"};}
+   const lease=randomUUID();tx(db,()=>{if(db.prepare("UPDATE local_source_index_queue SET state='initial_running',attempts=attempts+1,lease=?,reason=NULL WHERE source_id=? AND state='initial_required'").run(lease,selected.source_id).changes!==1)throw fail("Index queue claim changed");});
+   q=queueRecord(db,selected.source_id);
+   function guard({slug,ref,manifest}){
+    if(signal?.aborted||slug!==row.slug||ref!==row.source.ref||manifest.digest!==row.source_digest)return false;
+    try{const current=locked(),fresh=allRows(db).find(r=>r.id===row.id),record=queueRecord(db,row.id);return a.bytes.equals(current.bytes)&&ownerProof(current.owner)===q.owner_proof&&equal(fresh,row)&&equal(record,q)&&equal(physical(row.source),row.binding)&&(sourceKind(row.source)!=="git"||equal(gitPin(pathOf(row.source)),{ref:row.source.ref,branchKind:row.branch_kind,branchName:row.branch_name}))&&!activationRows(db).some(r=>r.source_id===row.id);}catch{return false;}
+   }
+   const snapshot=await loadRegisteredCandidate(row,dir),manifest=sourceManifest(row.slug,snapshot.files);
+   if(!guard({slug:row.slug,ref:row.source.ref,manifest}))throw fail("Initial source authority changed");
+   const adapter=q.mode==="disabled"?null:vectorAdapter;if(q.mode!=="disabled"&&!adapter)throw fail("Configured local vector adapter unavailable");let vectorProof=null;
+   const knowledge=createKnowledge(db,{atomicLocal:true,...(adapter?{vectorAdapter:adapter}:{vectorDisabled:true}),initialPublication:{
+    guard,staged:async({slug,ref,pages})=>{if(!guard({slug,ref,manifest}))throw fail("Initial source authority changed");if(adapter){vectorProof=await adapter.verifySnapshot(slug,ref,pages,{signal});await adapter.verifyProof(slug,ref,vectorProof,{signal});}const fresh=await loadRegisteredCandidate(row,dir);if(sourceManifest(row.slug,fresh.files).digest!==manifest.digest)throw fail("Initial source changed during stage");},
+    publish:({slug,ref,manifest})=>{if(!guard({slug,ref,manifest}))throw fail("Initial source authority changed");const mode=storeMode(db,row,a.config.vector,a.workspace.namespace,sourceProof(row),q.mode,vectorProof);ensureActivationTable(db);
+     const rows=allRows(db),active=activationRows(db).filter(acl=>rows.some(r=>exactActivation(acl,r,a.owner,sourceMode(db,r,a))));if(active.length>=MAX_ACTIVE)throw fail("Selected source activation capacity reached");
+     db.prepare("INSERT INTO local_source_activation VALUES(?,?,?,?,?,?,1,1,?)").run(row.id,row.slug,row.source.ref,mode.scope,a.owner.subject,ownerProof(a.owner),now());
+     if(db.prepare("UPDATE local_source_index_queue SET state='ready',last_success=?,lease=NULL,reason=NULL WHERE source_id=? AND state='initial_running' AND lease=?").run(now(),row.id,q.lease).changes!==1)throw fail("Initial queue publication lease changed");
+    }
+   }});
+   const result=await knowledge.index(row.slug,snapshot.files,row.source.ref);if(result.state!=="ready"||result.ref!==row.source.ref||indexEvidence(db,row)!=="ready")throw fail("Initial publication not verified");
+   if(!await selectedAuthority.refreshVerified(row.id)){db.prepare("UPDATE local_source_index_queue SET reason='RETRIEVAL_VERIFICATION_UNAVAILABLE' WHERE source_id=? AND state='ready'").run(row.id);return {status:"blocked"};}
+   return {status:"complete"};
+  }catch{if(q)mark(q,"failed",signal?.aborted?"STOPPED":"INITIAL_INDEX_FAILED");return {status:"failed"};}
+  finally{running=false;release();}
+ }
+ return Object.freeze({hasWork,tick});
 }
 /** Private local selected-source authority. Startup verifies only explicitly
  * activated candidates. Every operation rechecks password-owner generation,
@@ -581,15 +647,16 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
   if(eligible.length>MAX_ACTIVE)return null;
   return {owner,rows,eligible,modes};
  }
- try{const initial=state();if(initial)for(const acl of initial.eligible){
-  const row=initial.rows.find(r=>r.id===acl.source_id);
-  try{
-   if(indexEvidence(db,row)!=="ready")continue;const snapshot=await loadRegisteredCandidate(row,dir),mode=initial.modes.get(row.id);if(mode.mode!=="disabled")await verifyVectorSnapshot(vectorAdapter,row,snapshot,mode.mode,workspaceNamespace,{expected:mode.vectorProof});
+ async function refreshVerified(sourceId){
+  proofs.delete(sourceId);
+  try{const initial=state(),acl=initial?.eligible.find(x=>x.source_id===sourceId),row=initial?.rows.find(r=>r.id===sourceId);if(!acl||!row||indexEvidence(db,row)!=="ready")return false;
+   const snapshot=await loadRegisteredCandidate(row,dir),mode=initial.modes.get(row.id);if(mode.mode!=="disabled")await verifyVectorSnapshot(vectorAdapter,row,snapshot,mode.mode,workspaceNamespace,{expected:mode.vectorProof});
    const current=state(),fresh=current?.rows.find(r=>r.id===row.id),active=current?.eligible.find(a=>a.source_id===row.id);
-   if(!fresh||!active||!equal(row,fresh)||!equal(acl,active)||!equal(mode,current.modes.get(row.id))||indexEvidence(db,fresh)!=="ready")continue;
-   proofs.set(row.id,Object.freeze({version:acl.version,sourceProof:acl.source_proof,ownerProof:acl.owner_proof,mode}));
-  }catch{/* This candidate stays unavailable; never block the legacy primary. */}
- }}catch{/* Invalid or missing private activation state disables selected access only. */}
+   if(!fresh||!active||!equal(row,fresh)||!equal(acl,active)||!equal(mode,current.modes.get(row.id))||indexEvidence(db,fresh)!=="ready")return false;
+   proofs.set(row.id,Object.freeze({version:acl.version,sourceProof:acl.source_proof,ownerProof:acl.owner_proof,mode}));return true;
+  }catch{return false;}
+ }
+ try{const initial=state();if(initial)for(const acl of initial.eligible)await refreshVerified(acl.source_id);}catch{/* Invalid state disables selected access only. */}
  function ownerSession(input,current){try{const s=auth.verifyPasswordSession(input);return s.subject===current.owner.subject&&s.generation===current.owner.generation;}catch{return false;}}
  // The exact startup proof is shared; the independent authorization path
  // must always be either a verified password session or a persisted machine grant.
@@ -630,7 +697,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  function available(input){
   try{const current=state();if(!current){auth.verifyPasswordSession(input);return [];}if(!ownerSession(input,current))throw fail("Password owner required");const result=[];for(const id of proofs.keys()){const row=current.rows.find(r=>r.id===id);if(!row)continue;const access=authorize(input,id,row.source.ref);if(access)result.push({sourceId:access.sourceId,slug:access.slug,ref:access.ref,label:access.label,kind:access.kind,branch:access.branch,branchState:access.branchState,indexMode:access.indexMode});}if(!ownerSession(input,current))throw fail("Password owner required");return result;}catch{throw fail("Selected-source access denied");}
  }
- return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding,authorizeTeamBinding});
+ return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding,authorizeTeamBinding,refreshVerified});
 }
 /** Independent primary team binding. No primary activation is invented and
  * existing owner/OTP, selected-candidate and machine routes are unchanged. */
@@ -684,7 +751,7 @@ function readRuntimeSourceMetadata({db,config,workspaceIdentity,workspaceNamespa
   candidates=rows.filter(r=>r.state!=="primary").map(row=>{
    let view;
    try{view=publicRow(db,row,authority);}catch{view={id:row.id,slug:row.slug,label:row.display_label,kind:sourceKind(row.source),state:row.state,serving:false,indexStatus:row.state==="disabled"?"disabled":indexEvidence(db,row),indexMode:"unverified",selectedAccess:row.state==="disabled"?"disabled":"invalidated",ref:row.source.ref,branch:row.branch_name,branchState:row.branch_kind,fileCount:row.file_count};}
-   return {...view,...indexDetails(view.slug,view.ref,view.indexStatus)};
+   return {...view,...indexDetails(view.slug,view.ref,view.indexStatus),indexQueue:safeQueue(db,row)};
   });
  }else if(hasTable(db,ACTIVATION))throw fail("Unbound source registry activation metadata");
  return {registryStatus:registered?"initialized":"not-initialized",workspaceVectorMode:modeLabel(config.vector.mode),mutationMode:"stopped-terminal-only",selectedAvailability:"not-checked",sources:[{...primary,...indexDetails(primary.slug,primary.ref,primary.indexStatus)},...candidates]};
@@ -695,4 +762,4 @@ async function main(){
  try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):op==="bind-primary-git"?await bindPrimaryGit({configFile,...io}):op==="verify-primary-vector"?await verifyPrimaryVector({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,primaryVectorRepinState,assertPrimaryVectorRepinProof,publishPrimaryVectorRepin,primaryVectorBackupProof,allVectorBackupProofs,verifyPrimaryVectorRestoreSource,rebindPrimaryVectorRestore,verifyRegistryIndexes,createSelectedSourceAuthority,createPrimaryTeamAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={createRuntimeIndexQueue,listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,primaryVectorRepinState,assertPrimaryVectorRepinProof,publishPrimaryVectorRepin,primaryVectorBackupProof,allVectorBackupProofs,verifyPrimaryVectorRestoreSource,rebindPrimaryVectorRestore,verifyRegistryIndexes,createSelectedSourceAuthority,createPrimaryTeamAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};

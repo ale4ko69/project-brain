@@ -20,12 +20,12 @@ function actualResearchStatus(db,{subject,slug,ref,weekStart}){
 }
 // Read-only selected-source status. The primary remains on its established
 // job and scheduler endpoints. No candidate job, model or scan is started.
-function createResearchSourceStatus({db,auth,source,authority}){
+function createResearchSourceStatus({db,auth,source,authority,researcher=null}){
  if(typeof auth?.verifyPasswordSession!=="function"||typeof authority?.available!=="function"||typeof authority?.authorize!=="function"||!REF.test(source?.ref??"")||canonicalSourcePath(source.slug+"/file")!==source.slug)throw fail();
  const times=[];let active=0;
  const safe=({sourceId,slug,ref,label,kind,branch,branchState,indexMode})=>({sourceId,slug,ref,label,kind,branch,branchState,indexMode,primary:false});
  return {async handle(req,res){
-  const list=req.url===PREFIX+"source-catalog";if(!list&&req.url!==PREFIX+"source-status")return false;
+  const action=req.url.startsWith(PREFIX)?req.url.slice(PREFIX.length):"",list=action==="source-catalog",statusAction=action==="source-status",actions={"source-enqueue":"approved,path,ref,sourceId","source-retry":"approved,id,ref,sourceId","source-run":"approved,id,ref,sourceId","source-cancel":"id,ref,sourceId","source-note":"id,ref,sourceId","source-cancel-stale":"approved,ref,sourceId"};if(!list&&!statusAction&&!Object.hasOwn(actions,action))return false;
   const send=(status,data)=>{if(!res.destroyed&&!res.writableEnded){res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin"});res.end(JSON.stringify(data));}return true;},deny=(status=403)=>send(status,{error:"Selected Researcher source unavailable or not authorized."});
   if(req.method!=="POST"){req.resume();return deny(405);}
   let input,owner;try{auth.checkRequest(req);input=readSelectedSession(req,auth);owner=auth.verifyPasswordSession(input);if(owner.subject!==auth.getAdminSubject())throw fail();}catch{req.resume();return deny(401);}
@@ -35,13 +35,31 @@ function createResearchSourceStatus({db,auth,source,authority}){
   const now=Date.now();while(times.length&&times[0]<now-60000)times.shift();if(times.length>=60||active>=4){req.resume();return deny(429);}times.push(now);active++;
   try{const body=await readSelectedBody(req,4096,AbortSignal.timeout(10000));if(!currentOwner())return deny(401);
    if(list){if(!keys(body,""))return deny(400);const sources=authority.available(input).map(safe);if(!currentOwner())return deny(401);return send(200,{sources:[{sourceId:null,slug:source.slug,ref:source.ref,label:source.slug,kind:source.kind==="local-folder"?"local-folder":"git",primary:true},...sources]});}
-   if(!keys(body,"ref,sourceId,weekStart")||typeof body.sourceId!=="string"||!UUID.test(body.sourceId)||typeof body.ref!=="string"||!REF.test(body.ref))return deny(400);
-   try{researchWeek(body.weekStart);}catch{return deny(400);}
+   if(!keys(body,statusAction?"ref,sourceId,weekStart":actions[action])||typeof body.sourceId!=="string"||!UUID.test(body.sourceId)||typeof body.ref!=="string"||!REF.test(body.ref))return deny(400);
+   if(statusAction)try{researchWeek(body.weekStart);}catch{return deny(400);}
    const selected=authority.authorize(input,body.sourceId,body.ref);if(!selected)return deny();
    const fresh=()=>{const value=authority.authorize(input,body.sourceId,body.ref);return currentOwner()&&value&&value.sourceId===selected.sourceId&&value.slug===selected.slug&&value.ref===selected.ref&&value.version===selected.version&&value.indexMode===selected.indexMode&&JSON.stringify(value.vectorProof)===JSON.stringify(selected.vectorProof);};
-   if(!fresh())return deny();const status=actualResearchStatus(db,{subject:owner.subject,slug:selected.slug,ref:selected.ref,weekStart:body.weekStart});if(!fresh())return deny();
-   return send(200,{source:safe(selected),...status,capabilities:{manualExecution:false,scheduling:false,reason:"Candidate Researcher dispatch is not yet configured. Indexed-file inventory and exact stored history only."}});
-  }catch{return deny(403);}finally{active--;}
+   if(!fresh())return deny();
+   const service=researcher?.forSource(input,selected,authority);
+   if(!statusAction){
+    if(!service)return deny(503);
+    const {sourceId,ref,...params}=body;
+    if(action==="source-run"){
+     if(body.approved!==true)return deny(422);
+     const controller=new AbortController(),close=()=>{if(!res.writableEnded)controller.abort();};res.on("close",close);
+     try{const job=await service.run(input,{...params,signal:controller.signal});if(!fresh())return deny();return send(200,{job});}finally{res.removeListener("close",close);}
+    }
+    let result;
+    if(action==="source-enqueue")result={job:service.enqueue(input,{...params,ref})};
+    else if(action==="source-retry")result={job:service.retry(input,params)};
+    else if(action==="source-cancel")result={job:service.cancel(input,params.id)};
+    else if(action==="source-note")result={note:service.artifact(input,params.id)};
+    else if(action==="source-cancel-stale")result={cancelled:service.cancelStale(input,params)};
+    if(!fresh())return deny();return send(["source-enqueue","source-retry"].includes(action)?201:200,result);
+   }
+   const status=actualResearchStatus(db,{subject:owner.subject,slug:selected.slug,ref:selected.ref,weekStart:body.weekStart});if(!fresh())return deny();
+   const capability=service?.capability(input),jobs=service?.list(input)||[];if(!fresh())return deny();return send(200,{source:safe(selected),...status,currentJobs:jobs,staleJobs:service?.staleMetadata(input)??{count:0,queued:0,jobs:[]},capabilities:{manualExecution:Boolean(capability?.available),provider:capability?.provider??null,model:capability?.model??null,remainingRequests:capability?.remainingRequests??0,tokenBudgetAvailable:capability?.tokenBudgetAvailable??false,concurrencyAvailable:capability?.concurrencyAvailable??false,scheduling:false,reason:service?(capability?.available?"Manual jobs use the shared Researcher queue and budget. Scheduling not yet enabled for candidates.":"Configure the independent Researcher provider to queue and run candidate jobs."):"Candidate Researcher dispatch is not yet configured. Indexed-file inventory and exact stored history only."}});
+  }catch(error){return deny(error?.code==="JOB_BUSY"?409:error?.code==="UNAUTHORIZED"?403:error?.code?422:403);}finally{active--;}
  }};
 }
 module.exports={createResearchSourceStatus,actualResearchStatus};

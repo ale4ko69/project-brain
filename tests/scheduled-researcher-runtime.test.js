@@ -107,3 +107,15 @@ test("owner generation changed during actual scheduled provider call blocks publ
  assert.equal(list.schedules.find(s=>s.id===schedule.id).reason,"OWNER_CHANGED");assert.equal(x.db.prepare("SELECT count(*) n FROM local_research_artifacts").get().n,0);assert.equal(x.calls.length,1);
  x.advance(HOUR);assert.equal((await r.schedules.tick()).status,"idle");assert.equal(x.calls.length,1);
 });
+
+test("one current candidate manual lease defers the primary scheduler without consuming its occurrence",{skip},async t=>{
+ const x=await fixture(t),r=createScheduledResearcherRuntime({...x.options,workerEnabled:true}),schedule=approve(x,r);x.advance(HOUR);
+ const candidate={slug:"candidate",ref:"a".repeat(40),sourceId:randomUUID(),version:1};
+ await x.options.knowledge.index(candidate.slug,[{relativePath:"README.md",content:"Synthetic candidate file",hash:"b".repeat(64)}],candidate.ref);
+ const authority={authorize:()=>candidate,issueMachineBinding:()=>({...candidate,sourceProof:"c".repeat(64)})};
+ const selected=r.researcher.forSource(x.input,candidate,authority),file=candidate.slug+"/README.md",job=selected.enqueue(x.input,{path:file,ref:candidate.ref,approved:true});
+ let entered,release;const started=new Promise(resolve=>entered=resolve);x.requestImpl(async()=>{entered();await new Promise(resolve=>release=resolve);return x.response("Candidate grounded note.",file);});
+ const pending=selected.run(x.input,{id:job.id,approved:true});await started;
+ assert.equal((await r.schedules.tick()).status,"busy");assert.equal(r.schedules.list(x.input).schedules[0].remainingOccurrences,schedule.remainingOccurrences);assert.equal(r.schedules.list(x.input).runs.length,0);
+ release();assert.equal((await pending).state,"complete");x.requestImpl(async()=>x.response());assert.equal((await r.schedules.tick()).status,"complete");assert.equal(x.calls.length,2);
+});
