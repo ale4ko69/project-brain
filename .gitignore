@@ -345,6 +345,7 @@
 !/tests/hosted-bge-worker-profile.test.js
 !/tests/hosted-demo.test.js
 !/tests/hosted-graph-fusion.test.js
+!/tests/hosted-group-chat.test.js
 !/tests/hosted-history.test.js
 !/tests/hosted-neutral-http-handler.test.js
 !/tests/hosted-profile-release-provenance.test.js
@@ -380,6 +381,8 @@
 
 !/tools/stage-public-project-brain.js
 !/tests/public-project-brain-staging.test.js
+!/demo/group-chat.js
+!/demo/group-history.js
 !/demo/source-catalog.js
 
 !/demo/secondary-runtime.js

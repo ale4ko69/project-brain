@@ -29,6 +29,8 @@ function createHandler(options){
  if(options?.localWorkspace!=null)throw Error("Hosted handler cannot use a local-only workspace");
  const admission=createHostedAdmissionRoutes({...options,sourceSlug:slug}),admin=createHostedAdminRoutes(options);
  const catalog=options.secondary?createHostedCatalog(options):null;
+ const retrievalAdmission=createHostedRetrievalAdmission();
+ const groups=options.hostedGroupEnabled===true&&catalog&&options.hostedGroupHistoryDb?require("./group-chat").createHostedGroupRoutes({catalog,knowledge:options.knowledge,historyDb:options.hostedGroupHistoryDb,retrievalAdmission,admitted:options.sourcePolicy.admitted,fabricIndexMode:options.hostedGroupFabricIndexMode}):null;
  const availableRoute={async handle({req,send,json,authenticateRequest}){
   const identity=await authenticateRequest(req),body=await json(req);if(!body||Object.keys(body).length)return send(400,{error:"Invalid request"});
   const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role)return send(403,{error:"Source access unavailable"});
@@ -43,9 +45,8 @@ function createHandler(options){
   const prior=catalog.proofVersion(fresh,body.slug,body.ref);if(prior===null||typeof options.researchSourceStatus!=="function")return send(403,{error:"Researcher source unavailable"});
   try{const data=await options.researchSourceStatus(body.slug,body.ref,body.weekStart),last=await authenticateRequest(req);if(!same(fresh,last)||catalog.proofVersion(last,body.slug,body.ref)!==prior||data.source.slug!==body.slug||data.source.ref!==body.ref)throw Error();return send(200,data);}catch{return send(403,{error:"Researcher source unavailable"});}
  },recover:()=>false};
- const routeFor=url=>catalog&&url==="/auth/demo/researcher/source-status"?researchSourceRoute:catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
+ const routeFor=url=>groups?.matches(url)?groups:catalog&&url==="/auth/demo/researcher/source-status"?researchSourceRoute:catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
  const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});
- const retrievalAdmission=createHostedRetrievalAdmission();
  if(catalog&&!options.auth)throw Error("Second source requires hosted authenticated identity");
  const base={...options,profile:"hosted",sourceSlug:slug,retrievalAdmission,hostedAssetResolver:resolveHostedAsset,hostedPageRenderer:createHostedPageRenderer({...options,catalog}),hostedAdmissionRoutes};
  const primary=createRuntimeHandler({...base,...(catalog?{hostedGate:catalog.gate,hostedSourceGuard:(req,identity)=>!selectedRoute(req.url)||catalog.guarded(req,identity,slug)}:{})});
@@ -121,16 +122,16 @@ async function main(){
  }
  const auth=createAuthAdapter({env,lookupInvitation:invitations?.lookupInvitation,bindIdentity:invitations?.bindIdentity,getAdminSubject:invitations?.getAdminSubject,diagnostic:event=>console.log(JSON.stringify(event))});
  const sourcePolicy=auth?createSourcePolicy(db,{getAdminSubject:invitations.getAdminSubject}):null;const scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;const adminApi=auth?createAdminObservability({db,vector:c.vector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size}):null;
- const guestObservability=auth?createDemoObservability({db,sourcePolicy,vector:c.vector}):null;let history=null,profiles=null;
+ const guestObservability=auth?createDemoObservability({db,sourcePolicy,vector:c.vector}):null;let history=null,profiles=null,historyDb=null;
  if(auth){
   const historyFile=path.join(c.actual,"demo-chat.sqlite");
   if(!fs.existsSync(historyFile)){const fd=fs.openSync(historyFile,"wx",0o600);fs.closeSync(fd);}
   const info=fs.lstatSync(historyFile);if(!info.isFile()||info.isSymbolicLink())throw Error("Dedicated private chat database required");
   if(process.platform!=="win32"&&(info.mode&0o077)!==0)throw Error("Chat database permissions must be owner-only");
-  const historyDb=new DatabaseSync(historyFile);historyDb.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
+  historyDb=new DatabaseSync(historyFile);historyDb.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
   history=createDemoHistory(historyDb,{sourceSlug:slug,legacySourceSlug:slug});profiles=createDemoProfiles(historyDb);
  }
- const common={token:env.DEMO_ACCESS_TOKEN,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
+ const common={...(env.DEMO_PROJECT_GROUP_ENABLED==="true"&&secondary&&historyDb?{hostedGroupEnabled:true,hostedGroupHistoryDb:historyDb,hostedGroupFabricIndexMode:env.VECTOR_MODE==="bge"?"semantic-bge":"lexical-chroma"}:{}),token:env.DEMO_ACCESS_TOKEN,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
  async function sourceCounts(selected,ref){
   if(selected===BRAIN)return secondary?.currentProof()?.ref===ref?secondary.counts:null;
   const cp=knowledge.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
@@ -139,7 +140,7 @@ async function main(){
  }
  let handler;
  try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts})}:{})});}
- catch(e){if(!secondary)throw e;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");handler=createHandler(common);}
+ catch(e){if(!secondary)throw e;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");handler=createHandler({...common,hostedGroupEnabled:false});}
  const server=http.createServer(handler);server.requestTimeout=15000;server.headersTimeout=10000;
  server.listen(c.port,"127.0.0.1",()=>console.log("Project Brain retrieval demo listening on VM loopback port 8080"));
 }

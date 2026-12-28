@@ -65,7 +65,7 @@ function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=nu
   if(req.method!=="POST")return send(405,{error:"Method not allowed"});
   try{
    const jar=cookies(req.headers.cookie,localCookieName,localOtp?otpName:null),requestOrigin=req.headers.origin;
-   if(extensionRoute)return await hostedAdmissionRoutes.handle({req,send,json,authenticateRequest,requestOrigin,requestKey});
+   if(extensionRoute)return await hostedAdmissionRoutes.handle({req,res,send,json,authenticateRequest,requestOrigin,requestKey});
    if(req.url==="/auth/local/login"){
     const body=await json(req);if(Object.keys(body).length!==1||!Object.hasOwn(body,"accessKey"))throw Error("Invalid local sign-in");
     const outcome=await adapter.login({accessKey:body.accessKey,requestOrigin,sessionId:jar.get(sessionName)});
