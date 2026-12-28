@@ -5,10 +5,10 @@ const adminPrefix="/local/users/",memberPrefix="/local/member/",adminActions=new
 function duplicate(req,name){return req.rawHeaders.filter((h,i)=>i%2===0&&h.toLowerCase()===name).length>1;}
 function cookie(req,name,required=true){const raw=req.headers.cookie;if(typeof raw!=="string"){if(!required)return null;throw Error();}if(raw.length>4096||duplicate(req,"cookie"))throw Error();const values=raw.split(";").map(v=>v.trim()).filter(v=>v.startsWith(name+"="));if(!values.length&&!required)return null;const value=values[0]?.slice(name.length+1);if(values.length!==1||!TOKEN.test(value??""))throw Error();return value;}
 async function body(req){if(req.headers["content-type"]!=="application/json"||req.headers["content-encoding"]!==undefined)throw Error();const chunks=[];let size=0;for await(const part of req){size+=part.length;if(size>2048)throw Error();chunks.push(part);}const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));if(!value||typeof value!=="object"||Array.isArray(value))throw Error();return value;}
-function createMembersHttp({db,auth,ownerSubject,workspaceIdentity,origin,authority,ftsKnowledge,knowledge=ftsKnowledge,vectorAdapter=null}){
+function createMembersHttp({db,auth,ownerSubject,workspaceIdentity,origin,authority,primaryAuthority,ftsKnowledge,knowledge=ftsKnowledge,vectorAdapter=null}){
  const members=createLocalMembers(db,{auth,ownerSubject,workspaceIdentity,origin}),memberships=require("./team-memberships").createTeamMemberships(db,{ownerSubject,workspaceIdentity});
- const permissions=require("./team-source-permissions").createTeamSourcePermissions(db,{auth,authority,ownerSubject,workspaceIdentity,memberships});
- const publicSource=a=>({sourceId:a.sourceId,slug:a.slug,ref:a.ref,label:a.label,kind:a.kind,branch:a.branch,branchState:a.branchState,indexMode:a.indexMode});
+ const permissions=require("./team-source-permissions").createTeamSourcePermissions(db,{auth,authority,primaryAuthority,ownerSubject,workspaceIdentity,memberships});
+ const publicSource=a=>({sourceId:a.sourceId,slug:a.slug,ref:a.ref,label:a.label,kind:a.kind,branch:a.branch,branchState:a.branchState,indexMode:a.indexMode,sourceRole:a.sourceRole??"candidate"});
  const times=[];let active=0;
  const {validateSelectedRetrieval,validateSelectedPage}=require("./selected-source-http"),{containsCredential}=require("../runtime/history"),{canonicalSourcePath}=require("../shared/source-access-policy");
  return {members,async handle(req,res){

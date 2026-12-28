@@ -632,6 +632,30 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  }
  return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding,authorizeTeamBinding});
 }
+/** Independent primary team binding. No primary activation is invented and
+ * existing owner/OTP, selected-candidate and machine routes are unchanged. */
+function createPrimaryTeamAuthority({db,auth,config,workspaceIdentity,workspaceNamespace,lockFd,primaryVectorGuard=null}={}){
+ function exact(ownerAllowed){
+  try{
+   const owner=readLocalOwnerBinding({directory:config.runtimeDir}),workspace=JSON.parse(privateFile(config.runtimeDir,"workspace.json",1024).toString("utf8")),stored=JSON.parse(privateFile(config.runtimeDir,"config.json",8192).toString("utf8")),meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get(),row=allRows(db).find(r=>r.state==="primary");
+   if(!owner.passwordConfigured||!ownerAllowed(owner)||meta?.format!==1||meta.owner_subject!==owner.subject||meta.workspace_identity!==workspaceIdentity||workspace.identity!==workspaceIdentity||workspace.namespace!==workspaceNamespace||workspace.identity!==workspaceBindingIdentity(config,owner.subject)||stored.runtimeDir!==config.runtimeDir||stored.origin!==config.origin||!equal(workspaceSourceIdentity(stored.source),workspaceSourceIdentity(config.source))||stored.source.ref!==config.source.ref||!equal(stored.vector,config.vector)||!row||row.source.ref!==config.source.ref||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(config.source))||!equal(physical(row.source),row.binding)||indexEvidence(db,row)!=="ready")return null;
+   let modeScope=null,vectorProof=null;const mode=config.vector.mode;
+   if(mode==="disabled"){if(primaryVectorGuard||primaryVectorMarker(db)||primaryVectorModeRecord(db,row))return null;}
+   else {const current=primaryVectorAuthority(db,config);if(!primaryVectorGuard||!current||!equal(current.guard,primaryVectorGuard))return null;modeScope=current.mode.scope;vectorProof=current.mode.vectorProof;}
+   const storage=db.prepare("SELECT storage_digest FROM local_index_manifest WHERE slug=?").get(row.slug)?.storage_digest;
+   if(!SHA.test(storage??"")||!ownerAllowed(owner))return null;
+   const sourceProofValue=hash(JSON.stringify(["project-brain/primary-team/v1",workspace.identity,workspace.namespace,sourceProof(row),storage,mode,modeScope]));
+   const access=Object.freeze({sourceId:row.id,slug:row.slug,ref:row.source.ref,label:row.display_label,kind:sourceKind(row.source),branch:row.branch_name,branchState:row.branch_kind,indexMode:modeLabel(mode),vectorProof,version:1,sourceRole:"primary"});
+   return {access,sourceProof:sourceProofValue};
+  }catch{return null;}
+ }
+ const ownerAllowed=input=>owner=>{try{const s=auth.verifyPasswordSession(input);return s.subject===owner.subject&&s.generation===owner.generation;}catch{return false;}};
+ function ownerAccess(input,sourceId,ref){const result=exact(ownerAllowed(input));return result?.access.sourceId===sourceId&&result.access.ref===ref?result:null;}
+ function available(input){auth.verifyPasswordSession(input);if(!hasTable(db,"local_source_registry")||db.prepare("SELECT descriptor_json FROM local_source_registry WHERE state='primary'").get()?.descriptor_json&&JSON.parse(db.prepare("SELECT descriptor_json FROM local_source_registry WHERE state='primary'").get().descriptor_json).ref!==config.source.ref)prepareRuntimePrimaryRegistry({db,config,workspaceIdentity,lockFd});const p=exact(ownerAllowed(input));if(!p)return [];const {vectorProof,version,...safe}=p.access;return [safe];}
+ function issue(input,sourceId,ref){const p=ownerAccess(input,sourceId,ref);return p?Object.freeze({sourceId,slug:p.access.slug,ref,version:p.access.version,sourceProof:p.sourceProof}):null;}
+ function authorizeBinding(scope){const p=exact(owner=>{try{const current=auth.currentApiGrantOwner();return current.subject===owner.subject&&current.generationProof===scope.owner_generation;}catch{return false;}});const a=p?.access;return a&&a.sourceId===scope.source_id&&a.slug===scope.source_slug&&a.ref===scope.source_ref&&a.version===scope.activation_version&&p.sourceProof===scope.source_proof?a:null;}
+ return Object.freeze({available,issue,authorize:(input,id,ref)=>ownerAccess(input,id,ref)?.access??null,authorizeBinding});
+}
 /** Read-only local owner inventory. No migration, source path read, vector
  * request or index mutation. Activation status describes configured ACL only,
  * not runtime selected-source health. */
@@ -671,4 +695,4 @@ async function main(){
  try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):op==="bind-primary-git"?await bindPrimaryGit({configFile,...io}):op==="verify-primary-vector"?await verifyPrimaryVector({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,primaryVectorRepinState,assertPrimaryVectorRepinProof,publishPrimaryVectorRepin,primaryVectorBackupProof,allVectorBackupProofs,verifyPrimaryVectorRestoreSource,rebindPrimaryVectorRestore,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,primaryVectorRepinState,assertPrimaryVectorRepinProof,publishPrimaryVectorRepin,primaryVectorBackupProof,allVectorBackupProofs,verifyPrimaryVectorRestoreSource,rebindPrimaryVectorRestore,verifyRegistryIndexes,createSelectedSourceAuthority,createPrimaryTeamAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
