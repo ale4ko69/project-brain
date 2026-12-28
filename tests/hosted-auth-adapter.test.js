@@ -220,7 +220,8 @@ test("email OTP UI six accessible cells, full paste and strict digits, disabled 
  assert(html.indexOf('id="loginDemoOffer"')<html.indexOf('id="loginSignInHeading"'));
  assert(html.includes('id="loginDemoDismiss"')&&html.includes('aria-label="Dismiss demo invitation"'));
  assert(html.includes('id="requestAccessRecovery"')&&html.includes('New here? Request demo access first.'));
- assert(js.includes('project-brain.demo-offer.dismissed-until.v1')&&js.includes('function showCode(){hideOffer(true);'));
+ assert(js.includes('project-brain.demo-offer.dismissed-until.v2')&&js.includes('function showCode(){clipboardReset();'));
+ assert(!js.includes('function showCode(){hideOffer'));
 
  assert(js.includes('if(digits.length===6)start=0'));assert(js.includes('collectOtp(values())'));
 });
@@ -285,3 +286,23 @@ test("resend switches remote challenge, refreshes cookie TTL, and verifies only 
 });
 
 
+
+test("hosted demo offer persists only explicit dismissal or validated authenticated result",async()=>{
+ const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path"),js=fs.readFileSync(path.join(__dirname,"../demo/ui-login.js"),"utf8");
+ const oldKey="project-brain.demo-offer.dismissed-until.v1",key="project-brain.demo-offer.dismissed-until.v2",legacy=new Map([[oldKey,String(Date.now()+86400000)]]);
+ function boot(storage=new Map()){
+  const elements={},listeners={},calls=[],replies=[],go=[],element=id=>elements[id]??=( {hidden:false,value:"",dataset:{},focus(){},reportValidity(){return true;},setAttribute(){},addEventListener(event,fn){listeners[id+":"+event]=fn;}} );
+  element("otpVerify").hidden=true;element("accessRequestDialog").open=false;
+  const document={getElementById:element,visibilityState:"visible",hasFocus:()=>true,addEventListener(){}},window={addEventListener(){}};
+  vm.runInNewContext(js,{document,window,navigator:{},crypto:{},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},clearTimeout(){},setTimeout(){},location:{replace:v=>go.push(v)},fetch:async(url,opts)=>{calls.push([url,JSON.parse(opts.body)]);const result=replies.shift();if(!result)throw Error("Unexpected request");return {ok:result.ok,json:async()=>result.body};}});
+  return {elements,element,calls,replies,go,storage,fire:(id,event="click")=>listeners[id+":"+event]({preventDefault(){}}),offer:()=>!element("loginDemoOffer").hidden};
+ }
+ const app=boot(legacy);assert(app.offer());assert(!legacy.has(oldKey));assert(!legacy.has(key));app.fire("otpResume");assert(app.offer());assert(!legacy.has(key));assert.equal(app.calls.length,0);
+ for(let i=0;i<6;i++)app.element("otpCode"+(i+1)).value="1";
+ app.replies.push({ok:false,body:{code:"invalid"}});await app.fire("otpVerify","submit");assert(app.offer());assert(!legacy.has(key));
+ app.fire("otpNewCode");assert(app.offer());app.replies.push({ok:true,body:{status:"pending"}});await app.fire("otpStart","submit");assert(app.offer());assert(!legacy.has(key));
+ app.replies.push({ok:true,body:{status:"received"}});await app.fire("requestAccessSubmit");assert(app.offer());assert(!legacy.has(key));assert.match(app.element("accessRequestStatus").textContent,/If eligible/);
+ app.replies.push({ok:false,body:{status:"unavailable"}});await app.fire("requestAccessSubmit");assert(app.offer());assert(!legacy.has(key));assert.match(app.element("accessRequestStatus").textContent,/Request unavailable/);
+ assert(boot(legacy).offer());app.fire("loginDemoDismiss");assert(!app.offer());assert(legacy.has(key));assert(!boot(legacy).offer());
+ const signed=boot();signed.fire("otpResume");for(let i=0;i<6;i++)signed.element("otpCode"+(i+1)).value=String(i+1);signed.replies.push({ok:true,body:{status:"authenticated"}});await signed.fire("otpVerify","submit");assert(!signed.offer());assert(signed.storage.has(key));assert.deepEqual(signed.go,["/"]);
+});

@@ -6,6 +6,8 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ### Prepared, not deployed
 
+- Hosted login demo invitation stays visible through code entry, clipboard/autofill, back/resend and unsuccessful validation. Persistence occurs only on explicit dismissal or confirmed authenticated sign-in; old ambiguous browser preference is reset once. The anonymous generic request acknowledgement remains recoverable without changing invitation security.
+
 - Explicit, independently reviewed hosted Brain-only semantic capacity companion: default 2,600 retained for ordinary sources, hard opt-in ceiling 3,500; exact policy-bound proof across staging, Chroma, retained generations and loader. Capacity hold records required chunks before writes. Exact 85aab public candidate verified with synthetic local vector transport; no deployment or actual BGE execution claimed.
 
 - Hosted Phase 2 (candidate only): explicitly approved immutable fixed-pin repair candidates use a fresh private vector namespace. Ordinary Fabric candidates can reuse verified unchanged Git blobs and vector bodies while staging a separately approved exact successor; serving SQLite and vectors remain unchanged. Reviewed Project Brain runtime inputs remain pinned. No activation, scheduler tracking or automatic pin advance.
