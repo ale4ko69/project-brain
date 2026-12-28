@@ -174,6 +174,9 @@
 !/standalone/project-settings.js
 !/standalone/project-groups.js
 !/standalone/project-groups-http.js
+!/standalone/group-retrieval.js
+!/standalone/group-retrieval-http.js
+!/tests/standalone-group-retrieval.test.js
 !/standalone/ui-project-groups.js
 !/tests/standalone-project-groups.test.js
 !/standalone/ui-settings.html
