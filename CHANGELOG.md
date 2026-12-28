@@ -6,10 +6,6 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ### Prepared, not deployed
 
-- Hosted login demo invitation stays visible through code entry, clipboard/autofill, back/resend and unsuccessful validation. Persistence occurs only on explicit dismissal or confirmed authenticated sign-in; old ambiguous browser preference is reset once. The anonymous generic request acknowledgement remains recoverable without changing invitation security.
-
-- Explicit, independently reviewed hosted Brain-only semantic capacity companion: default 2,600 retained for ordinary sources, hard opt-in ceiling 3,500; exact policy-bound proof across staging, Chroma, retained generations and loader. Capacity hold records required chunks before writes. Exact 85aab public candidate verified with synthetic local vector transport; no deployment or actual BGE execution claimed.
-
 - Hosted Phase 2 (candidate only): explicitly approved immutable fixed-pin repair candidates use a fresh private vector namespace. Ordinary Fabric candidates can reuse verified unchanged Git blobs and vector bodies while staging a separately approved exact successor; serving SQLite and vectors remain unchanged. Reviewed Project Brain runtime inputs remain pinned. No activation, scheduler tracking or automatic pin advance.
 
 ### Deployed and verified
@@ -60,6 +56,13 @@ The source-status update was deployed and verified from demo commit `ba7f7808fe6
 - The first real scheduled Fabric update automatically published `f630d612b49d8a8e6560d3f4c51c4d7c0357b0f9`: 291 indexed files and 2,353 vector chunks, from 31 changed indexed files. It read 30 changed blobs, reused 262 and created 590 embeddings while reusing 1,763. The prior publication was retained and the new immutable proof and SQLite hash matched the active registry.
 - The first real scheduled Project Brain check correctly held observed revision `85aab194e8f42dcd2ac52efdac7b3ddb0b11ac82` for review of changed `runtime/http-handler.js`, `runtime/knowledge.js`, `runtime/public-info.js` and newly eligible `runtime/navigation.js`. The existing approved `e6c3011ee4e6b769d3a705350a99e98cc509b88f` publication (202 files, 2,203 vector chunks) remained active, with unchanged proof and SQLite hash. No candidate embeddings or publication were attempted for the held revision.
 - Actual deployment from demo commit `e0c324a882a620a40d5d246d0c8674bea05f0c0c` passed one-app cutover, consistent protected database backup, both source/history handles, public/local version, canonical assets and anonymous protected-route checks. Existing local BGE/Chroma services remained in use; no paid model or real OTP call was required.
+
+### Reviewed Project Brain increment and login recovery — live checkpoint
+
+- The hosted Project Brain source now supports an explicitly approved, policy-bound semantic chunk ceiling of 3,500 (#196); the normal 2,600 limit for other sources is unchanged. Exact reviewed public runtime approval excludes the hard-denied authentication transport. Capacity and review holds continue to fail closed before candidate writes.
+- After exact approval and the #196 deployment from `2919253db4b66151be3ca0dbe3c5daa69a33c12c`, the same shared scheduled worker resumed the held Brain candidate automatically. Revision `85aab194e8f42dcd2ac52efdac7b3ddb0b11ac82` was published in about nine minutes: 243 files and 2,711 semantic chunks, 111 changed indexed files, 112 blob reads and 133 reused, 1,289 newly embedded chunks and 1,422 reused vectors. Both the new and previous immutable proofs were retained and verified; no paid model call, full re-embedding or app restart occurred during source promotion.
+- The hosted login demo invitation remains discoverable through code entry, clipboard/autofill, back/resend and unsuccessful validation (#197). Persistent dismissal is only recorded after explicit dismissal or confirmed successful sign-in; the prior ambiguous browser preference is reset once. Anonymous request acknowledgement retains its uniform response and recoverable access link without changing admission rules.
+- The login-only release `4af00a8901e15eba0a409120af702db3ee4c9856` passed targeted synthetic authentication tests, actual public/local login and exact login script/asset checks, anonymous protected routes, and protected consistent backups of four mutable databases (including both retained and current Brain histories). Both active and both retained source proof/SQLite pairs were unchanged. One app restart, no new service, OTP or paid model request.
 
 ### Scope and pending work
 
