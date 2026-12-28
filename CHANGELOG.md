@@ -16,6 +16,9 @@ User-visible changes to Project Brain are recorded here. Entries are grouped by 
 - Explicit group AI mode in Chat, presenting complete answers only after validation; retrieval-only mode remains available (#167).
 - Read-only, per-source Researcher status: select an approved repository and inspect its exact revision, indexed files and available capabilities; secondary execution/scheduling is not enabled by this status view (#160).
 - Approved candidate repositories support owner-initiated manual Researcher jobs, exact activation/revision and workload binding, shared sequential dispatch and budget, isolated validated notes, stale approval cancellation, and verified backup/restore (#171).
+- Explicit owner-issued, read-only project-group machine REST grants bind the exact authorized group/member proofs and share the existing credential limits; no implicit single-source or hosted access (#172).
+- Owner-issued group credentials now have Integrations UI management and dedicated SDK, CLI and stdio MCP clients for exact read-only scoped capabilities/search/page; existing single-source clients remain separate (#176).
+- Approved new fixed-pin source registrations can enter one durable initial-index queue owned by the existing sequential worker: verified FTS/CodeGraph and configured vector publication, FIFO priority, atomic ready/activation, held failures and no LLM dispatch (#174).
 
 ### Changed
 
@@ -25,7 +28,7 @@ User-visible changes to Project Brain are recorded here. Entries are grouped by 
 
 ### Scope
 
-- Group retrieval, history and Chat are owner-only local features. Group AI answers require explicit mode selection and a separately configured Chat model; complete-only delivery is supported, streaming group AI is not. Package declaration evidence is not a runtime call graph. Manual candidate Researcher execution uses the same existing coordinator and explicit provider cost approval; candidate scheduling and generated Wiki publication remain separate work.
+- Group retrieval, history and Chat are owner-only local features. Group AI answers require explicit mode selection and a separately configured Chat model; complete-only delivery is supported, streaming group AI is not. Package declaration evidence is not a runtime call graph. Manual candidate Researcher execution uses the same existing coordinator and explicit provider cost approval; tracked branch advancement, scheduled routine updates and generated Wiki publication remain separate work. Initial deterministic fixed-pin indexing is implemented; no new worker/service or automatic pin advancement. Group SDK, CLI and stdio MCP access is explicitly scoped to its separate machine credential; no group Chrome/member/hosted access is implied.
 - The hosted demo has its own deployment and scope; see the demo branch changelog for deployed changes.
 
 The current development package version is 0.1.0. No versioned GitHub release has been published yet. See the [README](README.md) for capabilities and limitations and the [maintainer workflow](docs/maintainer-workflow.md) for release procedures.
