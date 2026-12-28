@@ -175,6 +175,8 @@
 !/standalone/project-groups.js
 !/standalone/project-groups-http.js
 !/standalone/group-retrieval.js
+!/standalone/group-dependencies.js
+!/tests/standalone-group-dependencies.test.js
 !/standalone/group-retrieval-http.js
 !/tests/standalone-group-retrieval.test.js
 !/standalone/ui-project-groups.js

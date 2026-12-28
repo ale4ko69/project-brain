@@ -69,7 +69,7 @@ function fuseGroup(scope,results){
  }
  return {scope,status:"retrieval-only",answer:null,citations,graph,symbolRelations,dependencies:[],retrievalStatusBySource:results.map(({source,checked})=>({...source,retrievalStatus:checked.retrievalStatus,vectorMode:checked.vectorMode,symbolRelationCoverage:checked.symbolRelationCoverage,tsRelationCoverage:checked.tsRelationCoverage??null,jsAstCoverage:checked.jsAstCoverage??null})),coverage:{sourcesSearched:results.length,candidateCitations:lists.reduce((n,v)=>n+v.length,0),returnedCitations:citations.length,excerptBytes:EXCERPT_BYTES-remaining,dependencyEvidence:"not-implemented"}};
 }
-function createGroupRetrieval({resolver,knowledge,ftsKnowledge=knowledge,vectorAdapter=null}){
+function createGroupRetrieval({resolver,knowledge,ftsKnowledge=knowledge,vectorAdapter=null,dependencies=null}){
  async function check(scope,access,signal){if(signal?.aborted||!scope.current())throw fail();if(access.indexMode!=="fts-only"){if(!access.vectorProof||typeof vectorAdapter?.verifyProof!=="function")throw fail();await vectorAdapter.verifyProof(access.slug,access.ref,access.vectorProof,{signal});}if(signal?.aborted||!scope.current())throw fail();}
  const adapter=access=>access.indexMode==="fts-only"?ftsKnowledge:knowledge;
  async function search(input,{groupId,version,question},signal,deadline=Infinity){
@@ -84,9 +84,15 @@ function createGroupRetrieval({resolver,knowledge,ftsKnowledge=knowledge,vectorA
   // does not permit abandoned provider work to run alongside another group.
   const settled=await Promise.allSettled([worker(),worker()]);
   if(combined.aborted||settled.some(r=>r.status==="rejected")||!scope.current())throw fail();
-  // Recheck previously completed vector proofs before exposing the aggregate.
+  const result=fuseGroup(scope.scope,results);
+  if(combined.aborted||Date.now()>=deadline||!scope.current())throw fail();
+  const pending=dependencies?.prepare(scope,(access,path)=>adapter(access).readIndexedFile(access.slug,path,access.ref),combined);
+  // Recheck previously completed vector proofs after all stored package
+  // reads and before publishing either aggregate response or evidence.
   for(const v of scope.internal)await check(scope,v.access,combined);
-  const result=fuseGroup(scope.scope,results);if(combined.aborted||Date.now()>=deadline||!scope.verify()||Date.now()>=deadline)throw fail();return result;
+  if(combined.aborted||Date.now()>=deadline||!scope.verify()||Date.now()>=deadline)throw fail();
+  if(pending){const evidence=pending.publish();result.dependencies=evidence.dependencies;result.coverage.dependencyEvidence=evidence.dependencyCoverage;}
+  if(combined.aborted||Date.now()>=deadline||!scope.current())throw fail();return result;
  }
  async function page(input,{groupId,version,scopeDigest,sourceId,ref,path},signal,deadline=Infinity){
   const scope=resolver.open(input,groupId,version),v=scope.internal.find(x=>x.public.sourceId===sourceId&&x.public.ref===ref);
