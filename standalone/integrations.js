@@ -14,7 +14,7 @@ function createIntegrations({auth,runtimeDir,origin}={}){
   if(req.method==="GET"&&req.url==="/local-assets/integrations.js")return send(200,script,"application/javascript; charset=utf-8");
   if(req.method==="GET"&&req.url==="/local-assets/integrations.css")return send(200,css,"text/css; charset=utf-8");
   if(req.method==="GET"&&req.url==="/integrations"){
-   try{const resumed=await security.resumeRequest(req);if(durable(resumed.identity))return send(200,publicInfo.renderShell(html),"text/html; charset=utf-8");}catch{}
+   try{const resumed=await security.resumeRequest(req);if(durable(resumed.identity))return send(200,publicInfo.renderShell(html,{kind:"local-owner",route:req.url}),"text/html; charset=utf-8");}catch{}
    res.writeHead(302,{Location:"/"});res.end();return true;
   }
   if(req.method==="GET"&&req.url.startsWith(DOWNLOAD)){

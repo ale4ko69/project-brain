@@ -543,3 +543,11 @@ sl-tooltip::part(base__popup) {
 		grid-column: 1;
 	}
 }
+
+/* One shared menu, including short mobile viewports. */
+[data-project-navigation]{flex:none;min-width:0}
+[data-project-navigation] .app-header-menu{max-height:min(65dvh,520px);overflow-y:auto;overscroll-behavior:contain}
+[data-project-navigation] .app-header-menu a,[data-project-navigation] .app-header-menu button{min-height:38px;color:var(--text-secondary)}
+[data-project-navigation] .app-header-menu a.is-active{color:#fff}
+.local-settings-main .db-topbar [data-project-navigation]{margin-left:auto}
+@media(max-width:760px){[data-project-navigation] .app-header-menu{max-width:calc(100vw - 20px);min-width:min(190px,calc(100vw - 20px))}}

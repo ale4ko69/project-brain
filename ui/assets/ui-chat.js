@@ -284,17 +284,11 @@ if(typeof document!=="undefined")(()=>{
  document.addEventListener?.("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented||!mobileViewport.matches)return;if(document.querySelector("sl-dialog[open]")||e.composedPath().some(n=>n.tagName==="SL-SELECT"&&n.open))return;if(layout.classList.contains("mobile-drawer-open")){e.preventDefault();setDrawer(false);}else if(layout.classList.contains("mobile-search-open")){setMobileSearch(false);mobileSearch.focus();}});
  el("logoutForm").addEventListener("submit",async e=>{e.preventDefault();try{if(csrf){const response=await fetch("/auth/logout",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",body:"{}",redirect:"error"});if(!response.ok&&response.status!==401)throw Error();}csrf=null;location.replace("/login");}catch{if(messages)append("error","Unable to sign out. Please retry.");else if(el("inviteStatus"))el("inviteStatus").textContent="Unable to sign out. Please retry."; }});
  const gear=el("appHeaderGear"),menu=el("adminMenu");
- if(gear&&menu){
-  const setOpen=open=>{menu.classList.toggle("is-open",open);gear.setAttribute("aria-expanded",String(open));};
-  gear.addEventListener("click",()=>setOpen(!menu.classList.contains("is-open")));
-  document.addEventListener?.("click",event=>{if(!el("adminGearWrap").contains(event.target))setOpen(false);});
-  document.addEventListener?.("keydown",event=>{if(event.key==="Escape"&&menu.classList.contains("is-open")){setOpen(false);gear.focus();}});
- }
  const aboutDialog=el("aboutDialog");let aboutReturnFocus=null;
  if(aboutDialog){
   const openAbout=async event=>{event.preventDefault();if(menu){menu.classList.remove("is-open");gear.setAttribute("aria-expanded","false");}aboutReturnFocus=event.currentTarget===el("aboutNav")?gear:mobileViewport.matches?sidebarToggle:event.currentTarget;if(mobileViewport.matches)setDrawer(false,{restoreFocus:false});await customElements.whenDefined("sl-dialog");aboutDialog.show();};
-  el("aboutNav")?.addEventListener("click",openAbout);el("deployedVersion")?.querySelector?.('a[href="/about"]')?.addEventListener("click",openAbout);
-  el("closeAboutFooter")?.addEventListener("click",()=>aboutDialog.hide());aboutDialog.addEventListener("sl-after-hide",()=>aboutReturnFocus?.focus());
+  el("deployedVersion")?.querySelector?.('a[href="/about"]')?.addEventListener("click",openAbout);
+  aboutDialog.addEventListener("sl-after-hide",()=>aboutReturnFocus?.focus());
  }
  const profileDialog=el("profileDialog"),profileSelect=el("profileAnswerMode");
  function updateProfileMode(){
@@ -401,15 +395,18 @@ if(typeof document!=="undefined")(()=>{
 
  if(!el("chatComposerForm"))return;bindChatScrollTop(messages,el("chatScrollTop"));setupArtifact();
  const instructionsDialog=el("systemInstructionsDialog");
- if(instructionsDialog&&menu){
-  const item=node("li"),open=actionButton("i-file-text","System Instructions",openInstructions,"");open.append(node("span",null,"System Instructions"));item.append(open);menu.prepend(item);
+ if(instructionsDialog){
+  const instructionsNav=el("systemInstructionsNav");
+  const openFromHash=()=>{if(location.hash==="#instructions")void window.AIBrainShell.ready.then(openInstructions);};
+  instructionsNav?.addEventListener("click",event=>{event.preventDefault();void window.AIBrainShell.ready.then(openInstructions);});
+  window.addEventListener("hashchange",openFromHash);openFromHash();
   const field=el("systemInstructionsText"),save=el("systemInstructionsSave"),cancel=el("systemInstructionsCancel"),hint=el("systemInstructionsLimit"),err=el("systemInstructionsError");let requestVersion=0,readyInstructions=false;
   function showError(message){err.textContent=message;err.hidden=!message;}
   function refreshInstructions(){const text=field.value||"",bytes=new TextEncoder().encode(text).length;hint.textContent=bytes+" / 1200 bytes. Do not include passwords or API credentials.";save.disabled=!readyInstructions||bytes>1200||[...text].length>1000;}
   async function instructionsPost(action,body={}){if(!csrf)throw Error("Sign in required");const res=await fetch("/auth/profile/instructions/"+action,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(body)});if(res.status===401){location.replace("/login");throw Error("Sign in required");}if(!res.ok)throw Error("Unable to update instructions");const data=await res.json();if(typeof data.instructions!=="string")throw Error("Invalid preference");return data.instructions;}
-  async function openInstructions(){if(!verifiedProfile||!csrf)return;menu.classList.remove("is-open");gear.setAttribute("aria-expanded","false");await Promise.all([customElements.whenDefined("sl-dialog"),customElements.whenDefined("sl-textarea")]);const version=++requestVersion;readyInstructions=false;field.value="";showError("");refreshInstructions();instructionsDialog.show();try{const text=await instructionsPost("get");if(version!==requestVersion||!instructionsDialog.open)return;field.value=text;readyInstructions=true;refreshInstructions();field.focus();}catch{if(version===requestVersion)showError("Unable to load system instructions. Please retry.");}}
+  async function openInstructions(){if(!verifiedProfile||!csrf||instructionsDialog.open)return;window.ProjectNavigation?.close();await Promise.all([customElements.whenDefined("sl-dialog"),customElements.whenDefined("sl-textarea")]);const version=++requestVersion;readyInstructions=false;field.value="";showError("");refreshInstructions();instructionsDialog.show();try{const text=await instructionsPost("get");if(version!==requestVersion||!instructionsDialog.open)return;field.value=text;readyInstructions=true;refreshInstructions();field.focus();}catch{if(version===requestVersion)showError("Unable to load system instructions. Please retry.");}}
   field.addEventListener("sl-input",refreshInstructions);cancel.addEventListener("click",()=>instructionsDialog.hide());
-  instructionsDialog.addEventListener("sl-after-hide",()=>{requestVersion++;readyInstructions=false;field.value="";refreshInstructions();showError("");});
+  instructionsDialog.addEventListener("sl-after-hide",()=>{if(location.hash==="#instructions")history.replaceState(null,"",location.pathname);gear?.focus();requestVersion++;readyInstructions=false;field.value="";refreshInstructions();showError("");});
   save.addEventListener("click",async()=>{if(save.disabled||!readyInstructions)return;const version=requestVersion,text=field.value||"";readyInstructions=false;refreshInstructions();showError("");try{await instructionsPost("save",{instructions:text});if(version===requestVersion)instructionsDialog.hide();}catch{if(version===requestVersion){readyInstructions=true;refreshInstructions();showError("Unable to save instructions. Check length and remove credentials, then retry.");}}});
  }
  function invalidateHistory(){loadedHistory=null;historyVersion++;}
@@ -547,8 +544,10 @@ if(typeof document!=="undefined")(()=>{
    const url=URL.createObjectURL(new Blob([content],{type:json?"application/json;charset=utf-8":"text/markdown;charset=utf-8"})),a=node("a");a.href=url;a.download=json?"project-brain-chat.json":"project-brain-chat.md";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(csrf&&scopeCurrent(scope)&&activeChatId===id&&current===generation&&!busy&&!selectionBusy)showScopedError(scope,e?.code==="TRANSCRIPT_BOUNDS"?"JSON needs 1–50 complete turns within 64 KiB for re-import. Download Markdown for larger chats.":"Unable to download current chat.");}
  }
- if(menu){const selectItem=node("li"),selectButton=actionButton("i-trash-2","Select conversation turns",()=>{menu.classList.remove("is-open");startMultiSelection();},"");selectButton.append(node("span",null,"Select conversation turns"));selectItem.append(selectButton);menu.append(selectItem);const item=node("li"),download=actionButton("i-download","Download current chat",()=>{menu.classList.remove("is-open");void exportChat();},"");download.append(node("span",null,"Download current chat (Markdown)"));item.append(download);menu.append(item);const jsonItem=node("li"),jsonDownload=actionButton("i-download","Download current chat (JSON)",()=>{menu.classList.remove("is-open");void exportChat("json");},"");jsonDownload.append(node("span",null,"Download current chat (JSON)"));jsonItem.append(jsonDownload);menu.append(jsonItem);
- const importer=node("li"),importButton=actionButton("i-upload","Import chat",()=>{menu.classList.remove("is-open");el("importChatInput").click();},"");importButton.append(node("span",null,"Import chat"));importer.append(importButton);menu.append(importer);}
+ el("chatSelectTurns")?.addEventListener("click",startMultiSelection);
+ el("chatDownloadMarkdown")?.addEventListener("click",()=>void exportChat());
+ el("chatDownloadJson")?.addEventListener("click",()=>void exportChat("json"));
+ el("chatImportTranscript")?.addEventListener("click",()=>el("importChatInput").click());
  el("importChatInput").addEventListener("change",async event=>{const file=event.target.files?.[0],scope=sourceScope;event.target.value="";if(!file||!csrf||!scopeCurrent(scope)||!historyReady||busy||selectionBusy)return;const ext=file.name.toLowerCase().split(".").pop(),format=ext==="json"?"json":["md","markdown"].includes(ext)?"markdown":null;if(!format||file.size>65536){append("error","Choose a Markdown or JSON transcript no larger than 64 KiB.");return;}if(!await confirmDialog("Import private transcript","Import this file into a new chat? It is unverified transcript text only: no source access, identity, provider settings, URLs or AI calls are imported."))return;if(!scopeCurrent(scope))return;try{const text=await file.text();if(!scopeCurrent(scope))return;const result=await historyPost("import",{format,text},scope);await refreshChats(scope);if(scopeCurrent(scope))await selectChat(result.chat.id,scope);}catch{showScopedError(scope,"Import unavailable. Use complete question/answer pairs and supported bounded transcript format.");}});
  el("collapsedModeButton").addEventListener("click",()=>{if(el("chatLayout").classList.contains("is-collapsed"))el("sidebarToggle").click();el("chatAnswerMode").focus();});
  el("chatAnswerMode").addEventListener("sl-change",()=>{const selected=el("chatAnswerMode").value;if(!["ai","retrieval"].includes(selected)||selected==="ai"&&!aiAvailable){syncModePicker();return;}answerMode=selected;try{sessionStorage.setItem("ai-brain.answer-mode",answerMode);}catch{}updateProfileMode();mode(answerMode==="ai"?"AI answer selected":"Knowledge retrieval");});
