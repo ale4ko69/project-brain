@@ -302,3 +302,6 @@
 !/shared/graph-runtime/
 !/shared/graph-runtime/package.json
 !/shared/graph-runtime/package-lock.json
+
+!/standalone/team-source-permissions.js
+!/tests/standalone-team-source-permissions.test.js

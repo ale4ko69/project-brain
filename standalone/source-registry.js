@@ -619,10 +619,18 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
    return access;
   }catch{return null;}
  }
+ // Internal: a persisted team permission is independently authenticated by the
+ // member route. This only checks its immutable source/activation/owner pin.
+ function authorizeTeamBinding(scope){
+  try{const ownerAllowed=current=>{const owner=auth.currentApiGrantOwner();return owner.subject===current.owner.subject&&owner.generationProof===scope.owner_generation;};
+   const verified=exact(scope.source_id,scope.source_ref,ownerAllowed),access=verified?.access;
+   return access&&access.indexMode==="fts-only"&&access.slug===scope.source_slug&&access.version===scope.activation_version&&verified.sourceProof===scope.source_proof?access:null;
+  }catch{return null;}
+ }
  function available(input){
   try{const current=state();if(!current){auth.verifyPasswordSession(input);return [];}if(!ownerSession(input,current))throw fail("Password owner required");const result=[];for(const id of proofs.keys()){const row=current.rows.find(r=>r.id===id);if(!row)continue;const access=authorize(input,id,row.source.ref);if(access)result.push({sourceId:access.sourceId,slug:access.slug,ref:access.ref,label:access.label,kind:access.kind,branch:access.branch,branchState:access.branchState,indexMode:access.indexMode});}if(!ownerSession(input,current))throw fail("Password owner required");return result;}catch{throw fail("Selected-source access denied");}
  }
- return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding});
+ return Object.freeze({authorize,available,issueMachineBinding,authorizeMachineBinding,authorizeTeamBinding});
 }
 /** Read-only local owner inventory. No migration, source path read, vector
  * request or index mutation. Activation status describes configured ACL only,
