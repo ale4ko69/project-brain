@@ -4,7 +4,7 @@ const PREFIX="/local/project-groups/",UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}
 const keys=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k,match=(v,re)=>typeof v==="string"&&re.test(v);
 function createGroupRetrievalHttp({db,auth,workspaceIdentity,primaryAuthority,candidateAuthority,knowledge,ftsKnowledge,vectorAdapter,timeoutMs=20000}){
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>20000)throw Error("Invalid group retrieval deadline");
- const groups=createProjectGroups(db,{ownerSubject:auth.getAdminSubject(),workspaceIdentity}),resolver=createGroupScopeResolver({db,auth,groups,primaryAuthority,candidateAuthority}),retrieval=createGroupRetrieval({resolver,knowledge,ftsKnowledge,vectorAdapter});
+ const groups=createProjectGroups(db,{ownerSubject:auth.getAdminSubject(),workspaceIdentity}),resolver=createGroupScopeResolver({db,auth,groups,primaryAuthority,candidateAuthority}),dependencies=require("./group-dependencies").createGroupDependencyEvidence(db,{ownerSubject:auth.getAdminSubject(),workspaceIdentity}),retrieval=createGroupRetrieval({resolver,knowledge,ftsKnowledge,vectorAdapter,dependencies});
  const times=[];let active=false;
  return {async handle(req,res){
   const search=req.url===PREFIX+"search";if(!search&&req.url!==PREFIX+"page")return false;
