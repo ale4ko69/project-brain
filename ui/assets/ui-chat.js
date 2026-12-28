@@ -370,6 +370,27 @@ if(typeof document!=="undefined")(()=>{
   });
  }
  window.AIBrainShell={ready:bootstrap(),confirmDialog};
+ let researchOptions=[],researchCurrent=null,researchGeneration=0,researchIdentity=null;
+ const researchPanel=el("hostedResearchStatusPanel");
+ async function loadResearchStatus(){
+  if(!researchPanel)return;const generation=++researchGeneration,chosen=researchCurrent,result=el("hostedResearchResult"),status=el("hostedResearchStatus");result.replaceChildren();
+  const primary=el("hostedPrimaryResearcher");primary.hidden=!(chosen?.primary);
+  if(!chosen){status.textContent="Choose an approved Researcher source.";return;}status.textContent="Reading "+chosen.label+" exact indexed snapshot…";
+  try{const response=await fetch("/auth/demo/researcher/source-status",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":researchIdentity.csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({slug:chosen.slug,ref:chosen.ref,weekStart:el("hostedResearchWeek").value.trim()})});if(!response.ok)throw Error();const data=await response.json();if(generation!==researchGeneration)return;if(data?.source?.slug!==chosen.slug||data.source.ref!==chosen.ref||!Array.isArray(data.files)||data.files.length!==data.index?.files)throw Error();
+   result.append(node("h4","db-card-title",chosen.label));const pin=node("div","chat-mode-note");renderSourceRevision(pin,chosen,node);result.append(pin,node("p","chat-mode-note",data.researcher.reason));
+   const details=node("details","source-pin"),summary=node("summary",null,data.index.files+" verified indexed files"),list=node("ul","hosted-research-files");for(const p of data.files)list.append(node("li",null,p));details.append(summary,list);result.append(details);
+   if(data.week?.available){const rows=node("dl","hosted-repo-metrics");for(const [state,count] of Object.entries(data.week.counts||{}))rows.append(node("dt",null,"Scanner this UTC week · "+state),node("dd",null,count));result.append(rows);}else result.append(node("p","chat-mode-note","No scanner cycle history available for this source and revision."));
+   status.textContent="Read-only status for "+chosen.label+"; no work started.";
+  }catch{if(generation===researchGeneration){result.replaceChildren();status.textContent="Selected Researcher source unavailable. Choose an approved repository or refresh."}}
+ }
+ async function setResearchOptions(options,identity){
+  if(!researchPanel)return;researchPanel.hidden=false;researchOptions=options;researchIdentity=identity;
+  await Promise.all([customElements.whenDefined("sl-select"),customElements.whenDefined("sl-option")]);const picker=el("hostedResearchSourcePicker");picker.replaceChildren();
+  for(const option of options){const item=node("sl-option",null,option.label);item.value=option.sourceId;picker.append(item);}picker.disabled=false;
+  const week=el("hostedResearchWeek");if(!week.value){const date=new Date();date.setUTCHours(0,0,0,0);date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);week.value=date.toISOString().slice(0,10);}
+  let saved=null;try{saved=sessionStorage.getItem("pb.hosted-research-source");}catch{}researchCurrent=saved?savedSourceSelection(options,saved):options.find(o=>o.primary)||options[0]||null;picker.value=researchCurrent?.sourceId||"";void loadResearchStatus();
+ }
+ if(researchPanel?.dataset&&researchPanel.dataset.initialized!=="true"){researchPanel.dataset.initialized="true";el("hostedResearchSourcePicker").addEventListener("sl-change",()=>{researchCurrent=researchOptions.find(s=>s.sourceId===el("hostedResearchSourcePicker").value)||null;if(researchCurrent)try{sessionStorage.setItem("pb.hosted-research-source",JSON.stringify({sourceId:researchCurrent.sourceId,ref:researchCurrent.ref}));}catch{}void loadResearchStatus();});el("hostedResearchRefresh").addEventListener("click",loadResearchStatus);}
  const overview=el("hostedCatalogOverview");
  if(overview?.dataset?.hostedCatalog==="true"){
   let refreshingCatalog=false;
@@ -388,7 +409,8 @@ if(typeof document!=="undefined")(()=>{
      card.append(node("p","chat-mode-note",source.primary?"Researcher: detailed Fabric scanner status is shown below; availability depends on its configuration.":"Connected to Chat retrieval. Researcher: not configured for this repository; hosted scanner and cycle history are limited to AI Agent Fabric."));
      content.append(card);
     }
-   }catch{content.replaceChildren();selected.textContent="Connected repository details unavailable. Detailed tables below retain their named scope.";}finally{refreshingCatalog=false;}
+    await setResearchOptions(options,identity);
+   }catch{content.replaceChildren();selected.textContent="Connected repository details unavailable. Detailed tables below retain their named scope.";researchOptions=[];researchCurrent=null;researchGeneration++;if(researchPanel){el("hostedResearchResult").replaceChildren();el("hostedResearchSourcePicker").disabled=true;el("hostedResearchStatus").textContent="Approved Researcher sources unavailable.";el("hostedPrimaryResearcher").hidden=true;}}finally{refreshingCatalog=false;}
   }
   window.AIBrainShell.ready.then(loadCatalog);el("adminRefresh")?.addEventListener("click",()=>window.AIBrainShell.ready.then(loadCatalog));
  }

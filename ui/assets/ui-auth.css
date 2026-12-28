@@ -374,3 +374,6 @@ html.sl-theme-dark #systemInstructionsSave:not([disabled])::part(base){color:var
 #loginDemoOffer .login-demo-offer-heading .login-section-title{margin:6px 0 0}
 #loginDemoDismiss{flex:none;min-width:40px;min-height:40px;font-size:22px;line-height:1}
 #requestAccessRecovery{margin:0 0 12px;min-height:40px;text-align:left;text-decoration:underline}
+
+#hostedPrimaryResearcher[hidden],#hostedResearchStatusPanel[hidden]{display:none!important}
+.hosted-research-files{max-height:300px;overflow-y:auto;overflow-wrap:anywhere;padding-inline-start:24px}

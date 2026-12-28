@@ -1,0 +1,30 @@
+"use strict";
+const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
+const {createKnowledge}=require("../runtime/knowledge"),{createDemoHistory}=require("../runtime/history"),{createSourcePolicy}=require("../demo/source-policy"),{createHandler}=require("../demo"),{createHostedResearchSourceReader}=require("../demo/research-source-status"),{currentResearchWeek}=require("../shared/research-week");
+const fabric="ai-agent-fabric",brain="project-brain",ref="a".repeat(40),brainRef="b".repeat(40),owner={verified:true,role:"admin",clientId:"ai-brain",subject:"11111111-1111-4111-8111-111111111111"},guest={...owner,role:"demo",subject:"22222222-2222-4222-8222-222222222222",dailyLimit:10};
+test("hosted Researcher source inventory reuses exact authorized catalog and reports only actual scoped scanner history",async t=>{
+ const db=new DatabaseSync(":memory:"),otherDb=new DatabaseSync(":memory:"),fabricHistory=new DatabaseSync(":memory:"),brainHistory=new DatabaseSync(":memory:");t.after(()=>[db,otherDb,fabricHistory,brainHistory].forEach(d=>d.close()));
+ const vector={replace:async()=>{},search:async()=>assert.fail("No vector search for status"),mode:"fixture"},knowledge=createKnowledge(db,{vectorAdapter:vector}),other=createKnowledge(otherDb,{vectorAdapter:vector});
+ await knowledge.index(fabric,[{relativePath:"README.md",content:"Fabric private test content",hash:"a".repeat(64)}],ref);
+ await other.index(brain,[{relativePath:"README.md",content:"Brain private test content",hash:"b".repeat(64)},{relativePath:"src/module.js",content:"Fixture module",hash:"c".repeat(64)}],brainRef);
+ db.exec("CREATE TABLE demo_invitations(subject TEXT,active INTEGER,expires_at INTEGER);CREATE TABLE demo_scan_cycles(id TEXT,slug TEXT,ref TEXT,state TEXT,started_at INTEGER,indexed_files INTEGER,finished_at INTEGER)");
+ db.prepare("INSERT INTO demo_invitations VALUES(?,1,?)").run(guest.subject,Date.now()+60000);
+ const one=db.prepare("INSERT INTO demo_scan_cycles VALUES(?,?,?,?,?,?,?)");one.run(randomUUID(),fabric,ref,"complete",Date.now(),1,Date.now());one.run(randomUUID(),fabric,"e".repeat(40),"failed",Date.now(),0,Date.now());
+ const policy=createSourcePolicy(db,{getAdminSubject:()=>owner.subject}),history=createDemoHistory(fabricHistory,{sourceSlug:fabric});history.create(guest);
+ let active=guest,ready=true,change=false;
+ const secondary={slug:brain,origin:"https://github.com/ale4ko69/project-brain.git",ref:brainRef,knowledge:other,historyDb:brainHistory,currentProof:()=>ready?{slug:brain,ref:brainRef,version:1,vectorProof:{fixture:"isolated"}}:null,indexedPaths:()=>[brain+"/README.md",brain+"/src/module.js"]};
+ const sourceCounts=async(slug)=>{if(change){change=false;policy.change(owner,{slug:fabric,state:"active",scope:"public-demo",version:policy.record(fabric).version});}return {indexedFiles:slug===fabric?1:2,graphNodes:slug===fabric?1:2,graphEdges:0,vectorCount:1};};
+ const read=createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts}),handler=createHandler({auth:{authenticate:async()=>{if(!active)throw Error("expired");return active;}},knowledge,history,sourcePolicy:policy,secondary,sourceCounts,researchSourceStatus:read});
+ const weekStart=currentResearchWeek(),route="/auth/demo/researcher/source-status";
+ async function post(body){let status,raw;await handler({method:"POST",url:route,headers:{"content-type":"application/json"},async *[Symbol.asyncIterator](){yield JSON.stringify(body);}},{setHeader(){},writeHead(s){status=s;},end(v){raw=v;}});return {status,data:JSON.parse(raw)};}
+ const a=await post({slug:fabric,ref,weekStart});assert.equal(a.status,200);assert.deepEqual(a.data.files,[fabric+"/README.md"]);assert.equal(a.data.week.available,true);assert.equal(a.data.week.counts.complete,1);assert.equal(a.data.week.counts.failed,0);
+ const b=await post({slug:brain,ref:brainRef,weekStart});assert.equal(b.status,200);assert.deepEqual(b.data.files,[brain+"/README.md",brain+"/src/module.js"]);assert.equal(b.data.index.files,2);assert.equal(b.data.week.available,false);assert.equal(b.data.week.counts,null);assert.equal(b.data.researcher.browserExecution,false);assert.equal(b.data.researcher.schedulingEnabled,false);assert(!JSON.stringify(b.data).includes("private test content"));assert(!JSON.stringify(b.data).includes("vectorProof"));
+ active=owner;assert.equal((await post({slug:brain,ref:brainRef,weekStart})).status,200);active=guest;
+ for(const bad of [{slug:brain,ref,weekStart},{slug:"foreign",ref:brainRef,weekStart},{slug:brain,ref:brainRef,weekStart:"2026-01-01"},{slug:brain,ref:brainRef,weekStart,extra:true}])assert.notEqual((await post(bad)).status,200);
+ change=true;assert.equal((await post({slug:fabric,ref,weekStart})).status,403,"ACL epoch change invalidates response even when still allowed");
+ policy.change(owner,{slug:fabric,state:"disabled",scope:"public-demo",version:policy.record(fabric).version});
+ assert.equal((await post({slug:fabric,ref,weekStart})).status,403);assert.equal((await post({slug:brain,ref:brainRef,weekStart})).status,200);
+ ready=false;assert.equal((await post({slug:brain,ref:brainRef,weekStart})).status,403);
+ active=null;assert.notEqual((await post({slug:brain,ref:brainRef,weekStart})).status,200);
+ assert.equal(db.prepare("SELECT count(*) n FROM demo_scan_cycles").get().n,2);
+});
