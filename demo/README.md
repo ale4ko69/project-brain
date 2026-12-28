@@ -20,3 +20,7 @@ and their current recorded outcomes. Missing history storage is reported
 as not collected; zero means no matching recorded cycles. This does not
 schedule scans, invoke the AI Researcher, estimate its quality, or expose
 other sources, private paths, account details or internal cycle identifiers.
+
+### Optional second approved public repository
+
+Disabled unless the operator explicitly sets `DEMO_SECONDARY_SOURCE_ENABLED=true`, `DEMO_SECONDARY_SOURCE_DIR` (owner-only direct child of private DATA_DIR), `DEMO_SECONDARY_SOURCE_REF` (exact reviewed pinned public main revision), and `DEMO_SECONDARY_SOURCE_PROOF_SHA256` (exact separately reviewed source-proof.json hash). The staged knowledge.sqlite must be closed, checksum verified, contain the exact approved source manifest and complete graph/FTS snapshot; the dedicated immutable Chroma collection must pass actual strict BGE artifact identity and vector snapshot proof verification. The service opens the staged DB read-only and creates separate owner-only per-ref chat history under DATA_DIR. Existing primary Fabric DB/history/vector and quota ledger are unchanged. When Chat AI is enabled, `DEMO_AI_POLICY_ACK=public-fabric-and-project-brain-only` explicitly authorizes the two public repos; an unavailable second source falls back only to the existing Fabric service, never a different source for a selected request. No background indexing/model dispatch or public endpoint change is triggered.

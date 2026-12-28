@@ -3,7 +3,7 @@ const {test}=require("node:test"),assert=require("node:assert/strict"),fs=requir
 const {spawn,execFileSync}=require("node:child_process");
 const {installLocalWorkspace}=require("../standalone/install"),{startLocalWorkspace}=require("../standalone"),{addSource,indexSource,activateSource,deactivateSource,listSources,repinCandidate,recoverCandidateRepin,verifyPrimaryVector,bindPrimaryGit}=require("../standalone/source-registry"),{createPrivateChroma}=require("../runtime/vector"),{BGE_MODEL,BGE_DIMENSIONS}=require("../runtime/semantic");
 const {repinLocalFolder,repinPrimaryGit,recoverFolderRepin}=require("../standalone/folder-repin");
-const {backupWorkspace,verifyPrimaryVectorBackup,restoreWorkspace}=require("../standalone/workspace-backup"),{createHash}=require("node:crypto");
+const {backupWorkspace,verifyPrimaryVectorBackup,verifyAllVectorBackup,restoreWorkspace,restorePrimaryVectorWorkspace}=require("../standalone/workspace-backup"),{createHash}=require("node:crypto");
 const PASSWORD="synthetic multi-source vector password",PREFIX="/local/sources/",CHROMA="/api/v2/tenants/default_tenant/databases/default_database/collections",artifactDigest="a".repeat(64),options={skip:process.platform!=="linux"&&"Linux source registry required"};
 async function listen(handler){const server=http.createServer(async(req,res)=>{try{let raw="";for await(const part of req)raw+=part;const reply=await handler(req,raw?JSON.parse(raw):null);res.writeHead(reply.status??200,{"Content-Type":"application/json"});res.end(JSON.stringify(reply.body??{}));}catch(e){server.failure=e;res.writeHead(500,{"Content-Type":"application/json"});res.end("{}");}});server.listen(0,"127.0.0.1");await once(server,"listening");return{server,url:"http://127.0.0.1:"+server.address().port+"/",close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};}
 async function port(){const s=net.createServer();s.listen(0,"127.0.0.1");await once(s,"listening");const p=s.address().port;await new Promise(resolve=>s.close(resolve));return p;}
@@ -213,9 +213,95 @@ test("primary vector v2 backup exports only verified current rows, checksum-boun
  await assert.rejects(backupWorkspace(options));assert(!fs.existsSync(target));const primary=await verifyPrimaryVector({configFile:f.configFile,...terminal()});const candidate=await index(f,"fts-only");await activate(f);
  const writes=f.writes.length,embeds=f.embeds.length,result=await backupWorkspace(options);assert.equal(result.vectorExport,true);assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);assert.deepEqual(f.deletions,[]);
  const file=path.join(target,"primary-vectors.json"),manifestFile=path.join(target,"backup-manifest.json"),original=fs.readFileSync(file),manifest=fs.readFileSync(manifestFile),bundle=JSON.parse(original);assert.equal(bundle.binding.sourceId,primary.id);assert.equal(bundle.binding.ref,primary.ref);assert.equal(bundle.rows.length,collection(f,"primary").rows.size);assert(bundle.rows.every(r=>r.path.startsWith("primary/")&&r.vector.length===BGE_DIMENSIONS));assert(!original.includes(f.base));assert(!original.includes(f.chroma.url));assert(!original.includes("Orchid primary documentation"));assert.equal(fs.statSync(file).mode&0o077,0);
- const verified=verifyPrimaryVectorBackup(target);assert.equal(verified.vectorCount,bundle.rows.length);assert.equal(verified.restoreSupported,false);
+ const verified=verifyPrimaryVectorBackup(target);assert.equal(verified.vectorCount,bundle.rows.length);assert.equal(verified.restoreSupported,true);
  const changed=Buffer.from(JSON.stringify({...bundle,rows:bundle.rows.map((r,i)=>i===0?{...r,vectorDigest:"a".repeat(64)}:r)})+"\n");fs.writeFileSync(file,changed);assert.throws(()=>verifyPrimaryVectorBackup(target));
  const edited=JSON.parse(manifest),entry=edited.files.find(x=>x.name==="primary-vectors.json");entry.sha256=createHash("sha256").update(changed).digest("hex");entry.size=changed.length;fs.writeFileSync(manifestFile,JSON.stringify(edited));assert.throws(()=>verifyPrimaryVectorBackup(target),/row integrity/);
  fs.writeFileSync(file,original);fs.writeFileSync(manifestFile,manifest);assert.equal(verifyPrimaryVectorBackup(target).status,"verified");await assert.rejects(restoreWorkspace({backup:target,destination:path.join(f.base,"restore"),port:await port(),ask:async()=>"RESTORE",write:()=>{}}));assert(!fs.existsSync(path.join(f.base,"restore")));
  await deactivate(f);await index(f,"semantic-bge");await assert.rejects(backupWorkspace({...options,destination:path.join(f.base,"unsupported")}));assert(!fs.existsSync(path.join(f.base,"unsupported")));
+});
+
+test("primary vector restore imports exact numeric rows into a fresh namespace, revokes copied candidate authority and preserves original on failure",options,async t=>{
+ const f=await fixture(t),old=await verifyPrimaryVector({configFile:f.configFile,...terminal()}),oldCol=collection(f,"primary"),candidate=await index(f,"fts-only");await activate(f);
+ await f.start();const o=client(f.config.origin);await o.login();const saved=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(saved.retrievalStatus.vector,"ready");await f.close();
+ const backup=path.join(f.base,"backup"),target=path.join(f.base,"restore"),failed=path.join(f.base,"failed-restore"),canceled=path.join(f.base,"cancelled-restore");
+ await backupWorkspace({configFile:f.configFile,destination:backup,vectorExport:true,ask:async()=>"BACKUP VECTOR",write:()=>{}});
+ const oldRecord=modeRecord(f,old.id),originalConfig=fs.readFileSync(f.configFile),oldRows=JSON.stringify([...oldCol.rows]),oldId=oldCol.id,oldNamespace=oldCol.metadata.namespace,embeds=f.embeds.length,restore=(destination,extra={})=>restorePrimaryVectorWorkspace({backup,destination,port:extra.port,ask:async()=>"RESTORE VECTOR",write:()=>{},...extra});
+ await assert.rejects(restore(canceled,{port:await port(),ask:async()=>"NO"}));assert(!fs.existsSync(canceled));
+ await assert.rejects(restore(failed,{port:await port(),vectorRequest:async(url,init)=>String(url).endsWith("/upsert")?new Response("{}",{status:500}):fetch(url,init)}));assert(fs.existsSync(path.join(failed,".workspace.lock")));assert.deepEqual(fs.readFileSync(f.configFile),originalConfig);assert.equal(JSON.stringify([...oldCol.rows]),oldRows);assert.deepEqual(modeRecord(f,old.id),oldRecord);assert.equal(f.embeds.length,embeds);
+ const result=await restore(target,{port:await port()});assert.equal(result.status,"restored");assert.equal(f.embeds.length,embeds);assert(!fs.existsSync(path.join(target,".workspace.lock")));assert.deepEqual(f.deletions,[]);
+ const config=JSON.parse(fs.readFileSync(result.configFile)),workspace=JSON.parse(fs.readFileSync(path.join(target,"workspace.json"))),newCol=[...f.collections.values()].find(c=>c.metadata.namespace===workspace.namespace&&c.metadata.sourceSlug==="primary");
+ assert(newCol);assert.notEqual(workspace.namespace,oldNamespace);assert.notEqual(newCol.id,oldId);assert.equal(newCol.metadata.snapshotDigest,oldCol.metadata.snapshotDigest);assert.equal(newCol.metadata.embeddedCount,0);assert.deepEqual([...newCol.rows].sort(),[...oldCol.rows].sort());assert.equal(JSON.stringify([...oldCol.rows]),oldRows);assert.deepEqual(modeRecord(f,old.id),oldRecord);assert.deepEqual(fs.readFileSync(f.configFile),originalConfig);
+ const restoredRecord=modeRecord({...f,runtime:target},old.id);assert.equal(restoredRecord.source_ref,old.ref);assert.equal(restoredRecord.source_proof,oldRecord.source_proof);assert.notEqual(restoredRecord.config_proof,oldRecord.config_proof);
+ const restoredRows=await listSources({configFile:result.configFile});assert.equal(restoredRows.find(x=>x.id===candidate.id).selectedAccess,"deactivated");
+ await f.start(config);const c=client(config.origin);await c.login();const history=await body(await c.post("/auth/chats/get",{id:f.chatId}));assert.equal(history.turns.length,1);assert.deepEqual((await body(await c.post(PREFIX+"available"))).sources,[]);
+ const fresh=await body(await c.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(fresh.retrievalStatus.vector,"ready");assert(fresh.citations.every(x=>x.ref===old.ref));await f.close();
+});
+
+test("all-current-vector v3 backup and fresh restore preserve exact multi-source collections and FTS scopes",options,async t=>{
+ const f=await fixture(t),primary=await verifyPrimaryVector({configFile:f.configFile,...terminal()}),candidate=await index(f,"semantic-bge");await activate(f);
+ const thirdDir=folder(f.base,"three/docs","Maple FTS candidate.");const third=await addSource({configFile:f.configFile,...terminal(["local-folder",thirdDir,"third","Third"])});await indexSource({configFile:f.configFile,slug:third.slug,...terminal(["fts-only"])});await activateSource({configFile:f.configFile,slug:third.slug,...terminal()});
+ const backup=path.join(f.base,"all-backup"),options={configFile:f.configFile,destination:backup,vectorExport:"all",ask:async()=>"BACKUP VECTOR",write:()=>{}},writes=f.writes.length,embeds=f.embeds.length;
+ await backupWorkspace(options);assert.equal(f.writes.length,writes);assert.equal(f.embeds.length,embeds);const verified=verifyAllVectorBackup(backup);assert.equal(verified.vectorSources,2);assert.throws(()=>verifyPrimaryVectorBackup(backup));
+ const file=path.join(backup,"vectors.json"),manifestFile=path.join(backup,"backup-manifest.json"),original=fs.readFileSync(file),originalManifest=fs.readFileSync(manifestFile),bundle=JSON.parse(original);assert.deepEqual(bundle.sources.map(x=>x.binding.sourceId),[primary.id,candidate.id]);assert(!original.includes(f.base));assert(!original.includes(f.chroma.url));assert(bundle.sources.every(x=>x.rows.every(r=>r.path.startsWith(x.binding.slug+"/"))));
+ const omitted=Buffer.from(JSON.stringify({...bundle,sources:bundle.sources.slice(0,1)})+"\n"),manifest=JSON.parse(originalManifest),entry=manifest.files.find(x=>x.name==="vectors.json");entry.sha256=createHash("sha256").update(omitted).digest("hex");entry.size=omitted.length;fs.writeFileSync(file,omitted);fs.writeFileSync(manifestFile,JSON.stringify(manifest));assert.throws(()=>verifyAllVectorBackup(backup),/complete vector source list/);fs.writeFileSync(file,original);fs.writeFileSync(manifestFile,originalManifest);
+ const originalCollections=[...f.collections.values()].map(c=>({id:c.id,rows:JSON.stringify([...c.rows]),meta:JSON.stringify(c.metadata)}));const target=path.join(f.base,"all-restored"),failed=path.join(f.base,"all-partial"),restore=(destination,extra={})=>restorePrimaryVectorWorkspace({backup,destination,allVectors:true,ask:async()=>"RESTORE VECTOR",write:()=>{},...extra});
+ // Candidate filesystem is not used for backed-up vector restoration.
+ const relocated=f.candidate+"-offline";fs.renameSync(f.candidate,relocated);
+ await assert.rejects(restore(failed,{port:await port(),vectorRequest:async(url,init)=>String(url).endsWith("/upsert")&&String(init.body).includes('"path":"candidate/')?new Response("{}",{status:500}):fetch(url,init)}));assert(fs.existsSync(path.join(failed,".workspace.lock")));assert.equal(f.embeds.length,embeds);
+ const result=await restore(target,{port:await port()});assert.equal(result.vectorSources,2);assert.equal(f.embeds.length,embeds);assert.deepEqual(f.deletions,[]);for(const old of originalCollections){const c=[...f.collections.values()].find(x=>x.id===old.id);assert.equal(JSON.stringify([...c.rows]),old.rows);assert.equal(JSON.stringify(c.metadata),old.meta);}
+ const config=JSON.parse(fs.readFileSync(result.configFile)),workspace=JSON.parse(fs.readFileSync(path.join(target,"workspace.json"))),newCols=[...f.collections.values()].filter(c=>c.metadata.namespace===workspace.namespace);assert.deepEqual(newCols.map(c=>c.metadata.sourceSlug).sort(),["candidate","primary"]);assert(newCols.every(c=>c.metadata.embeddedCount===0));
+ const rows=await listSources({configFile:result.configFile});assert.equal(rows.find(r=>r.id===candidate.id).selectedAccess,"deactivated");assert.equal(rows.find(r=>r.id===third.id).selectedAccess,"deactivated");assert.equal(rows.find(r=>r.id===third.id).indexMode,"fts-only");
+ fs.renameSync(relocated,f.candidate);await activateSource({configFile:result.configFile,slug:candidate.slug,...terminal()});await f.start(config);const o=client(config.origin);await o.login();const answer=await body(await search(o,candidate));assert.equal(answer.result.retrievalStatus.vector,"ready");assert(answer.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===candidate.ref));await f.close();
+});
+
+test("candidate vector member permissions use exact semantic or lexical proof and recheck membership after retrieval",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),row=await index(f,mode);await activate(f);await f.start();
+  const o=client(f.config.origin);await o.login();
+  const ADMIN="/local/users/",MEMBER="/local/member/",team=(await body(await o.post("/local/teams/create",{label:"Read team",description:""}))).team;
+  const invite=await body(await o.post(ADMIN+"invite",{handle:"fixture",label:"Fixture member",ttlMinutes:60}));
+  const memberPassword="synthetic isolated member password";let cookie="",csrf="";
+  const post=(route,input={},extra={})=>fetch(f.config.origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:f.config.origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{}),...extra},body:JSON.stringify(input)});
+  const member=(await body(await post(MEMBER+"enroll",{invite:invite.invite,password:memberPassword}))).member,login=await post(MEMBER+"login",{handle:"fixture",password:memberPassword});assert.equal(login.status,200);cookie=login.headers.get("set-cookie").split(";")[0];csrf=(await login.json()).csrf;
+  const membership=(await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:0}))).membership;
+  const listed=await body(await o.post(ADMIN+"source-permissions"));assert.equal(listed.sources[0].indexMode,mode);
+  const scope={teamId:team.id,teamVersion:team.version,...payload(row),version:0};
+  assert.deepEqual((await body(await post(MEMBER+"sources"))).sources,[]);assert.notEqual((await post(ADMIN+"grant-source",scope)).status,200);
+  const grant=(await body(await o.post(ADMIN+"grant-source",scope))).permission;assert.equal(grant.indexMode,mode);
+  const available=(await body(await post(MEMBER+"sources"))).sources;assert.deepEqual(available.map(s=>[s.sourceId,s.ref,s.indexMode]),[[row.id,row.ref,mode]]);assert(!JSON.stringify(available).includes("vectorProof"));
+  const search=()=>post(MEMBER+"search",payload(row,{question:"Cedar"})),read=()=>post(MEMBER+"page",payload(row,{path:"candidate/README.md"})),r=await body(await search());
+  assert.equal(r.result.retrievalStatus.vector,"ready");assert.equal(r.result.vectorMode,mode==="semantic-bge"?"semantic-bge-small-en-v1.5":"lexical-hash (not semantic AI)");assert(r.result.citations.some(c=>c.channels.includes("vector")));assert(r.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===row.ref));assert.match((await body(await read())).result.text,/Cedar/);
+  assert.notEqual((await post(MEMBER+"page",payload(row,{path:"primary/README.md"}))).status,200);assert.notEqual((await post(PREFIX+"search",payload(row,{question:"Cedar"}))).status,200);
+  const candidate=collection(f,"candidate"),old=candidate.metadata.snapshotDigest;candidate.metadata.snapshotDigest="b".repeat(64);const queries=f.queries.length;assert.equal((await search()).status,403);assert.equal((await read()).status,403);assert.equal(f.queries.length,queries);candidate.metadata.snapshotDigest=old;
+  f.setAfterQuery(col=>{if(col===candidate)col.metadata.snapshotDigest="c".repeat(64);});const tamper=await search();assert.equal(tamper.status,403);assert(!JSON.stringify(await tamper.json()).includes("Cedar"));f.setAfterQuery(null);candidate.metadata.snapshotDigest=old;
+  const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{f.setAfterQuery(()=>db.prepare("UPDATE local_team_memberships SET state='revoked',version=version+1 WHERE team_id=? AND member_id=?").run(team.id,member.id));const revoked=await search();assert.equal(revoked.status,403);assert(!JSON.stringify(await revoked.json()).includes("Cedar"));}finally{f.setAfterQuery(null);db.close();}
+  assert.deepEqual((await body(await post(MEMBER+"sources"))).sources,[]);assert.equal((await read()).status,403);
+  await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:membership.version+1}));assert.equal((await search()).status,200);
+  await body(await o.post(ADMIN+"revoke-source",{teamId:team.id,sourceId:row.id,version:grant.version}));assert.equal((await search()).status,403);assert.equal((await read()).status,403);
+  assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);if(mode==="lexical-chroma")assert.equal(f.embeds.length,0);await f.close();
+ }
+});
+
+test("proof-bound primary team permission only, legacy vector denied and candidate isolation",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),candidate=await index(f,mode);await activate(f);await f.start();
+  const o=client(f.config.origin);await o.login();const ADMIN="/local/users/",MEMBER="/local/member/";
+  assert(!(await body(await o.post(ADMIN+"source-permissions"))).sources.some(s=>s.sourceRole==="primary"));
+  const primaryOwner=(await body(await o.post(PREFIX+"chats/available"))).sources.find(s=>s.slug==="primary");
+  const team=(await body(await o.post("/local/teams/create",{label:"Primary readers",description:""}))).team;
+  assert.equal((await o.post(ADMIN+"grant-source",{teamId:team.id,teamVersion:team.version,sourceId:primaryOwner.sourceId,ref:primaryOwner.ref,version:0})).status,409);
+  await f.close();const bound=await verifyPrimaryVector({configFile:f.configFile,...terminal()});await f.start();await o.login();
+  const primary=(await body(await o.post(ADMIN+"source-permissions"))).sources.find(s=>s.sourceRole==="primary");assert.equal(primary.sourceId,bound.id);assert.equal(primary.indexMode,mode);
+  const invite=await body(await o.post(ADMIN+"invite",{handle:"primary-reader",label:"Primary reader",ttlMinutes:60})),password="synthetic independent primary member";let cookie="",csrf="";
+  const post=(route,input={})=>fetch(f.config.origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:f.config.origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(input)});
+  const member=(await body(await post(MEMBER+"enroll",{invite:invite.invite,password}))).member,login=await post(MEMBER+"login",{handle:"primary-reader",password});assert.equal(login.status,200);cookie=login.headers.get("set-cookie").split(";")[0];csrf=(await login.json()).csrf;
+  await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:0}));
+  const grant=(await body(await o.post(ADMIN+"grant-source",{teamId:team.id,teamVersion:team.version,sourceId:primary.sourceId,ref:primary.ref,version:0}))).permission;
+  const scopes=(await body(await post(MEMBER+"sources"))).sources;assert.deepEqual(scopes.map(s=>s.sourceId),[primary.sourceId]);assert.equal(scopes[0].sourceRole,"primary");
+  const search=()=>post(MEMBER+"search",{sourceId:primary.sourceId,ref:primary.ref,question:"Orchid"}),read=()=>post(MEMBER+"page",{sourceId:primary.sourceId,ref:primary.ref,path:"primary/README.md"}),r=await body(await search());assert.equal(r.result.retrievalStatus.vector,"ready");assert(r.result.citations.some(x=>x.channels.includes("vector")));assert(r.result.citations.every(x=>x.path.startsWith("primary/")&&x.ref===primary.ref));assert.match((await body(await read())).result.text,/Orchid/);
+  assert.equal((await post(MEMBER+"search",payload(candidate,{question:"Cedar"}))).status,403);assert.notEqual((await post("/search",{chatId:f.chatId,question:"Orchid"})).status,200);
+  const col=collection(f,"primary"),digest=col.metadata.snapshotDigest;col.metadata.snapshotDigest="b".repeat(64);const before=f.queries.length;assert.equal((await search()).status,403);assert.equal((await read()).status,403);assert.equal(f.queries.length,before);col.metadata.snapshotDigest=digest;
+  f.setAfterQuery(c=>{if(c===col)c.metadata.snapshotDigest="c".repeat(64);});assert.equal((await search()).status,403);f.setAfterQuery(null);col.metadata.snapshotDigest=digest;
+  await body(await o.post(ADMIN+"revoke-source",{teamId:team.id,sourceId:primary.sourceId,version:grant.version}));assert.equal((await read()).status,403);await f.close();
+ }
 });

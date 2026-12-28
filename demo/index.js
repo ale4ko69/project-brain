@@ -21,14 +21,38 @@ const {createHostedPageRenderer}=require("./browser-pages");
 const {createHostedAdmissionRoutes}=require("./admission-http");
 const {createHostedAdminRoutes}=require("./admin-http");
 const slug="ai-agent-fabric";
+const {createHostedCatalog,selection,selectedRoute,BRAIN}=require("./source-catalog");
+const {loadSecondaryRuntime}=require("./secondary-runtime");
 // Hosted entrypoint owns the approved source and its admission policy. Neither
 // can be overridden through generic handler options.
 function createHandler(options){
  if(options?.localWorkspace!=null)throw Error("Hosted handler cannot use a local-only workspace");
  const admission=createHostedAdmissionRoutes({...options,sourceSlug:slug}),admin=createHostedAdminRoutes(options);
- const routeFor=url=>admission.matches(url)?admission:admin.matches(url)?admin:null;
+ const catalog=options.secondary?createHostedCatalog(options):null;
+ const availableRoute={async handle({req,send,json,authenticateRequest}){
+  const identity=await authenticateRequest(req),body=await json(req);if(!body||Object.keys(body).length)return send(400,{error:"Invalid request"});
+  const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role)return send(403,{error:"Source access unavailable"});
+  const sources=await catalog.available(fresh),last=await authenticateRequest(req);if(last.subject!==fresh.subject||last.role!==fresh.role)return send(403,{error:"Source access unavailable"});return send(200,{sources:sources.filter(s=>catalog.permitted(last,s.slug,s.ref))});
+ },recover:()=>false};
+ const routeFor=url=>catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
  const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});
- return createRuntimeHandler({...options,profile:"hosted",sourceSlug:slug,retrievalAdmission:createHostedRetrievalAdmission(),hostedAssetResolver:resolveHostedAsset,hostedPageRenderer:createHostedPageRenderer(options),hostedAdmissionRoutes});
+ const retrievalAdmission=createHostedRetrievalAdmission();
+ if(catalog&&!options.auth)throw Error("Second source requires hosted authenticated identity");
+ const base={...options,profile:"hosted",sourceSlug:slug,retrievalAdmission,hostedAssetResolver:resolveHostedAsset,hostedPageRenderer:createHostedPageRenderer({...options,catalog}),hostedAdmissionRoutes};
+ const primary=createRuntimeHandler({...base,...(catalog?{hostedGate:catalog.gate,hostedSourceGuard:(req,identity)=>!selectedRoute(req.url)||catalog.guarded(req,identity,slug)}:{})});
+ if(!catalog)return (req,res)=>{
+  if(!selectedRoute(req.url)||selection(req)===null)return primary(req,res);
+  res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});return res.end(JSON.stringify({error:"Source access unavailable"}));
+ };
+ const secondChat=options.chat?options.chat.bindPublicProjectBrain(catalog.secondaryRef,catalog.scopedKnowledge):null;
+ const second=createRuntimeHandler({...base,sourceSlug:BRAIN,knowledge:catalog.scopedKnowledge,history:catalog.brainHistory,sourcePolicy:catalog.brainPolicy,chat:secondChat,hostedGate:catalog.gate,hostedSourceGuard:(req,identity)=>catalog.guarded(req,identity,BRAIN)});
+ return (req,res)=>{
+  if(!selectedRoute(req.url))return primary(req,res);
+  const pick=selection(req);
+  if(pick===null||pick&&pick.source===slug)return primary(req,res);
+  if(pick&&pick.source===BRAIN&&pick.ref===catalog.secondaryRef)return second(req,res);
+  res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});return res.end(JSON.stringify({error:"Source access unavailable"}));
+ };
 }
 function config(env){
  env=normalizeConfigEnv(env);
@@ -75,7 +99,13 @@ async function main(){
    fs.writeFileSync(output,JSON.stringify(report,null,2),{mode:0o600,flag:"wx"});console.log(JSON.stringify({status:report.status,role:report.role,artifact:path.basename(output)}));
   }finally{db.close();}return;
  }
- let invitations=null,notifications=null;const providerSettings=createProviderSettings(db,{env,getAdminSubject:()=>invitations?.getAdminSubject()});const chat=createDemoChat({db,knowledge,env,providerSettings});
+ let secondary=null;
+ if(env.DEMO_SECONDARY_SOURCE_ENABLED==="true"){
+  if(env.CHAT_AI_ENABLED==="true"&&env.DEMO_AI_POLICY_ACK!=="public-fabric-and-project-brain-only")console.error("Second public source unavailable; explicit hosted Chat policy required.");
+  else secondary=await loadSecondaryRuntime({env,root:c.actual});
+  if(!secondary)console.error("Second public source unavailable; existing Fabric service remains available.");
+ }
+ let invitations=null,notifications=null;const providerSettings=createProviderSettings(db,{env,getAdminSubject:()=>invitations?.getAdminSubject()});const chat=createDemoChat({db,knowledge,env,providerSettings,enableSecondSource:Boolean(secondary)});
  if(env.AUTH_CENTER_ENABLED==="true"){
   notifications=createNotificationOutbox(db,{env,getAdminSubject:()=>invitations?.getAdminSubject()});
   invitations=createDemoInvitations(db,{onGrant:notifications.enqueueInvitation,defaultDailyLimit:Number(env.DEMO_GUEST_DEFAULT_DAILY_REQUESTS||30),maxDailyLimit:Number(env.DEMO_GUEST_MAX_DAILY_REQUESTS||100)});
@@ -91,7 +121,16 @@ async function main(){
   const historyDb=new DatabaseSync(historyFile);historyDb.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
   history=createDemoHistory(historyDb,{sourceSlug:slug,legacySourceSlug:slug});profiles=createDemoProfiles(historyDb);
  }
- const handler=createHandler({token:env.DEMO_ACCESS_TOKEN,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"});
+ const common={token:env.DEMO_ACCESS_TOKEN,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
+ async function sourceCounts(selected,ref){
+  if(selected===BRAIN)return secondary?.currentProof()?.ref===ref?secondary.counts:null;
+  const cp=knowledge.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
+  const detail=await c.vector.describe(slug,ref).catch(()=>null);
+  return {indexedFiles:db.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:db.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:db.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
+ }
+ let handler;
+ try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts}:{})});}
+ catch(e){if(!secondary)throw e;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");handler=createHandler(common);}
  const server=http.createServer(handler);server.requestTimeout=15000;server.headersTimeout=10000;
  server.listen(c.port,"127.0.0.1",()=>console.log("Project Brain retrieval demo listening on VM loopback port 8080"));
 }

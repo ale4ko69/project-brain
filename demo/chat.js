@@ -5,14 +5,14 @@ const {createChatProvider,estimateInputTokens}=require("../runtime/ai-provider")
 const {createUserCredentialStore}=require("./user-credential-store");const {createProviderSettings}=require("./provider-settings");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
 const {validateRoleAssignments,requireRoleAssignment}=require("../shared/role-assignments");
-const slug="ai-agent-fabric",principal="demo-reviewer",orgRef="secret://demo/chat";
+const defaultSlug="ai-agent-fabric",principal="demo-reviewer",orgRef="secret://demo/chat";
 function demoError(code){return Object.assign(Error(code),{code});}
 // Deployment chooses one exact allowlisted HTTPS endpoint/model. No per-request
 // endpoint override and no fallback or cross-role borrowing.
-function createDemoChat({db,knowledge,env={},request=fetch,clock=()=>new Date(),credentialStore=null,providerSettings=null,operatorPrincipal=null}={}){
+function createDemoChat({db,knowledge,env={},request=fetch,clock=()=>new Date(),credentialStore=null,providerSettings=null,operatorPrincipal=null,enableSecondSource=false}={}){
  env=normalizeConfigEnv(env);
  if(!env.CHAT_AI_ENABLED||env.CHAT_AI_ENABLED==="false")return null;if(operatorPrincipal!==null&&operatorPrincipal!=="demo-benchmark")throw Error("Invalid operator workload attribution");
- if(env.CHAT_AI_ENABLED!=="true"||env.DEMO_AI_POLICY_ACK!=="public-fabric-only")throw Error("Explicit public-source Chat policy required");
+ if(env.CHAT_AI_ENABLED!=="true"||(enableSecondSource?env.DEMO_AI_POLICY_ACK!=="public-fabric-and-project-brain-only":!["public-fabric-only","public-fabric-and-project-brain-only"].includes(env.DEMO_AI_POLICY_ACK)))throw Error("Explicit public-source Chat policy required");
  const budget=providerBudget(env,"CHAT_AI"),daily=budget.perDeployment,mode=env.CHAT_AI_IDENTITY_MODE||"organization-managed",retrievalFallback=env.CHAT_AI_RETRIEVAL_FALLBACK==="true";
  if(!env.CHAT_AI_PROVIDER||!env.CHAT_AI_MODEL||!env.CHAT_AI_ENDPOINT||!["organization-managed","user-managed","choice"].includes(mode))throw Error("Explicit provider configuration and bounded daily limit required");
  const orgEnabled=mode!=="user-managed",userEnabled=mode!=="organization-managed";
@@ -37,7 +37,7 @@ function createDemoChat({db,knowledge,env={},request=fetch,clock=()=>new Date(),
   if(runner.mode!=="user-managed"||!store)throw demoError("AI_UNAVAILABLE");const [prefix,version]=ref.split("/").slice(-2);if(prefix!==runner.userId)throw demoError("AI_UNAVAILABLE");
   return store.resolve({verified:true,clientId:"ai-brain",role:"demo",subject:runner.userId},version);
  }});providerFor(env.CHAT_AI_MODEL);
- async function answer(question,{signal,authorized=()=>false,identity=null,responseDetailLevel="standard",context=[],personalInstructions="",onSection=null,admitRetrieval=()=>true}={}){
+ async function answerBound(question,{signal,authorized=()=>false,identity=null,responseDetailLevel="standard",context=[],personalInstructions="",onSection=null,admitRetrieval=()=>true}={},slug=defaultSlug,sourceKnowledge=knowledge,fixedRef=null){
   if(containsCredential(question))throw demoError("CREDENTIAL_INPUT");
   if(!await authorized())throw demoError("UNAUTHORIZED");
   const userId=identity?.verified===true?identity.subject:(operatorPrincipal||principal),principalLimit=identity?.verified===true?identity.dailyLimit??null:null,principalExempt=verified(identity)&&identity.role==="admin";
@@ -45,14 +45,14 @@ function createDemoChat({db,knowledge,env={},request=fetch,clock=()=>new Date(),
   const chosenModel=models.current("chat");if(!chosenModel.model)throw demoError("AI_UNAVAILABLE");const selected=selection(identity),personal=selected.mode==="user-managed"&&store&&verified(identity)?store.status(identity):null;
   if(selected.mode==="none"||selected.mode==="organization-managed"&&!orgEnabled||selected.mode==="user-managed"&&(!personal?.connected||!verified(identity)))throw demoError("AI_UNAVAILABLE");
   const activeSelection=()=>{const cur=selection(identity),currentModel=models.current("chat");return currentModel.model===chosenModel.model&&currentModel.version===chosenModel.version&&cur.mode===selected.mode&&cur.version===selected.version&&(selected.mode!=="user-managed"||store.usable(identity,personal.version));};
-  const before=knowledge.checkpoint.get(slug);
-  if(before?.state!=="ready"||!activeSelection())throw demoError("SOURCE_UNAVAILABLE");
+  const before=sourceKnowledge.checkpoint.get(slug);
+  if(before?.state!=="ready"||fixedRef!==null&&before.ref!==fixedRef||!activeSelection())throw demoError("SOURCE_UNAVAILABLE");
   const cheap=ledger.remaining("chat",{userId,principalLimit,principalExempt});const quotaUnavailable=cheap.requests<=0||!cheap.tokenBudgetAvailable||!cheap.concurrencyAvailable;
   if(quotaUnavailable&&!retrievalFallback)throw demoError("QUOTA_EXCEEDED");
   if(signal?.aborted)throw demoError("SOURCE_UNAVAILABLE");if(!admitRetrieval())throw demoError("RETRIEVAL_LIMIT");
   const retrievalSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000);
-  const prior=context.at(-1);const anchored=prior&&(/^(?:and|what about|how about|why|how|which|where|what happens|а |почему|как|что|где|какие)/i.test(question)||question.length<80)?(question+" "+prior.question).slice(0,1000):question;const result=await knowledge.search(slug,anchored,{authorized,signal:retrievalSignal});
-  const isCurrent=async()=>{if(!await authorized()||signal?.aborted||!activeSelection())return false;const v=knowledge.checkpoint.get(slug);return v?.state==="ready"&&v.ref===before.ref;};
+  const prior=context.at(-1);const anchored=prior&&(/^(?:and|what about|how about|why|how|which|where|what happens|а |почему|как|что|где|какие)/i.test(question)||question.length<80)?(question+" "+prior.question).slice(0,1000):question;const result=await sourceKnowledge.search(slug,anchored,{authorized,signal:retrievalSignal});
+  const isCurrent=async()=>{if(!await authorized()||signal?.aborted||!activeSelection())return false;const v=sourceKnowledge.checkpoint.get(slug);return v?.state==="ready"&&v.ref===before.ref;};
   if(retrievalSignal.aborted||!await isCurrent()||result.status!=="retrieval-only")throw demoError("SOURCE_UNAVAILABLE");
   if(quotaUnavailable)return {...result,fallbackReason:"quota-exhausted"};
   let evidence=result.citations.slice(0,8).filter(row=>typeof row.path==="string"&&row.path.startsWith(slug+"/")&&typeof row.excerpt==="string").map(row=>({path:row.path,content:row.excerpt,channels:Array.isArray(row.channels)?row.channels:[]}));
@@ -77,6 +77,11 @@ function createDemoChat({db,knowledge,env={},request=fetch,clock=()=>new Date(),
    return {...result,status:"grounded-ai",answer:response.text,citations:result.citations.filter(c=>allowed.has(c.path)),provider:runner.provider,model:runner.model,...(response.relatedQuestions?{relatedQuestions:response.relatedQuestions}:{})};
   }catch(e){if(e?.usage)actualUsage=e.usage;if(retrievalFallback&&await isCurrent())return {...result,fallbackReason:"provider-unavailable"};throw e;}finally{ledger.finalize(reservation,completed?"complete":"failed",actualUsage);}
  }
- return {answer,capability,choose,connect,disconnect};
+ const answer=(question,opts)=>answerBound(question,opts);
+ function bindPublicProjectBrain(ref,scopedKnowledge){
+  if(!enableSecondSource||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref||"")||typeof scopedKnowledge?.search!=="function")throw Error("Explicit second public source Chat policy required");
+  return Object.freeze({answer:(question,opts)=>answerBound(question,opts,"project-brain",scopedKnowledge,ref),capability});
+ }
+ return {answer,capability,choose,connect,disconnect,bindPublicProjectBrain};
 }
 module.exports={createDemoChat};

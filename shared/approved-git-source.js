@@ -31,15 +31,16 @@ async function verifyCheckout({dir,ref,expectedOrigin,sourceRoot}){
 // expectedOrigin is explicit local-repository approval, not a fallback for hosted sources.
 // Registry owns unique stable slugs; this loader never creates or infers one from a basename.
 async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir,ref,expectedOrigin}={},{
- maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true
+ maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true,reviewedRuntime=false
 }={}){
  if(approvedSource!==true||typeof slug!=="string"||!SLUG.test(slug)||typeof ref!=="string"||!SHA.test(ref)||
     typeof sourceRoot!=="string"||!path.isAbsolute(sourceRoot)||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||
     !(expectedOrigin===null||typeof expectedOrigin==="string"&&expectedOrigin.length>0&&expectedOrigin.length<=2048&&!/[\x00-\x1f]/.test(expectedOrigin)))
   throw Error("Explicit approved Git source, root, checkout, slug, origin policy and full ref required");
  if(!Number.isSafeInteger(maxFiles)||maxFiles<1||maxFiles>5000||!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>1024*1024||
-    !Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>64*1024*1024||typeof allowed!=="function")throw Error("Invalid source scan limits");
+    !Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>64*1024*1024||typeof allowed!=="function"||typeof reviewedRuntime!=="boolean")throw Error("Invalid source scan limits");
  if(!allowed())throw Error("Source disabled");
+ const review=reviewedRuntime?require("./reviewed-public-runtime").loadReviewedRuntimePolicy({slug,expectedOrigin,ref}):null,reviewedSeen=new Set();
  const root=fs.realpathSync(sourceRoot),dir=resolveInside(root,checkoutDir,"Approved source directory");
  if(!fs.statSync(dir).isDirectory()||fs.realpathSync(dir)!==dir)throw Error("Approved source directory required");
  const approval={dir,ref,expectedOrigin,sourceRoot:root};await verifyCheckout(approval);
@@ -52,18 +53,20 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
   const tab=entry.indexOf("\t");
   if(tab<0)throw Error("Invalid Git tree entry");
   const [mode,type,oid,size]=entry.slice(0,tab).trim().split(/\s+/),relativePath=entry.slice(tab+1);
-  if(!["100644","100755"].includes(mode)||type!=="blob"||!indexableSourcePath(relativePath)){skipped++;continue;}
+  const reviewed=review?.files.get(relativePath);if(reviewed&&(mode!=="100644"||type!=="blob"||oid!==reviewed.oid||Number(size)!==reviewed.bytes))throw Error("Reviewed public runtime manifest mismatch");
+  if(!["100644","100755"].includes(mode)||type!=="blob"||!indexableSourcePath(relativePath)&&!reviewed){skipped++;continue;}
   if(!SHA.test(oid)||!/^\d+$/.test(size)||!Number.isSafeInteger(Number(size)))throw Error("Invalid Git blob metadata");
   const bytes=Number(size);
-  if(bytes>maxBytes){skipped++;continue;}
+  if(bytes>maxBytes){if(reviewed)throw Error("Reviewed runtime exceeds source scan budget");skipped++;continue;}
   const raw=await git(dir,["cat-file","blob",oid],maxBytes+1);
   if(raw.length!==bytes)throw Error("Git blob length changed");
-  const content=decodeApprovedSourceText(raw);if(content===null){skipped++;continue;}
+  const content=reviewed?require("./reviewed-public-runtime").verifyReviewedRuntimeBlob(reviewed,{mode,type,oid,relativePath,raw}):decodeApprovedSourceText(raw);if(content===null){skipped++;continue;}if(reviewed){if(reviewedSeen.has(relativePath))throw Error("Reviewed public runtime manifest mismatch");reviewedSeen.add(relativePath);}
   if(files.length>=maxFiles||total+Buffer.byteLength(content)>maxTotalBytes)throw Error("Source scan budget exceeded; partial snapshot cannot be published");
   total+=Buffer.byteLength(content);
   files.push({relativePath,content,hash:createHash("sha256").update(raw).digest("hex")});
  }
  if(!files.length)throw Error("No indexable files");
+ if(review){const manifest=require("./local-index-manifest").sourceManifest(slug,files);if(reviewedSeen.size!==review.files.size||files.length!==review.manifest.files||total!==review.manifest.bytes||manifest.digest!==review.manifest.combinedManifest)throw Error("Reviewed public runtime combined manifest mismatch");}
  await verifyCheckout(approval);
  if(!allowed())throw Error("Source disabled");
  return {slug,ref,files,skipped};

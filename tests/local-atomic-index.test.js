@@ -6,7 +6,7 @@ const slug="atomic-project",oldRef="a".repeat(40),newRef="b".repeat(40),thirdRef
 const file=(relativePath,content)=>({relativePath,content,hash:createHash("sha256").update(content).digest("hex")});
 const old=[file("keep.js",'const module=require("./changed"); function orchid(){return module();}'),file("changed.js","module.exports=function oldProcessor(){return 1}"),file("old-name.md","# Unique renamed document"),file("deleted.md","# Removed"),file("unchanged.md","# Unchanged")];
 const next=[old[0],file("changed.js","module.exports=function newProcessor(){return 2}"),file("new-name.md",old[2].content),file("added.md","# Added"),old[4]];
-const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats","local_graph_ts_relation_stats"];
+const tables=["wiki_search","wiki_page_hashes","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_index_files","local_index_manifest","local_knowledge_checkpoint","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats","local_graph_ts_relation_stats","local_graph_js_ast_stats"];
 function snapshot(db){return Object.fromEntries(tables.map(table=>[table,db.prepare("SELECT * FROM "+table).all()]));}
 test("atomic local SQLite publication preserves every prior store on real transaction failure; successful update records manifest and eagerly rebuilds graph",async()=>{
  const db=new DatabaseSync(":memory:");try{
@@ -292,4 +292,27 @@ test("TypeScript declared implements is a bounded same-file syntax relation; uns
   await k.index(slug,moved,newRef);assert.deepEqual(await k.search(slug,"Service Contract Other"),updated);
   const hostedDb=new DatabaseSync(":memory:");try{const hosted=createKnowledge(hostedDb,{vectorDisabled:true});await hosted.index(slug,[core],oldRef);const h=await hosted.search(slug,"Service Contract");assert.equal(h.tsRelationCoverage,undefined);assert.equal(h.symbolRelations,undefined);}finally{hostedDb.close();}
  }finally{db.close();cleanDb.close();}
+});
+
+test("optional real Babel JS/TS AST resolves bounded named calls with exact citations and cache rollback",async t=>{
+ try{require.resolve("../shared/graph-runtime/node_modules/@babel/parser");}catch{t.skip("Explicit optional parser not installed");return;}
+ const original=process.env.PROJECT_BRAIN_JS_AST_ENABLED,db=new DatabaseSync(":memory:"),cleanDb=new DatabaseSync(":memory:");try{
+  delete process.env.PROJECT_BRAIN_JS_AST_ENABLED;
+  const core=file("src/core.ts","import { helper as alias } from './dep';\nfunction localTarget(){return 1;}\nexport function mainCaller(){return alias()+localTarget();}\nfunction shadow(alias:number){return alias();}\nfunction dynamicCaller(){return obj.anything();}");
+  const dep=file("src/dep.ts","export function helper(){return 1;}"),negative=file("src/negative.js","function fake(){return 'helper()';}\nfunction helper(){return 1;}\nfunction shadow(){const helper=()=>2;return helper();}"),files=[core,dep,negative];
+  const legacy=createKnowledge(db,{atomicLocal:true,vectorDisabled:true});await legacy.index(slug,files,oldRef);assert.equal((await legacy.search(slug,"mainCaller helper")).jsAstCoverage,null);
+  process.env.PROJECT_BRAIN_JS_AST_ENABLED="true";
+  const k=createKnowledge(db,{atomicLocal:true,vectorDisabled:true}),clean=createKnowledge(cleanDb,{atomicLocal:true,vectorDisabled:true});
+  assert.equal((await k.search(slug,"mainCaller helper")).jsAstCoverage,null);
+  await k.index(slug,files,oldRef);
+  const result=await k.search(slug,"mainCaller helper localTarget"),calls=result.symbolRelations.filter(e=>e.kind==="js-static-named-call");
+  assert.equal(calls.length,2);assert.deepEqual(calls.map(e=>[e.sourceSymbol,e.targetSymbol]).sort((a,b)=>a[1].localeCompare(b[1])),[["mainCaller","helper"],["mainCaller","localTarget"]]);assert(calls.every(e=>e.ref===oldRef&&result.citations.some(c=>c.path===e.source&&c.ref===oldRef)&&result.citations.some(c=>c.path===e.target&&c.ref===oldRef)));
+  assert.equal(result.jsAstCoverage.resolved,2);assert(result.jsAstCoverage.unresolved>=2);assert(result.jsAstCoverage.dynamic>=1);
+  assert.equal((await k.search(slug,"mainCaller",{authorized:()=>false})).status,"unavailable");
+  const moved=[core,file("moved/dep.ts",dep.content),negative];const before=snapshot(db);
+  db.exec(`CREATE TRIGGER ast_abort BEFORE UPDATE ON local_knowledge_checkpoint WHEN NEW.ref='${newRef}' BEGIN SELECT RAISE(ABORT,'synthetic ast failure'); END`);
+  await assert.rejects(()=>k.index(slug,moved,newRef),/synthetic ast failure/);assert.deepEqual(snapshot(db),before);assert.deepEqual(await k.search(slug,"mainCaller helper localTarget"),result);
+  db.exec("DROP TRIGGER ast_abort");await k.index(slug,moved,newRef);assert.equal(k.indexManifest(slug).graphParse.parsed,0);
+  await clean.index(slug,moved,newRef);const next=await k.search(slug,"mainCaller helper localTarget");assert.deepEqual(next,await clean.search(slug,"mainCaller helper localTarget"));assert.equal(next.symbolRelations.filter(e=>e.kind==="js-static-named-call").length,1);
+ }finally{if(original===undefined)delete process.env.PROJECT_BRAIN_JS_AST_ENABLED;else process.env.PROJECT_BRAIN_JS_AST_ENABLED=original;db.close();cleanDb.close();}
 });
