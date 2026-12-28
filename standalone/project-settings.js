@@ -44,7 +44,7 @@ function createProjectSettings({db,auth,knowledge,source,vectorMode,vectorHealth
   if(req.method==="GET"&&req.url==="/local-assets/settings.js")return send(200,script,"application/javascript");
   if(req.method==="GET"&&req.url==="/local-assets/settings.css")return send(200,css,"text/css");
   if(req.method==="GET"&&req.url==="/settings"){
-   try{const resumed=await security.resumeRequest(req);if(durableOwner(resumed.identity))return send(200,publicInfo.renderShell(html),"text/html");}catch{}
+   try{const resumed=await security.resumeRequest(req);if(durableOwner(resumed.identity))return send(200,publicInfo.renderShell(html,{kind:"local-owner",route:req.url}),"text/html");}catch{}
    res.writeHead(302,{Location:"/","Cache-Control":"no-store"});res.end();return true;
   }
   if(req.method!=="POST"||!["/local/settings/get","/local/settings/save"].includes(req.url))return send(405,{error:"Method not allowed"});
