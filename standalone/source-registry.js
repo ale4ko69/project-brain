@@ -95,7 +95,7 @@ function prepareRuntimePrimaryRegistry({db,config,workspaceIdentity,lockFd}={}){
 // Index readiness is derived from the independently published checkpoint and
 // exact approved manifest, never a second mutable registry state. The
 // registered/disabled lifecycle still confers no serving authority.
-const EVIDENCE_TABLES=["local_index_files","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats","local_graph_ts_relation_stats"];
+const EVIDENCE_TABLES=["local_index_files","demo_graph_nodes","demo_graph_edges","demo_graph_search","demo_graph_search_edges","demo_graph_search_state","local_graph_parse_cache","local_graph_parse_stats","local_graph_symbol_relations","local_graph_symbol_relation_stats","local_graph_ts_relation_stats","local_graph_js_ast_stats"];
 const PATH_TABLES=["wiki_search","wiki_page_hashes"];
 function hasTable(db,name){return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));}
 function hasEvidence(db,slug){return EVIDENCE_TABLES.some(t=>hasTable(db,t)&&db.prepare("SELECT 1 FROM "+t+" WHERE slug=? LIMIT 1").get(slug))||PATH_TABLES.some(t=>hasTable(db,t)&&db.prepare("SELECT 1 FROM "+t+" WHERE path LIKE ? LIMIT 1").get(slug+"/%"));}

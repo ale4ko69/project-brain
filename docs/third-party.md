@@ -55,3 +55,5 @@ The local development manifests define better-sqlite3, dotenv, Express, express-
 - Reconcile the final release manifest with this inventory. Review dependencies and notice obligations when the release changes.
 
 This document does not grant additional rights, guarantees or trademarks; the original terms govern each component.
+
+Optional JS/TS graph parser: [Babel parser](https://babeljs.io/docs/babel-parser/) 7.28.5 (MIT), with exact transitive versions and integrity in [private optional graph-runtime lock](../shared/graph-runtime/package-lock.json). Install with npm ci only on explicit operator opt-in; retain all original MIT dependency license files when redistributing installed packages.
