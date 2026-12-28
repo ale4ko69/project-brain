@@ -232,18 +232,46 @@ if(typeof document!=="undefined")(()=>{
   if(citations.length){const sourceGroup=node("details","preview-citation source-disclosure"),sourceSummary=node("summary",null,"Sources ("+citations.length+")");sourceGroup.append(sourceSummary);sourceGroup.addEventListener("toggle",()=>{sourceGroup.querySelector(".source-disclosure-body")?.remove();if(!sourceGroup.open||!scopeCurrent(scope))return;const content=node("div","source-disclosure-body");if(sources.length)content.append(node("div","preview-meta","Source: "+sources.join(", ")));if(result.retrievalSources)content.append(node("div","preview-meta","FTS: "+(result.retrievalSources.fts||[]).length+(localWorkspace&&result.retrievalStatus?.vector==="unavailable"?" | Vector unavailable":" | Vector: "+(result.retrievalSources.vector||[]).length)+(result.retrievalStatus?.graph==="unavailable"?" | CodeGraph unavailable":" | CodeGraph: "+(result.retrievalSources.graph||[]).length)));for(const citation of citations){const open=node("button","db-btn source-list-link",citation.path+(Array.isArray(citation.channels)&&citation.channels.length?" ["+citation.channels.map(c=>({fts:"FTS",vector:"Vector",graph:"CodeGraph"}[c]||"")).filter(Boolean).join(" · ")+"]":""));open.type="button";open.disabled=typeof citation.ref!=="string";open.addEventListener("click",()=>viewCitation(citation));content.append(open);}if(Array.isArray(result.graph)&&result.graph.length){const group=node("details","preview-citation");group.append(node("summary",null,"Indexed import relationships ("+result.graph.length+")"));for(const item of result.graph)group.append(node("div","preview-meta",String(item.source)+" → "+String(item.target)));content.append(group);}if(localWorkspace){const symbols=renderSymbolRelations(result,citations,node,viewCitation);if(symbols)content.append(symbols);}sourceGroup.append(content);});bubble.append(sourceGroup);}
   turnActions(bubble,raw,chatId,requestId);showSuggestions(result);messages.scrollTop=messages.scrollHeight;
  } 
- el("btnNewChat").addEventListener("click",()=>{if(!messages){location.assign("/");return;}const scope=sourceScope;createNewChat().catch(()=>showScopedError(scope,"Unable to create chat."));});
- const collapseKey="ai-brain.sidebar-collapsed";
- function applyCollapsed(state){el("chatLayout").classList.toggle("is-collapsed",state);el("sidebarToggle").setAttribute("aria-expanded",String(!state));}
- try{applyCollapsed(sessionStorage.getItem(collapseKey)==="true");}catch{applyCollapsed(false);}
- el("sidebarToggle").addEventListener("click",()=>{const state=!el("chatLayout").classList.contains("is-collapsed");applyCollapsed(state);try{sessionStorage.setItem(collapseKey,String(state));}catch{}});
+ el("btnNewChat").addEventListener("click",()=>{if(!messages){location.assign("/");return;}const scope=sourceScope;if(mobileViewport.matches)setDrawer(false);createNewChat().catch(()=>showScopedError(scope,"Unable to create chat."));});
+ const collapseKey="ai-brain.sidebar-collapsed",layout=el("chatLayout"),sidebar=el("dbSidebar"),sidebarToggle=el("sidebarToggle"),mobileSearch=el("mobileChatSearch");let backdrop=el("mobileSidebarBackdrop");
+ const mobileViewport=window.matchMedia?.("(max-width: 760px)")||{matches:false,addEventListener(){}};let desktopCollapsed=false;
+ try{desktopCollapsed=sessionStorage.getItem(collapseKey)==="true";}catch{}
+ function applyCollapsed(state){layout.classList.toggle("is-collapsed",state);sidebarToggle.setAttribute("aria-expanded",String(!state));}
+ function setMobileSearch(open){layout.classList.toggle("mobile-search-open",open);if(mobileSearch){mobileSearch.hidden=!mobileViewport.matches;mobileSearch.setAttribute("aria-expanded",String(open));}if(open)el("chatSearchInput").focus();}
+ function setDrawer(open,{restoreFocus=true}={}){
+  if(!mobileViewport.matches)return;
+  if(!backdrop){backdrop=node("button","mobile-sidebar-backdrop");backdrop.type="button";backdrop.tabIndex=-1;backdrop.setAttribute("aria-label","Close navigation");backdrop.hidden=true;layout.append(backdrop);}
+  layout.classList.toggle("mobile-drawer-open",open);layout.classList.remove("is-collapsed");
+  sidebar.inert=!open;sidebar.setAttribute("aria-hidden",String(!open));layout.querySelector(".chat-main").inert=open;backdrop.hidden=!open;
+  sidebarToggle.setAttribute("aria-expanded",String(open));const label=open?"Close navigation":"Open navigation";sidebarToggle.setAttribute("aria-label",label);sidebarToggle.title=label;
+  (el("sidebarToggleGlyph")||sidebarToggle.querySelector?.("use"))?.setAttribute("href",open?"#i-chevron-left":"#i-layout-dashboard");
+  if(restoreFocus)sidebarToggle.focus();
+ }
+ const desktopInputPlaceholder=input?.placeholder;
+ function syncViewport(){
+  if(input)input.placeholder=mobileViewport.matches?"Ask a question...":desktopInputPlaceholder;
+  if(mobileViewport.matches){setMobileSearch(false);setDrawer(false,{restoreFocus:false});return;}
+  layout.classList.toggle("mobile-drawer-open",false);layout.classList.toggle("mobile-search-open",false);sidebar.inert=false;sidebar.removeAttribute?.("aria-hidden");const main=layout.querySelector?.(".chat-main");if(main)main.inert=false;if(backdrop)backdrop.hidden=true;if(mobileSearch){mobileSearch.hidden=true;mobileSearch.setAttribute("aria-expanded","false");}
+  sidebarToggle.setAttribute("aria-label","Collapse sidebar");sidebarToggle.title="Collapse sidebar";(el("sidebarToggleGlyph")||sidebarToggle.querySelector?.("use"))?.setAttribute("href","#i-chevron-left");applyCollapsed(desktopCollapsed);
+ }
+ syncViewport();mobileViewport.addEventListener("change",()=>{const previous=backdrop;syncViewport();if(backdrop&&backdrop!==previous)backdrop.addEventListener("click",()=>setDrawer(false));});
+ sidebarToggle.addEventListener("click",()=>{if(mobileViewport.matches){setDrawer(!layout.classList.contains("mobile-drawer-open"));return;}desktopCollapsed=!desktopCollapsed;applyCollapsed(desktopCollapsed);try{sessionStorage.setItem(collapseKey,String(desktopCollapsed));}catch{}});
+ backdrop?.addEventListener("click",()=>setDrawer(false));
+ mobileSearch?.addEventListener("click",()=>setMobileSearch(!layout.classList.contains("mobile-search-open")));
+ document.addEventListener?.("keydown",e=>{if(e.key!=="Escape"||e.defaultPrevented||!mobileViewport.matches)return;if(document.querySelector("sl-dialog[open]")||e.composedPath().some(n=>n.tagName==="SL-SELECT"&&n.open))return;if(layout.classList.contains("mobile-drawer-open")){e.preventDefault();setDrawer(false);}else if(layout.classList.contains("mobile-search-open")){setMobileSearch(false);mobileSearch.focus();}});
  el("logoutForm").addEventListener("submit",async e=>{e.preventDefault();try{if(csrf){const response=await fetch("/auth/logout",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",body:"{}",redirect:"error"});if(!response.ok&&response.status!==401)throw Error();}csrf=null;location.replace("/login");}catch{if(messages)append("error","Unable to sign out. Please retry.");else if(el("inviteStatus"))el("inviteStatus").textContent="Unable to sign out. Please retry."; }});
  const gear=el("appHeaderGear"),menu=el("adminMenu");
  if(gear&&menu){
   const setOpen=open=>{menu.classList.toggle("is-open",open);gear.setAttribute("aria-expanded",String(open));};
   gear.addEventListener("click",()=>setOpen(!menu.classList.contains("is-open")));
   document.addEventListener?.("click",event=>{if(!el("adminGearWrap").contains(event.target))setOpen(false);});
-  document.addEventListener?.("keydown",event=>{if(event.key==="Escape"){setOpen(false);gear.focus();}});
+  document.addEventListener?.("keydown",event=>{if(event.key==="Escape"&&menu.classList.contains("is-open")){setOpen(false);gear.focus();}});
+ }
+ const aboutDialog=el("aboutDialog");let aboutReturnFocus=null;
+ if(aboutDialog){
+  const openAbout=async event=>{event.preventDefault();if(menu){menu.classList.remove("is-open");gear.setAttribute("aria-expanded","false");}aboutReturnFocus=event.currentTarget===el("aboutNav")?gear:mobileViewport.matches?sidebarToggle:event.currentTarget;if(mobileViewport.matches)setDrawer(false,{restoreFocus:false});await customElements.whenDefined("sl-dialog");aboutDialog.show();};
+  el("aboutNav")?.addEventListener("click",openAbout);el("deployedVersion")?.querySelector?.('a[href="/about"]')?.addEventListener("click",openAbout);
+  el("closeAboutFooter")?.addEventListener("click",()=>aboutDialog.hide());aboutDialog.addEventListener("sl-after-hide",()=>aboutReturnFocus?.focus());
  }
  const profileDialog=el("profileDialog"),profileSelect=el("profileAnswerMode");
  function updateProfileMode(){
@@ -365,7 +393,7 @@ if(typeof document!=="undefined")(()=>{
    function action(glyph,label,handler){const b=node("button",null);b.type="button";b.title=label;b.setAttribute("aria-label",label);b.append(icon(glyph));b.addEventListener("click",e=>{e.stopPropagation();handler();});actions.append(b);}
    action("i-pin",chat.pinned?"Unpin chat":"Pin chat",async()=>{try{await historyPost("pin",{id:chat.id,pinned:!chat.pinned},scope);await refreshChats(scope);}catch{showScopedError(scope,"Unable to pin chat.");}});
    action("i-pencil","Rename chat",()=>openRename(chat,scope));action("i-trash-2","Delete chat",()=>openDelete(chat,scope));
-   item.append(kind,title,actions);item.addEventListener("click",()=>selectChat(chat.id,scope).catch(()=>showScopedError(scope,"Unable to open chat.")));item.addEventListener("keydown",e=>{if(e.target===item&&(e.key==="Enter"||e.key===" ")){e.preventDefault();selectChat(chat.id,scope).catch(()=>showScopedError(scope,"Unable to open chat."));}});host.append(item);
+   item.append(kind,title,actions);item.addEventListener("click",()=>{if(mobileViewport.matches)setDrawer(false);selectChat(chat.id,scope).catch(()=>showScopedError(scope,"Unable to open chat."));});item.addEventListener("keydown",e=>{if(e.target===item&&(e.key==="Enter"||e.key===" ")){e.preventDefault();if(mobileViewport.matches)setDrawer(false);selectChat(chat.id,scope).catch(()=>showScopedError(scope,"Unable to open chat."));}});host.append(item);
   }
  }
  async function refreshChats(scope=sourceScope){const result=await historyPost("list",{},scope);if(!scopeCurrent(scope))throw staleSource();chats=Array.isArray(result.chats)?result.chats:[];renderChatList();}
@@ -413,7 +441,7 @@ if(typeof document!=="undefined")(()=>{
   if(!chosen){sourcePicker.value="";sourceNote.textContent="Previous source or revision unavailable. Choose an approved source explicitly.";clearConversation();button.disabled=true;return;}
   await switchSource(chosen);
  }
- if(sourcePicker)sourcePicker.addEventListener("sl-change",()=>{const chosen=sourceOptions.find(s=>s.sourceId===sourcePicker.value);if(chosen)void switchSource(chosen);});
+ if(sourcePicker)sourcePicker.addEventListener("sl-change",()=>{const chosen=sourceOptions.find(s=>s.sourceId===sourcePicker.value);if(chosen){if(mobileViewport.matches)setDrawer(false);void switchSource(chosen);}});
  if(collapsedSource)collapsedSource.addEventListener("click",()=>{if(el("chatLayout").classList.contains("is-collapsed"))el("sidebarToggle").click();sourcePicker.focus();});
  window.AIBrainShell.ready.then(async identity=>{
   if(!identity)return;
@@ -436,6 +464,8 @@ if(typeof document!=="undefined")(()=>{
  }
  if(viewer){const close=()=>{viewerGeneration++;if(viewer.open)viewer.hide();};viewer.addEventListener("sl-after-hide",()=>{viewerGeneration++;});el("closeSourceViewerFooter").addEventListener("click",close);}
  const hints=el("quickHintsMenu"),hintButton=el("btnQuickHints");
+ const closeHints=node("button","db-btn quick-hints-close","×");closeHints.type="button";closeHints.setAttribute("aria-label","Close quick hints");hints.prepend(closeHints);closeHints.addEventListener("click",()=>{showHints(false);hintButton.focus();});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&hints.classList.contains("open")){showHints(false);hintButton.focus();}});
  function showHints(open){hints.classList.toggle("open",open);hintButton.setAttribute("aria-expanded",String(open));}
  hintButton.addEventListener("click",()=>showHints(!hints.classList.contains("open")));
  for(const item of hints.querySelectorAll(".quick-hint-item"))item.addEventListener("click",()=>{input.value=item.textContent.trim();showHints(false);input.focus();});

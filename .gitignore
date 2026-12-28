@@ -313,3 +313,5 @@
 
 !/tools/stage-public-project-brain.js
 !/tests/public-project-brain-staging.test.js
+
+!/tests/mobile-page-routes.test.js
