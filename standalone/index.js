@@ -101,6 +101,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const chatGate=createLocalChatGate(),selectedChat=createSelectedChatHttp({db,auth,history,knowledge,ftsKnowledge:selectedFts,workloads,profiles,gate:chatGate});
   const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
   const indexQueue=require("./source-registry").createRuntimeIndexQueue({db,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,lockFd:fd,selectedAuthority,researcher,vectorAdapter,clock:schedulerClock});
+  researcher.bindIndexPriority(indexQueue.initialDue);
   worker=createResearcherWorker({enabled:schedulerEnabled,schedules,indexQueue,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
   const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
   const researchSourceStatus=require("./research-source-status").createResearchSourceStatus({db,auth,source,authority:selectedAuthority,researcher});

@@ -103,7 +103,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
     if(table("local_smtp_settings"))db.exec("DELETE FROM local_smtp_settings");
     if(table("local_research_schedules"))db.exec("UPDATE local_research_schedules SET state='paused',reason='WORKER_INTERRUPTED',version=version+1 WHERE state='active'");
     if(table("local_research_schedule_runs"))db.prepare("UPDATE local_research_schedule_runs SET state='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,finished_at=? WHERE state='running'").run(now);
-    if(table("local_source_index_queue"))db.exec("UPDATE local_source_index_queue SET state='cancelled',reason='RESTORED_APPROVAL_REQUIRED',lease=NULL,next_due=NULL WHERE state IN ('initial_required','initial_running','update_due')");
+    if(table("local_source_index_queue"))db.exec("UPDATE local_source_index_queue SET state='cancelled',reason='RESTORED_APPROVAL_REQUIRED',lease=NULL,next_due=NULL WHERE state IN ('initial_required','initial_running','update_due') OR policy='tracked-branch' AND state='ready'");
     if(table("local_research_jobs"))db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE state IN ('queued','running')").run(now);
     db.exec("COMMIT");
    }catch(e){db.exec("ROLLBACK");throw e;}integrity();
