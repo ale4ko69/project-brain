@@ -181,11 +181,11 @@ test("hosted authenticated chat displays one fixed approved source and authorize
   assert(!html.includes("/private/fixture"));
  };
  const login=await call("/",{session:false});assert(!login.body.includes('id="hostedSourcePicker"'));assert.equal(checks,0);
- for(const r of ["demo","admin"]){role=r;const chat=await call("/");assert.equal(chat.status,200);assertFixed(chat.body);assert(chat.body.includes("Pinned revision: "+revision));}
- revision="b".repeat(64);const refreshed=await call("/preview");assertFixed(refreshed.body);assert(refreshed.body.includes("Pinned revision: "+revision));
- granted=false;const denied=await call("/");assertFixed(denied.body);assert(denied.body.includes("Pinned revision unavailable"));assert(!denied.body.includes(revision));assert.equal(checks,3);
- granted=true;state="building";assert((await call("/")).body.includes("Pinned revision unavailable"));
- state="ready";revision='<script>alert(1)</script>';const invalid=await call("/");assert(invalid.body.includes("Pinned revision unavailable"));assert(!invalid.body.includes(revision));
+ for(const r of ["demo","admin"]){role=r;const chat=await call("/");assert.equal(chat.status,200);assertFixed(chat.body);assert(chat.body.includes("Pinned repository revision: "+revision.slice(0,12)+"…")&&chat.body.includes(revision));}
+ revision="b".repeat(64);const refreshed=await call("/preview");assertFixed(refreshed.body);assert(refreshed.body.includes("Pinned repository revision: "+revision.slice(0,12)+"…")&&refreshed.body.includes(revision));
+ granted=false;const denied=await call("/");assertFixed(denied.body);assert(denied.body.includes("Pinned repository revision unavailable"));assert(!denied.body.includes(revision));assert.equal(checks,3);
+ granted=true;state="building";assert((await call("/")).body.includes("Pinned repository revision unavailable"));
+ state="ready";revision='<script>alert(1)</script>';const invalid=await call("/");assert(invalid.body.includes("Pinned repository revision unavailable"));assert(!invalid.body.includes(revision));
  for(const url of ["/local/sources/chats/available","/local/sources/chat","/local/sources/page"])assert.notEqual((await call(url,{method:"POST"})).status,200);
 });
 
