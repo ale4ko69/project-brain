@@ -4,6 +4,7 @@ const {readLocalOwnerBinding}=require("../shared/local-owner-auth");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
 const {createWorkloadLedger}=require("../shared/workload-ledger");
 const {containsCredential}=require("../runtime/history");
+const {researchWeek}=require("./local-researcher");
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hash=v=>createHash("sha256").update(v).digest("hex"),error=code=>Object.assign(Error(code),{code});
 const inactiveChat={perPrincipal:1,perDeployment:1,maxInputBytes:1,maxConcurrent:1};
@@ -36,6 +37,12 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
  function view(r){return {id:r.id,source:r.slug,ref:r.ref,path:r.path,provider:r.provider,model:r.model,intervalMinutes:r.interval_ms/MINUTE,nextDueAt:r.next_due,remainingOccurrences:r.remaining,version:r.version,state:r.state,reason:r.reason,createdAt:r.created_at};}
  function runView(r){return {id:r.id,scheduleId:r.schedule_id,dueAt:r.due_at,state:r.state,reason:r.reason,jobId:r.job_id,occurrences:r.occurrences,createdAt:r.created_at,finishedAt:r.finished_at};}
  function list(input){const owner=managementOwner(input);return {workerEnabled,schedules:db.prepare("SELECT * FROM local_research_schedules WHERE owner=? AND slug=? ORDER BY created_at DESC,id DESC LIMIT 100").all(owner.subject,slug).map(view),runs:db.prepare("SELECT r.* FROM local_research_schedule_runs r JOIN local_research_schedules s ON s.id=r.schedule_id WHERE s.owner=? AND s.slug=? ORDER BY r.created_at DESC,r.id DESC LIMIT 100").all(owner.subject,slug).map(runView)};}
+ function weekly(input,weekStart){
+  const owner=managementOwner(input),{start,end}=researchWeek(weekStart);
+  const rows=db.prepare("SELECT r.*,s.slug,s.ref,s.path FROM local_research_schedule_runs r JOIN local_research_schedules s ON s.id=r.schedule_id WHERE s.owner=? AND s.slug=? AND r.due_at>=? AND r.due_at<? ORDER BY r.due_at,r.id LIMIT 1001").all(owner.subject,slug,start,end);
+  if(rows.length>1000)throw error("WEEK_LIMIT");
+  return rows.map(r=>({...runView(r),source:r.slug,ref:r.ref,path:r.path}));
+ }
  function approve(input,{approved=false,path,ref:requestedRef,intervalMinutes,maxOccurrences}={}){
   const owner=managementOwner(input);
   if(approved!==true||requestedRef!==ref||!finite(intervalMinutes,60,10080)||!finite(maxOccurrences,1,100)||intervalMinutes*maxOccurrences>90*24*60)throw error("EXPLICIT_APPROVAL_REQUIRED");
@@ -171,6 +178,6 @@ function createLocalResearchSchedule({db,auth,ownerDirectory,knowledge,source,wo
    return ids.length;
   });
  }
- return Object.freeze({list,approve,pause,tick,recoverInterrupted});
+ return Object.freeze({list,weekly,approve,pause,tick,recoverInterrupted});
 }
 module.exports={createLocalResearchSchedule};

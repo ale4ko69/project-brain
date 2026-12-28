@@ -108,3 +108,21 @@ test("durable owner-approved retry creates one new queued attempt; live heartbea
  x.db.prepare("INSERT INTO local_research_schedule_jobs VALUES(?,?,?)").run("occ","sched",first.id);
  assert.throws(()=>service.retry(x.input,{id:first.id,approved:true}));await x.changeRef();assert.throws(()=>service.retry(x.input,{id:first.id,approved:true}));
 });
+
+test("weekly UTC history is owner scoped, half-open, read-only and preserves retry metadata",{skip},async t=>{
+ const x=await fixture(t),start=Date.parse("2026-12-21T00:00:00Z");let time=start-1;
+ const service=createLocalResearcher({...x.options,clock:()=>new Date(time)});
+ const before=service.enqueue(x.input,{path:x.path,ref:x.source.ref,approved:true});
+ time=start;const first=service.enqueue(x.input,{path:x.path,ref:x.source.ref,approved:true});
+ x.db.prepare("UPDATE local_research_jobs SET state='failed',stage='failed',reason='PROVIDER_FAILED' WHERE id=?").run(first.id);
+ time=start+1;const retry=service.retry(x.input,{id:first.id,approved:true});
+ time=start+7*86400000;const after=service.enqueue(x.input,{path:x.path,ref:x.source.ref,approved:true});
+ x.db.prepare("UPDATE local_research_jobs SET owner='foreign-owner' WHERE id=?").run(before.id);
+ x.db.prepare("UPDATE local_research_jobs SET created_at=? WHERE id=?").run(start,before.id);
+ const report=service.weekly(x.input,"2026-12-21");assert.deepEqual(report.map(j=>j.id),[first.id,retry.id]);assert.equal(report[0].retryQueued,retry.id);assert.equal(report[1].retryOf,first.id);
+ assert.equal(service.weekly(x.input,"2026-12-28")[0].id,after.id);
+ assert(!/evidence_hash|lease|foreign-owner|synthetic-research-secret/.test(JSON.stringify(report)));
+ for(const invalid of ["2026-12-22","2026-02-30","not a date","0000-01-01"])assert.throws(()=>service.weekly(x.input,invalid));
+ assert.throws(()=>service.weekly({...x.input,csrf:"A".repeat(43)},"2026-12-21"));
+ x.allow(false);assert.throws(()=>service.weekly(x.input,"2026-12-21"));assert.equal(x.calls.length,0);
+});
