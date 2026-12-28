@@ -66,7 +66,7 @@ function createGroupApiRoutes({db,auth,workspaceIdentity,origin,groupRuntime,tim
  const duplicate=(req,name)=>req.rawHeaders.filter((h,i)=>i%2===0&&h.toLowerCase()===name).length!==1;
  const machineGate=req=>req.socket?.remoteAddress==="127.0.0.1"&&req.socket?.localAddress==="127.0.0.1"&&req.socket?.localPort===port&&req.headers.host===host&&!duplicate(req,"host")&&!duplicate(req,"authorization")&&req.headers.origin===undefined&&req.headers.cookie===undefined&&!Object.keys(req.headers).some(k=>/^(?:forwarded|x-forwarded-.*|x-real-ip)$/i.test(k))&&(req.headers["sec-fetch-site"]===undefined||["none","same-origin"].includes(req.headers["sec-fetch-site"]));
  async function handle(req,res){
-  const machine=["capabilities","search","page"].find(op=>req.url===PREFIX+"/"+op),manage=["list","issue","revoke"].find(op=>req.url===MANAGE+op);if(!machine&&!manage)return false;
+  const machine=["capabilities","search","page"].find(op=>req.url===PREFIX+"/"+op),manage=["list","scope","issue","revoke"].find(op=>req.url===MANAGE+op);if(!machine&&!manage)return false;
   function send(status,result){if(!res.destroyed&&!res.writableEnded){res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Referrer-Policy":"no-referrer"});res.end(JSON.stringify(status===200?{ok:true,result}:{ok:false,error:{code:"unavailable",message:"Group knowledge unavailable or not authorized."}}));}return true;}
   const deny=(status=403)=>send(status);
   if(req.method!=="POST"){req.resume();return deny(405);}
@@ -75,13 +75,14 @@ function createGroupApiRoutes({db,auth,workspaceIdentity,origin,groupRuntime,tim
   const length=req.headers["content-length"];if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>8192)){req.resume();return deny(413);}
   // Revoke stays available during an in-flight query, and the request-local
   // grant fence observes it. Issue and all machine reads share the group gate.
-  const release=machine||manage==="issue"?gate.tryAcquire():()=>{};if(!release){req.resume();return deny(429);}
+  const release=machine||["scope","issue"].includes(manage)?gate.tryAcquire():()=>{};if(!release){req.resume();return deny(429);}
   const deadline=Date.now()+timeoutMs,controller=new AbortController(),signal=controller.signal,abort=()=>controller.abort(),timer=setTimeout(()=>{abort();deny(503);},timeoutMs);req.once("aborted",abort);res.once("close",abort);
   try{
    let body;try{body=await readSelectedBody(req,8192,signal);}catch{return deny(400);}
    if(manage){
     if(manage==="list"){if(!keys(body,""))return deny(400);return send(200,{grants:store.list(input)});}
     if(manage==="revoke"){if(!keys(body,"id")||!matches(body.id,UUID))return deny(400);return send(200,store.revoke(input,body.id));}
+    if(manage==="scope"){if(!keys(body,"groupId,version")||!matches(body.groupId,UUID)||!integer(body.version,1,Number.MAX_SAFE_INTEGER))return deny(400);const scope=resolver.open(input,body.groupId,body.version);await retrieval.verifyScope(scope,signal,deadline);if(signal.aborted||Date.now()>=deadline||!scope.current())return deny(503);return send(200,{scope:scope.scope});}
     if(!keys(body,"groupId,scopeDigest,ttlMinutes,version")||!matches(body.groupId,UUID)||!matches(body.scopeDigest,SHA)||!integer(body.version,1,Number.MAX_SAFE_INTEGER)||!integer(body.ttlMinutes,5,1440))return deny(400);
     const scope=resolver.open(input,body.groupId,body.version);if(scope.scope.scopeDigest!==body.scopeDigest)return deny();
     await retrieval.verifyScope(scope,signal,deadline);if(signal.aborted||Date.now()>=deadline)return deny(503);
