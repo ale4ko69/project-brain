@@ -5,7 +5,7 @@ const adminPrefix="/local/users/",memberPrefix="/local/member/",adminActions=new
 function duplicate(req,name){return req.rawHeaders.filter((h,i)=>i%2===0&&h.toLowerCase()===name).length>1;}
 function cookie(req,name,required=true){const raw=req.headers.cookie;if(typeof raw!=="string"){if(!required)return null;throw Error();}if(raw.length>4096||duplicate(req,"cookie"))throw Error();const values=raw.split(";").map(v=>v.trim()).filter(v=>v.startsWith(name+"="));if(!values.length&&!required)return null;const value=values[0]?.slice(name.length+1);if(values.length!==1||!TOKEN.test(value??""))throw Error();return value;}
 async function body(req){if(req.headers["content-type"]!=="application/json"||req.headers["content-encoding"]!==undefined)throw Error();const chunks=[];let size=0;for await(const part of req){size+=part.length;if(size>2048)throw Error();chunks.push(part);}const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));if(!value||typeof value!=="object"||Array.isArray(value))throw Error();return value;}
-function createMembersHttp({db,auth,ownerSubject,workspaceIdentity,origin,authority,ftsKnowledge}){
+function createMembersHttp({db,auth,ownerSubject,workspaceIdentity,origin,authority,ftsKnowledge,knowledge=ftsKnowledge,vectorAdapter=null}){
  const members=createLocalMembers(db,{auth,ownerSubject,workspaceIdentity,origin}),memberships=require("./team-memberships").createTeamMemberships(db,{ownerSubject,workspaceIdentity});
  const permissions=require("./team-source-permissions").createTeamSourcePermissions(db,{auth,authority,ownerSubject,workspaceIdentity,memberships});
  const publicSource=a=>({sourceId:a.sourceId,slug:a.slug,ref:a.ref,label:a.label,kind:a.kind,branch:a.branch,branchState:a.branchState,indexMode:a.indexMode});
@@ -35,8 +35,9 @@ function createMembersHttp({db,auth,ownerSubject,workspaceIdentity,origin,author
      const access=permit.access;if(!search&&canonicalSourcePath(data.path)!==access.slug)return send(403,{error:"Source unavailable or not authorized"});
      const controller=new AbortController(),stop=()=>controller.abort(),timer=setTimeout(()=>{stop();send(503,{error:"Retrieval timed out"});},15000);req.once("aborted",stop);res.once("close",stop);active++;
      const current=()=>{try{return !controller.signal.aborted&&members.session(raw,csrf,true).id===session.id&&!!permissions.authorize(session.member.id,data.sourceId,data.ref,permit.proof);}catch{return false;}};
-     try{if(!current())throw Error();const value=search?await ftsKnowledge.search(access.slug,data.question.trim(),{authorized:current,signal:controller.signal,vectorProof:null}):ftsKnowledge.readIndexedFile(access.slug,data.path,access.ref);
-      if(!current())throw Error();const result=search?validateSelectedRetrieval(value,access):validateSelectedPage(value,access,data.path);if(!current())throw Error();return send(200,{source:publicSource(access),result});
+     async function checkVector(){if(!current())throw Error();if(access.indexMode==="fts-only")return;if(!access.vectorProof||typeof vectorAdapter?.verifyProof!=="function")throw Error();await vectorAdapter.verifyProof(access.slug,access.ref,access.vectorProof,{signal:controller.signal});if(!current())throw Error();}
+     try{await checkVector();const selected=access.indexMode==="fts-only"?ftsKnowledge:knowledge;const value=search?await selected.search(access.slug,data.question.trim(),{authorized:current,signal:controller.signal,vectorProof:access.vectorProof??null}):selected.readIndexedFile(access.slug,data.path,access.ref);
+      await checkVector();const result=search?validateSelectedRetrieval(value,access):validateSelectedPage(value,access,data.path);if(!current())throw Error();return send(200,{source:publicSource(access),result});
      }catch{return send(403,{error:"Source unavailable or not authorized"});}finally{active--;clearTimeout(timer);req.off("aborted",stop);res.off("close",stop);}
     }
     if(member==="enroll")return send(200,await members.enroll(data));

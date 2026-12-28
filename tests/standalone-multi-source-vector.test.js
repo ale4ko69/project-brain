@@ -253,3 +253,31 @@ test("all-current-vector v3 backup and fresh restore preserve exact multi-source
  const rows=await listSources({configFile:result.configFile});assert.equal(rows.find(r=>r.id===candidate.id).selectedAccess,"deactivated");assert.equal(rows.find(r=>r.id===third.id).selectedAccess,"deactivated");assert.equal(rows.find(r=>r.id===third.id).indexMode,"fts-only");
  fs.renameSync(relocated,f.candidate);await activateSource({configFile:result.configFile,slug:candidate.slug,...terminal()});await f.start(config);const o=client(config.origin);await o.login();const answer=await body(await search(o,candidate));assert.equal(answer.result.retrievalStatus.vector,"ready");assert(answer.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===candidate.ref));await f.close();
 });
+
+test("candidate vector member permissions use exact semantic or lexical proof and recheck membership after retrieval",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),row=await index(f,mode);await activate(f);await f.start();
+  const o=client(f.config.origin);await o.login();
+  const ADMIN="/local/users/",MEMBER="/local/member/",team=(await body(await o.post("/local/teams/create",{label:"Read team",description:""}))).team;
+  const invite=await body(await o.post(ADMIN+"invite",{handle:"fixture",label:"Fixture member",ttlMinutes:60}));
+  const memberPassword="synthetic isolated member password";let cookie="",csrf="";
+  const post=(route,input={},extra={})=>fetch(f.config.origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:f.config.origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{}),...extra},body:JSON.stringify(input)});
+  const member=(await body(await post(MEMBER+"enroll",{invite:invite.invite,password:memberPassword}))).member,login=await post(MEMBER+"login",{handle:"fixture",password:memberPassword});assert.equal(login.status,200);cookie=login.headers.get("set-cookie").split(";")[0];csrf=(await login.json()).csrf;
+  const membership=(await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:0}))).membership;
+  const listed=await body(await o.post(ADMIN+"source-permissions"));assert.equal(listed.sources[0].indexMode,mode);
+  const scope={teamId:team.id,teamVersion:team.version,...payload(row),version:0};
+  assert.deepEqual((await body(await post(MEMBER+"sources"))).sources,[]);assert.notEqual((await post(ADMIN+"grant-source",scope)).status,200);
+  const grant=(await body(await o.post(ADMIN+"grant-source",scope))).permission;assert.equal(grant.indexMode,mode);
+  const available=(await body(await post(MEMBER+"sources"))).sources;assert.deepEqual(available.map(s=>[s.sourceId,s.ref,s.indexMode]),[[row.id,row.ref,mode]]);assert(!JSON.stringify(available).includes("vectorProof"));
+  const search=()=>post(MEMBER+"search",payload(row,{question:"Cedar"})),read=()=>post(MEMBER+"page",payload(row,{path:"candidate/README.md"})),r=await body(await search());
+  assert.equal(r.result.retrievalStatus.vector,"ready");assert.equal(r.result.vectorMode,mode==="semantic-bge"?"semantic-bge-small-en-v1.5":"lexical-hash (not semantic AI)");assert(r.result.citations.some(c=>c.channels.includes("vector")));assert(r.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===row.ref));assert.match((await body(await read())).result.text,/Cedar/);
+  assert.notEqual((await post(MEMBER+"page",payload(row,{path:"primary/README.md"}))).status,200);assert.notEqual((await post(PREFIX+"search",payload(row,{question:"Cedar"}))).status,200);
+  const candidate=collection(f,"candidate"),old=candidate.metadata.snapshotDigest;candidate.metadata.snapshotDigest="b".repeat(64);const queries=f.queries.length;assert.equal((await search()).status,403);assert.equal((await read()).status,403);assert.equal(f.queries.length,queries);candidate.metadata.snapshotDigest=old;
+  f.setAfterQuery(col=>{if(col===candidate)col.metadata.snapshotDigest="c".repeat(64);});const tamper=await search();assert.equal(tamper.status,403);assert(!JSON.stringify(await tamper.json()).includes("Cedar"));f.setAfterQuery(null);candidate.metadata.snapshotDigest=old;
+  const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{f.setAfterQuery(()=>db.prepare("UPDATE local_team_memberships SET state='revoked',version=version+1 WHERE team_id=? AND member_id=?").run(team.id,member.id));const revoked=await search();assert.equal(revoked.status,403);assert(!JSON.stringify(await revoked.json()).includes("Cedar"));}finally{f.setAfterQuery(null);db.close();}
+  assert.deepEqual((await body(await post(MEMBER+"sources"))).sources,[]);assert.equal((await read()).status,403);
+  await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:membership.version+1}));assert.equal((await search()).status,200);
+  await body(await o.post(ADMIN+"revoke-source",{teamId:team.id,sourceId:row.id,version:grant.version}));assert.equal((await search()).status,403);assert.equal((await read()).status,403);
+  assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);if(mode==="lexical-chroma")assert.equal(f.embeds.length,0);await f.close();
+ }
+});
