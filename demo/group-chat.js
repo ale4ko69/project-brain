@@ -1,5 +1,5 @@
 "use strict";
-const {createHash}=require("node:crypto"),{FABRIC,BRAIN}=require("./source-catalog"),{createHostedGroupHistory,validResult}=require("./group-history"),{validateSelectedRetrieval,validateSelectedPage}=require("../standalone/selected-source-http"),{fuseGroup}=require("../standalone/group-retrieval"),{containsCredential}=require("../runtime/history"),{canonicalSourcePath}=require("../shared/source-access-policy");
+const {createHash}=require("node:crypto"),{FABRIC,BRAIN}=require("./source-catalog"),{createHostedGroupHistory,snapshot,validResult}=require("./group-history"),{validateSelectedRetrieval,validateSelectedPage}=require("../standalone/selected-source-http"),{fuseGroup}=require("../standalone/group-retrieval"),{containsCredential}=require("../runtime/history"),{canonicalSourcePath}=require("../shared/source-access-policy");
 const PREFIX="/auth/demo/groups/",GROUP="55dbbac3-219f-4d1b-aacb-a816de652252",BRAIN_ID="05578896-af0d-4bbb-ac88-2142ab0dbe48",FABRIC_ID="ce762f36-7c48-474d-a15e-cac2aa01ec02",LABEL="Project Brain + AI Agent Fabric";
 const REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
 const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===keys,match=(v,r)=>typeof v==="string"&&r.test(v),hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex"),sameIdentity=(a,b)=>a.subject===b.subject&&a.role===b.role&&a.dailyLimit===b.dailyLimit&&a.clientId===b.clientId;
@@ -16,7 +16,7 @@ function createHostedGroupRoutes({catalog,knowledge,historyDb,retrievalAdmission
   const scope={groupId:GROUP,groupVersion:1,mainSourceId:BRAIN_ID,scopeDigest:hash([GROUP,identity.subject,identity.role,identity.dailyLimit,brainVersion,fabricVersion,sources]),sources};
   return Object.freeze(scope);
  }
- function availability(identity){const scope=resolve(identity);return scope?{groupChatEnabled:true,groups:[{id:GROUP,label:LABEL,mainSourceId:BRAIN_ID,sourceIds:[BRAIN_ID,FABRIC_ID],state:"active",version:1}],sources:scope.sources.map(({sourceId,slug,ref,indexMode})=>({sourceId,slug,ref,indexMode,label:slug===BRAIN?"Project Brain":"AI Agent Fabric"}))}:{groupChatEnabled:false,groups:[],sources:[]};}
+ function availability(identity){const scope=resolve(identity);return scope?{groupChatEnabled:true,groupHistoryEnabled:true,snapshotDigest:snapshot(scope),groups:[{id:GROUP,label:LABEL,mainSourceId:BRAIN_ID,sourceIds:[BRAIN_ID,FABRIC_ID],state:"active",version:1}],sources:scope.sources.map(({sourceId,slug,ref,indexMode})=>({sourceId,slug,ref,indexMode,label:slug===BRAIN?"Project Brain":"AI Agent Fabric"}))}:{groupChatEnabled:false,groupHistoryEnabled:true,groups:[],sources:[]};}
  function adapter(source){return source.slug===BRAIN?catalog.scopedKnowledge:knowledge;}
  async function retrieve(scope,question,authorize,signal){
   const results=[];
