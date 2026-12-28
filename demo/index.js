@@ -147,7 +147,7 @@ async function main(){
  async function sourceCounts(selected,ref){
   if(selected===BRAIN)return secondary?.currentProof()?.ref===ref?secondary.counts:null;
   const cp=knowledge.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
-  if(fabricPublication){const p=fabricPublication.currentProof();if(p?.ref!==ref)return null;return {...fabricPublication.counts};}
+  if(fabricPublication){const p=fabricPublication.currentProof();if(p?.ref!==ref)return null;return fabricPublication.currentCounts();}
   const detail=await servingVector.describe(slug,ref).catch(()=>null);
   return {indexedFiles:knowledgeDb.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:knowledgeDb.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:knowledgeDb.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
  }

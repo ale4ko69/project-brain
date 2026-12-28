@@ -44,7 +44,14 @@ async function loadFabricPublication({env,root,sourcePolicy,request=fetch,embedd
    const r=await base.search(slug,q,{...opts,authorized,vectorProof:publication.vectorProof});checked(slug);
    if(r.status!=="retrieval-only"||r.retrievalStatus?.vector!=="ready"||!await authorized())throw fail();return r;
   },readIndexedFile(slug,p,ref){checked(slug,ref);const result=base.readIndexedFile(slug,p,ref);checked(slug,ref);return result;}});
-  return Object.freeze({slug:FABRIC,ref:expected.ref,descriptor,knowledge,db,vector:adapter,counts,currentProof,indexedPaths(){checked(FABRIC);return rows.map(r=>r.path);},async verifyCurrent({signal=null}={}){checked(FABRIC);const verified=await adapter.verifyProof(FABRIC,expected.ref,publication.vectorProof,{signal});checked(FABRIC);if(signal?.aborted||!same(verified,publication.vectorProof))throw fail();return {...counts};},close(){db.close();}});
+  async function verifyCurrent({signal=null}={}){checked(FABRIC);const verified=await adapter.verifyProof(FABRIC,expected.ref,publication.vectorProof,{signal});checked(FABRIC);if(signal?.aborted||!same(verified,publication.vectorProof))throw fail();return {...counts};}
+  // A published count is not current service availability. Verify only the
+  // exact collection identity/metadata and count (four bounded read requests,
+  // no embedding, row scan or writes); concurrent status reads share one check.
+  let statusPending=null;
+  async function currentCounts(){checked(FABRIC);if(!statusPending)statusPending=verifyCurrent({signal:AbortSignal.timeout(3000)}).catch(()=>({...counts,vectorCount:null})).finally(()=>{statusPending=null;});const value=await statusPending;checked(FABRIC);return value;}
+  const readOnlyVector=Object.freeze({mode:adapter.mode,async describe(slug,ref){checked(slug,ref);const c=await currentCounts();return c.vectorCount===null?{status:"unavailable",count:null,ref:null,mode:null}:{status:"ready",count:c.vectorCount,ref,mode:adapter.mode};}});
+  return Object.freeze({slug:FABRIC,ref:expected.ref,descriptor,knowledge,db,vector:readOnlyVector,counts,currentCounts,currentProof,indexedPaths(){checked(FABRIC);return rows.map(r=>r.path);},verifyCurrent,close(){db.close();}});
  }catch{try{db?.close();}catch{}throw fail();}
 }
 // Same-pin adoption preserves the existing history store as-is. Reject mixed
