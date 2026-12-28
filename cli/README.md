@@ -58,3 +58,13 @@ unset PB_INPUT_TOKEN
 ```
 
 Ensure `PROJECT_BRAIN_TOKEN` is not set when using stdin. No owner password, bootstrap key or UI cookie can substitute for the machine credential.
+
+## Explicit group commands
+
+Use a dedicated group bearer via secure stdin or a private process environment. Set PROJECT_BRAIN_ENDPOINT to the exact localhost group endpoint (the standalone port followed by /api/knowledge/v1/group). Pass --allow-insecure-loopback explicitly. Do not pass tokens as arguments.
+
+    node cli/project-brain.mjs group-capabilities --allow-insecure-loopback --token-stdin
+    node cli/project-brain.mjs group-search --group-id UUID --version N --scope-digest SHA256 --query 'Package usage' --allow-insecure-loopback --token-stdin
+    node cli/project-brain.mjs group-page --group-id UUID --version N --scope-digest SHA256 --source-id UUID --revision REF --path SOURCE/README.md --allow-insecure-loopback --token-stdin
+
+Replace placeholders using the exact group capabilities and selected citation. The commands verify the current bearer scope before searching or reading a page; they never use a single-source token or select a default project. Supply the credential through the stated secure stdin mechanism or PROJECT_BRAIN_TOKEN (not both). Group retrieval is read-only, no model call, no remote or Chrome group support.

@@ -127,6 +127,7 @@
 !/api/test/http.test.js
 !/sdk/
 !/sdk/client.mjs
+!/sdk/group-client.mjs
 !/sdk/README.md
 
 !/shared/local-owner-password.js
@@ -237,6 +238,8 @@
 !/tests/neutral-http-handler.test.js
 
 !/mcp/local-stdio.js
+!/mcp/group-stdio.js
+!/tests/standalone-group-clients.test.js
 !/mcp/test/local-stdio.test.js
 
 
