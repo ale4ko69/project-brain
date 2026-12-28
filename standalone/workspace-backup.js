@@ -84,6 +84,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
   try{require("./project-groups").verifyProjectGroups(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private project group metadata failed verification");}
   try{require("./group-dependencies").verifyDependencyEvidence(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private group dependency evidence failed verification");}
   try{require("./group-history").verifyGroupHistory(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private group history failed verification");}
+  try{require("./group-api-grants").verifyGroupGrants(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private group API grants failed verification");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -97,6 +98,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
     require("./team-memberships").revokeMemberships(db,now);
     require("./local-members").revokeRestoredMembers(db,now);
     if(table("local_api_grants"))db.prepare("UPDATE local_api_grants SET revoked_at=COALESCE(revoked_at,?)").run(now);
+    if(table("local_group_api_grants"))db.prepare("UPDATE local_group_api_grants SET revoked_at=COALESCE(revoked_at,?)").run(now);
     if(table("local_workload_settings"))db.exec("UPDATE local_workload_settings SET settings_json='{\"enabled\":false}',version=version+1");
     if(table("local_smtp_settings"))db.exec("DELETE FROM local_smtp_settings");
     if(table("local_research_schedules"))db.exec("UPDATE local_research_schedules SET state='paused',reason='WORKER_INTERRUPTED',version=version+1 WHERE state='active'");
@@ -110,6 +112,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    try{require("./project-groups").verifyProjectGroups(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored project group metadata failed verification");}
    try{require("./group-dependencies").verifyDependencyEvidence(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored group dependency evidence failed verification");}
    try{require("./group-history").verifyGroupHistory(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored group history failed verification");}
+   try{require("./group-api-grants").verifyGroupGrants(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored group API grants failed verification");}
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector,allSources:vectorExport==="all"}}:{})});}catch{throw fail("Restored candidate indexes changed during recovery");}
    try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}

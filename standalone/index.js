@@ -114,9 +114,10 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const dashboard=createLocalDashboard({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),workloads,worker});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,chatGate,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin,candidateAuthority:selectedAuthority,ftsKnowledge:selectedFts,vectorAdapter});
+  const groupApi=require("./group-api-grants").createGroupApiRoutes({db,auth,workspaceIdentity:binding.identity,origin:config.origin,groupRuntime:groupRetrieval});
   const integrations=require("./integrations").createIntegrations({auth,runtimeDir,origin:config.origin});
   server=http.createServer(async(req,res)=>{
-   if(await apiRoutes.machine(req,res))return;
+   if(await groupApi.handle(req,res)||await apiRoutes.machine(req,res))return;
    try{auth.checkRequest(req);}catch{res.writeHead(403,{"Content-Type":"text/plain","Cache-Control":"no-store"});res.end("Local access required");return;}
    if(await apiRoutes.manage(req,res))return;
    if(req.method==="GET"&&["/local-assets/login.js","/local-assets/password-setup.js"].includes(req.url)){
