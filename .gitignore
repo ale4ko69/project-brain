@@ -388,3 +388,5 @@
 
 !/demo/research-source-status.js
 !/tests/hosted-research-source-status.test.js
+
+!/CHANGELOG.md
