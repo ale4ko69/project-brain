@@ -315,6 +315,8 @@
 !/demo/fabric-publication.js
 !/demo/fabric-history.js
 !/demo/fabric-tracking.js
+!/demo/brain-tracking.js
+!/demo/brain-history-archive.js
 !/demo/publication-traffic.js
 !/demo/scanner.js
 !/demo/source-policy.js
