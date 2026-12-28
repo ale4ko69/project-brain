@@ -52,7 +52,7 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
    if(req.url==="/preview"&&!identity)return redirect("/login");
    if(req.url==="/login"&&identity)return redirect("/");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{let html=identity?fs.readFileSync(path.join(assetRoot,"ui/ui-chat.html"),"utf8"):localWorkspace.loginHtml;if(identity)html=setupRequired?localWorkspace.setupHtml:localWorkspace.renderChat(html);return send(200,publicInfo.renderShell(html),"text/html");}
+   try{let html=identity?fs.readFileSync(path.join(assetRoot,"ui/ui-chat.html"),"utf8"):localWorkspace.loginHtml;if(identity)html=setupRequired?localWorkspace.setupHtml:localWorkspace.renderChat(html);return send(200,publicInfo.renderShell(html,identity&&!setupRequired?{kind:identity.role==="admin"&&identity.email===null&&identity.identityProvider==="local-owner"?"local-owner":"local-otp",route:req.url}:null),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url.startsWith("/preview-assets/shoelace/")){
@@ -70,6 +70,7 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
     ["/preview-assets/auth.css",["ui/assets/ui-auth.css","text/css"]],
     ["/preview-assets/components.js",["ui/assets/ui-components.js","application/javascript"]],
     ["/preview-assets/chat.js",["ui/assets/ui-chat.js","application/javascript"]],
+    ["/preview-assets/navigation.js",["ui/assets/ui-navigation.js","application/javascript"]],
     ["/preview-assets/project-brain.svg",["ui/assets/project-brain.svg","image/svg+xml"]],
     ["/preview-assets/project-brain-favicon.svg",["ui/assets/project-brain-favicon.svg","image/svg+xml"]],
     ["/preview-assets/project-brain-favicon.png",["ui/assets/project-brain-favicon.png","image/png"]]

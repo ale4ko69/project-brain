@@ -29,7 +29,7 @@ function createResearcherHttp({auth,researcher,schedules=null,worker=null,knowle
   if(req.url==="/researcher"&&req.method==="GET"){
    try{
     const session=await auth.resume({sessionId:cookie(req,auth.cookieName)});
-    if(auth.status().passwordSetupRequired===false&&session.identity?.email===null&&session.identity.subject===auth.getAdminSubject()&&session.identity.role==="admin")return send(200,publicInfo.renderShell(html),"text/html");
+    if(auth.status().passwordSetupRequired===false&&session.identity?.email===null&&session.identity.subject===auth.getAdminSubject()&&session.identity.role==="admin")return send(200,publicInfo.renderShell(html,{kind:"local-owner",route:req.url}),"text/html");
    }catch{}
    return send(403,"Sign in with the owner password to manage Researcher jobs.","text/plain");
   }
