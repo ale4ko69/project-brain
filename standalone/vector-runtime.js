@@ -12,10 +12,10 @@ function validateLocalVector(vector,origin){
  if(keys==="embeddingUrl,mode,url"&&vector.mode==="semantic-bge"&&loopback(vector.url)&&loopback(vector.embeddingUrl)&&vector.url!==vector.embeddingUrl&&vector.url!==origin+"/"&&vector.embeddingUrl!==origin+"/")return {...vector};
  throw Error("Explicit disabled vector, isolated loopback lexical Chroma, or separate loopback semantic BGE and Chroma services required");
 }
-async function createLocalVector({vector,namespace,request=fetch,embeddingRequest=fetch}={}){
+async function createLocalVector({vector,namespace,request=fetch,embeddingRequest=fetch,signal=null}={}){
  if(vector.mode==="disabled")return {adapter:null,health:async()=>({status:"disabled",mode:"disabled"})};
  const embedding=vector.mode==="semantic-bge"?createBgeEmbedding(vector.embeddingUrl,{request:embeddingRequest,strictArtifact:true}):null;
- if(embedding)await embedding.health();
+ if(embedding)await embedding.health({signal});
  const adapter=createPrivateChroma(vector.url,{request,embedding,namespace});
  async function health(slug,ref){
   const mode=vector.mode,meta=embedding?{model:BGE_MODEL,dimensions:BGE_DIMENSIONS,chunkSize:CHUNK_SIZE,chunkStride:CHUNK_STRIDE}:{};

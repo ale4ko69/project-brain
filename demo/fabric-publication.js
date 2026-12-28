@@ -22,12 +22,12 @@ async function loadFabricPublication({env,root,sourcePolicy,request=fetch,embedd
  if(env.SOURCE_PINNED_REF!==pointer.expected.ref)throw fail();
  return loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVersion:pointer.policyVersion,request,embeddingRequest});
 }
-async function loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVersion,request=fetch,embeddingRequest=fetch}={}){
+async function loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVersion,request=fetch,embeddingRequest=fetch,signal=null,authorizeExternal=()=>true}={}){
  let db;
  try{
   if(env?.DEMO_FABRIC_PUBLICATION_ENABLED!=="true"||env.AUTH_CENTER_ENABLED!=="true"||env.VECTOR_MODE!=="bge"||typeof sourcePolicy?.record!=="function"||!Number.isSafeInteger(policyVersion)||policyVersion<1||!exact(descriptor,"directory,expected,proofSha256")||path.dirname(descriptor.directory)!==root||!/^fabric-publication-[a-f0-9]{32}$/.test(path.basename(descriptor.directory)))throw fail();
   privateStat(root,true);const expected=descriptor.expected;
-  const authorized=()=>{const p=sourcePolicy.record(FABRIC);return p?.state==="active"&&p.version===policyVersion;};
+  const authorized=()=>{const p=sourcePolicy.record(FABRIC);return !signal?.aborted&&authorizeExternal()===true&&p?.state==="active"&&p.version===policyVersion;};
   if(!authorized())throw fail();
   const prior=readFabricPrior(descriptor,expected,{allowSame:true}),file=path.join(descriptor.directory,"knowledge.sqlite");
   if(!prior.current())throw fail();
@@ -35,8 +35,8 @@ async function loadFabricDescriptor({env,root,sourcePolicy,descriptor,policyVers
   const rows=db.prepare("SELECT path,content FROM wiki_search ORDER BY path").all();
   if(!prior.current()||rows.length!==expected.files||!authorized())throw fail();
   const vector=validateLocalVector({mode:"semantic-bge",url:typeof env.CHROMA_INTERNAL_HTTP_URL==="string"?env.CHROMA_INTERNAL_HTTP_URL.replace(/\/?$/,"/"):null,embeddingUrl:typeof env.EMBEDDING_INTERNAL_HTTP_URL==="string"?env.EMBEDDING_INTERNAL_HTTP_URL.replace(/\/?$/,"/"):null},"");
-  const {adapter}=await createLocalVector({vector,namespace:prior.proof.namespace,request,embeddingRequest});
-  const actual=await adapter.verifySnapshot(FABRIC,expected.ref,rows);
+  const {adapter}=await createLocalVector({vector,namespace:prior.proof.namespace,request,embeddingRequest,signal});
+  const actual=await adapter.verifySnapshot(FABRIC,expected.ref,rows,{signal,authorize:()=>authorized()&&prior.current()});
   if(!same(actual,prior.proof.vectorProof)||!prior.current()||!authorized())throw fail();
   const base=createKnowledge(db,{atomicLocal:true,vectorAdapter:adapter});
   const publication=Object.freeze({slug:FABRIC,ref:expected.ref,version:policyVersion,vectorProof:Object.freeze({...actual})});

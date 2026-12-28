@@ -59,7 +59,7 @@ function createTrackingRegistry({db,root,approval,sourcePolicy,clock=()=>Date.no
  return Object.freeze({active,authorized,status,recover,claim,finish,hold,defer,hasWork:()=>{const s=state();return s.state==="running"||s.state==="waiting"&&s.next_due<=clock();},policy:p});
 }
 function createHostedTrackingQueue({registry,root,sourcePolicy,checkoutDir,vector,originSync,getActive,loadCandidate,promote,request,embeddingRequest,stage=stageTrackedFabricCandidate}={}){
- if(!registry||typeof getActive!=="function"||typeof loadCandidate!=="function"||typeof promote!=="function"||typeof stage!=="function")throw fail();
+ if(!registry||typeof originSync?.verifyObserved!=="function"||typeof getActive!=="function"||typeof loadCandidate!=="function"||typeof promote!=="function"||typeof stage!=="function")throw fail();
  async function tick({signal=null}={}){
   if(signal?.aborted)return {status:"stopped"};const unlock=tryPinnedScanLock(root);if(!unlock)return {status:"busy"};
   let claim,candidate,committed=false;
@@ -69,11 +69,11 @@ function createHostedTrackingQueue({registry,root,sourcePolicy,checkoutDir,vecto
    if(!live()||!eq(active.descriptor,claim.descriptor))throw fail();const bounded=signal?AbortSignal.any([signal,AbortSignal.timeout(15*60*1000)]):AbortSignal.timeout(15*60*1000),authorize=()=>!bounded.aborted&&live();
    let result,descriptor;if(claim.pending){({result,descriptor}=claim.pending);}else{const outputDir=path.join(root,"fabric-publication-"+randomBytes(16).toString("hex"));result=await stage({policy:{sourceId:SOURCE_ID,origin:ORIGIN,branch:"main",mode:"approved-ordinary-tracking"},previous:claim.descriptor,checkoutDir,outputDir,vector,originSync,authorize,signal:bounded,request,embeddingRequest});
     if(!authorize())throw fail();if(result.state==="unchanged"){registry.finish(claim,result);return {status:"complete"};}if(result.state!=="staged")throw fail();descriptor={directory:outputDir,expected:result.expected,proofSha256:result.proofSha256};}
-   candidate=await loadCandidate(descriptor);if(!authorize()||!eq(candidate?.descriptor,descriptor)||candidate.currentProof()?.ref!==result.ref)throw fail();
-   const promoted=await promote({candidate,previous:active,signal:bounded,authorize,commit(persist=null){if(committed||!authorize()||candidate.currentProof()?.ref!==result.ref)throw fail();registry.finish(claim,result,descriptor,persist);committed=true;}});
+   if(!authorize()||originSync.verifyObserved({sourceId:SOURCE_ID,ref:result.ref})!==true)throw fail();candidate=await loadCandidate(descriptor,{signal:bounded,authorize});if(!authorize()||!eq(candidate?.descriptor,descriptor)||candidate.currentProof()?.ref!==result.ref)throw fail();
+   const promoted=await promote({candidate,previous:active,signal:bounded,authorize,commit(persist=null){if(committed||!authorize()||candidate.currentProof()?.ref!==result.ref||originSync.verifyObserved({sourceId:SOURCE_ID,ref:result.ref})!==true||!authorize())throw fail();registry.finish(claim,result,descriptor,persist);committed=true;}});
    if(promoted?.deferred===true&&!committed&&authorize()){registry.defer(claim,result,descriptor);return {status:"busy"};}
    if(!committed||getActive()!==candidate)throw fail();candidate=null;return {status:"complete"};
-  }catch{if(committed)throw fail();if(claim)registry.hold(claim.lease,registry.authorized(claim.lease,claim.ref)?"TRACKING_UNAVAILABLE":"POLICY_CHANGED");return {status:"failed"};}
+  }catch{if(committed)throw fail();if(claim)registry.hold(claim.lease,signal?.aborted?"INTERRUPTED_REVIEW_REQUIRED":registry.authorized(claim.lease,claim.ref)?"TRACKING_UNAVAILABLE":"POLICY_CHANGED");return {status:"failed"};}
   finally{if(candidate&&!committed)candidate.close();unlock();}
  }
  return Object.freeze({tick,hasWork:registry.hasWork,status:registry.status});

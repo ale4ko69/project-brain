@@ -71,12 +71,13 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
  }
  // Chroma v2 get is POST with exact known IDs. Verify all requested rows,
  // without depending on response ordering or trusting arbitrary metadata.
- async function readVerifiedChunks(col,slug,ref,chunks,snapshotDigest,state="complete",signal=null,exportRows=null){
+ async function readVerifiedChunks(col,slug,ref,chunks,snapshotDigest,state="complete",signal=null,exportRows=null,authorize=()=>true){
+  const guard=()=>{if(signal?.aborted||authorize()!==true)throw Error("Vector verification approval changed");};guard();
   if(!validCollection(col,slug,ref,chunks.length,snapshotDigest,state)||col.dimension!==localDimensions||await call("GET",location(col)+"/count",undefined,false,signal)!==chunks.length)throw Error("Prior local vector collection contract mismatch");
   const reusable=new Map();
   for(let i=0;i<chunks.length;i+=16){
-   const batch=chunks.slice(i,i+16),expected=new Map(batch.map(p=>[vectorId(p),p]));
-   const result=await call("POST",location(col)+"/get",{ids:[...expected.keys()],include:["embeddings","metadatas"]},false,signal,512*1024);
+   guard();const batch=chunks.slice(i,i+16),expected=new Map(batch.map(p=>[vectorId(p),p]));
+   const result=await call("POST",location(col)+"/get",{ids:[...expected.keys()],include:["embeddings","metadatas"]},false,signal,512*1024);guard();
    if(!Array.isArray(result?.ids)||!Array.isArray(result.embeddings)||!Array.isArray(result.metadatas)||result.ids.length!==batch.length||result.embeddings.length!==batch.length||result.metadatas.length!==batch.length)throw Error("Local vector chunk read invalid");
    for(let j=0;j<result.ids.length;j++){
     const p=expected.get(result.ids[j]),meta=result.metadatas[j],vector=result.embeddings[j];
@@ -88,9 +89,9 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
    }
    if(expected.size)throw Error("Local vector chunk read incomplete");
   }
-  const current=await collection(slug,ref,signal);
+  guard();const current=await collection(slug,ref,signal);
   if(!validCollection(current,slug,ref,chunks.length,snapshotDigest,state)||current.dimension!==localDimensions||current.id!==col.id||await call("GET",location(current)+"/count",undefined,false,signal)!==chunks.length)throw Error("Local vector collection changed during chunk verification");
-  return reusable;
+  guard();return reusable;
  }
  async function replace(slug,ref,pages,{previousRef=null,previousPages=null,previousProof=null,signal=null,authorize=()=>true}={}){
   const guard=()=>{if(signal?.aborted||authorize()!==true)throw Error("Vector stage approval changed");};guard();
@@ -106,7 +107,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
     if(count!==chunks.length)throw incomplete();
     const confirmed=await collection(slug,ref,signal);
     if(!validCollection(confirmed,slug,ref,count,snapshotDigest)||confirmed.id!==old.id)throw Error("Local vector collection changed during verification");
-    if(strictSemantic)await readVerifiedChunks(confirmed,slug,ref,chunks,snapshotDigest,"complete",signal);
+    if(strictSemantic)await readVerifiedChunks(confirmed,slug,ref,chunks,snapshotDigest,"complete",signal,null,authorize);
     guard();return;
    }
    guard();await call("DELETE",prefix+"/"+encodeURIComponent(name(slug)),undefined,false,signal);
@@ -118,7 +119,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
    // Legacy headered or other-artifact collections have different names.
    // Never modify them, never assume they contain body-compatible embeddings.
    if(previousProof!==null&&(!prior||!matchesProof(prior,slug,previousRef,previousProof)))throw Error("Prior vector collection identity differs from approved proof");
-   if(prior){const previous=chunksFor(slug,previousRef,previousPages);priorVectors=await readVerifiedChunks(prior,slug,previousRef,previous.chunks,previous.snapshotDigest,"complete",signal);}
+   if(prior){const previous=chunksFor(slug,previousRef,previousPages);priorVectors=await readVerifiedChunks(prior,slug,previousRef,previous.chunks,previous.snapshotDigest,"complete",signal,null,authorize);}
   }
   const reusedCount=strictSemantic?chunks.filter(p=>priorVectors.has(hash(p.content))).length:0,delta={reusedCount,embeddedCount:chunks.length-reusedCount};
   guard();const col=await call("POST",prefix,{name:name(slug,ref),metadata:strictLocal?contract(slug,ref,chunks.length,snapshotDigest,"building",delta):{ref,mode:embedding?embedding.mode:"lexical-hash-v1"},get_or_create:false},false,signal);
@@ -138,7 +139,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(strictLocal){
    const candidate=await collection(slug,ref,signal);
    if(!validCollection(candidate,slug,ref,count,snapshotDigest,"building")||candidate.id!==col.id||candidate.dimension!==localDimensions)throw Error("Local vector collection contract changed during indexing");
-   if(strictSemantic)await readVerifiedChunks(candidate,slug,ref,chunks,snapshotDigest,"building",signal);
+   if(strictSemantic)await readVerifiedChunks(candidate,slug,ref,chunks,snapshotDigest,"building",signal,null,authorize);
    // Only promote a complete, verified candidate. Never delete or rename any
    // prior revision. If promotion itself fails, leave the candidate for recovery.
    guard();await call("PUT",location(candidate),{new_metadata:contract(slug,ref,count,snapshotDigest,"complete",delta)},false,signal);
@@ -156,20 +157,22 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   if(!strictLocal||!proof||typeof proof!=="object"||Array.isArray(proof)||!validCollection(col,slug,ref,proof.count,proof.snapshotDigest))return false;
   const expected=makeProof(col,slug,ref),keys=Object.keys(expected).sort();return Object.keys(proof).sort().join(",")===keys.join(",")&&keys.every(k=>proof[k]===expected[k]);
  }
- async function verifyProof(slug,ref,proof,{signal=null}={}){
+ async function verifyProof(slug,ref,proof,{signal=null,authorize=()=>true}={}){
+  const guard=()=>{if(signal?.aborted||authorize()!==true)throw Error("Vector proof approval changed");};guard();
   if(!strictLocal||!fullRef(ref))throw Error("Explicit local immutable vector proof required");
   const col=await collection(slug,ref,signal);
   if(!matchesProof(col,slug,ref,proof)||await call("GET",location(col)+"/count",undefined,false,signal)!==proof.count)throw Error("Local vector proof mismatch");
-  const current=await collection(slug,ref,signal);
+  guard();const current=await collection(slug,ref,signal);
   if(!matchesProof(current,slug,ref,proof)||current.id!==col.id||await call("GET",location(current)+"/count",undefined,false,signal)!==proof.count)throw Error("Local vector proof changed");
-  return makeProof(current,slug,ref);
+  guard();return makeProof(current,slug,ref);
  }
- async function verifySnapshot(slug,ref,pages,{signal=null}={}){
+ async function verifySnapshot(slug,ref,pages,{signal=null,authorize=()=>true}={}){
+  if(signal?.aborted||authorize()!==true)throw Error("Vector snapshot approval changed");
   if(!strictLocal||!fullRef(ref))throw Error("Explicit local immutable vector snapshot required");
   const {chunks,snapshotDigest}=chunksFor(slug,ref,pages),col=await collection(slug,ref,signal);
   if(!validCollection(col,slug,ref,chunks.length,snapshotDigest)||col.dimension!==localDimensions)throw Error("Local vector snapshot is incomplete or incompatible");
-  await readVerifiedChunks(col,slug,ref,chunks,snapshotDigest,"complete",signal);
-  return verifyProof(slug,ref,makeProof(col,slug,ref),{signal});
+  await readVerifiedChunks(col,slug,ref,chunks,snapshotDigest,"complete",signal,null,authorize);
+  return verifyProof(slug,ref,makeProof(col,slug,ref),{signal,authorize});
  }
  async function exportSnapshot(slug,ref,pages,proof){
   if(!strictLocal||!fullRef(ref))throw Error("Explicit immutable vector export required");

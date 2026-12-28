@@ -40,10 +40,11 @@ function createBgeEmbedding(base,{request=fetch,strictArtifact=false}={}){
   if(result.model!==model||result.dims!==384||strictArtifact&&(!artifactDigest||result.artifactDigest!==artifactDigest)||!Array.isArray(result.vectors)||result.vectors.length!==texts.length||result.vectors.some(v=>!Array.isArray(v)||v.length!==384||v.some(x=>typeof x!=="number"||!Number.isFinite(x))||Math.abs(Math.hypot(...v)-1)>0.05))throw Error("Invalid BGE vectors/model");
   return result.vectors;
  }
- async function health(){
-  const response=await request(url.origin+"/health",{method:"GET",redirect:"error",signal:AbortSignal.timeout(3000)});
+ async function health({signal=null}={}){
+  if(signal?.aborted)throw Error("Embedding cancelled");
+  const response=await request(url.origin+"/health",{method:"GET",redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(3000)]):AbortSignal.timeout(3000)});
   if(!response.ok)throw Error("Embedding worker unavailable");
-  const result=await response.json();
+  const result=await response.json();if(signal?.aborted)throw Error("Embedding cancelled");
   if(result?.ready!==true||result.model!==model||result.dims!==BGE_DIMENSIONS)throw Error("Invalid BGE worker model or dimensions");
   if(strictArtifact){if(typeof result.artifactDigest!=="string"||! /^[a-f0-9]{64}$/.test(result.artifactDigest)||artifactDigest&&result.artifactDigest!==artifactDigest)throw Error("Invalid or changed BGE artifact identity; update local embedding worker");artifactDigest=result.artifactDigest;}
   return {status:"ready",model,dimensions:BGE_DIMENSIONS};

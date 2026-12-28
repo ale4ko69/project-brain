@@ -187,7 +187,7 @@ async function main(){
   if(!publicGitHubSyncAvailable()||typeof env.SOURCE_CHECKOUT_DIR!=="string"||!path.isAbsolute(env.SOURCE_CHECKOUT_DIR)||fs.realpathSync(env.SOURCE_CHECKOUT_DIR)!==env.SOURCE_CHECKOUT_DIR)throw Error("Tracking requires approved local source anchor");
   const vector={mode:"semantic-bge",url:env.CHROMA_INTERNAL_HTTP_URL.replace(/\/?$/,"/"),embeddingUrl:env.EMBEDDING_INTERNAL_HTTP_URL.replace(/\/?$/,"/")};
   traffic=require("./publication-traffic").createPublicationTraffic(handler);
-  trackingQueue=createHostedTrackingQueue({registry:trackingRegistry,root:c.actual,sourcePolicy,checkoutDir:env.SOURCE_CHECKOUT_DIR,vector,originSync:createApprovedGitHubSync({runtimeDir:c.actual}),getActive:()=>fabricPublication,loadCandidate:descriptor=>loadFabricDescriptor({env,root:c.actual,sourcePolicy,descriptor,policyVersion:trackingApproval.policy.policyVersion}),
+  trackingQueue=createHostedTrackingQueue({registry:trackingRegistry,root:c.actual,sourcePolicy,checkoutDir:env.SOURCE_CHECKOUT_DIR,vector,originSync:createApprovedGitHubSync({runtimeDir:c.actual}),getActive:()=>fabricPublication,loadCandidate:(descriptor,{signal,authorize})=>loadFabricDescriptor({env,root:c.actual,sourcePolicy,descriptor,policyVersion:trackingApproval.policy.policyVersion,signal,authorizeExternal:authorize}),
    async promote({candidate,previous,signal,authorize,commit}){
     const gate=await traffic.pause({signal});if(!gate)return {deferred:true};let committed=false;
     try{if(!authorize()||fabricPublication!==previous)throw Error("Tracking approval changed");const nextHandler=buildHandler(candidate),fixedSwap=fixedWorker.prepareFabricSwap(verifiers(candidate)[0],previous.ref);
