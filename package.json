@@ -29,6 +29,7 @@
     "restore:vectors": "node standalone/workspace-backup.js restore-vectors",
     "sources:list": "node standalone/source-registry.js list",
     "sources:add": "node standalone/source-registry.js add",
+    "sources:add-tracked": "node standalone/source-registry.js add-tracked",
     "sources:index": "node standalone/source-registry.js index",
     "sources:activate": "node standalone/source-registry.js activate",
     "sources:deactivate": "node standalone/source-registry.js deactivate",
