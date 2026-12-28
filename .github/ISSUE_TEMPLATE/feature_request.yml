@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a useful improvement to Project Brain.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea! Tell us the real problem first; we can discuss the best implementation together.
+        Please use synthetic examples and omit private information.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Who would benefit and what is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe how you would expect it to work.
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Where would it be useful?
+      options:
+        - Standalone (main)
+        - Hosted demo (demo)
+        - Shared product feature
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or additional context
+      description: Existing workarounds, illustrative examples and how you would know the improvement works.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked existing issues and have not included sensitive or proprietary material.
+          required: true

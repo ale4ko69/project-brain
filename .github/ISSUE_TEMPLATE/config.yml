@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/ale4ko69/project-brain/tree/main/docs
+    about: Read the current guides before opening a question.
+  - name: Security reporting
+    url: https://github.com/ale4ko69/project-brain/blob/main/SECURITY.md
+    about: Follow the private reporting instructions; do not disclose vulnerabilities publicly.

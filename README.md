@@ -7,7 +7,7 @@
 **Your project's knowledge, connected.**  
 An intelligent assistant that understands software projects through their source code, documentation, and code relationships.
 
-[Try the demo](https://ai.isravip.com/) · [Key capabilities](#key-capabilities) · [How it works](#how-it-works) · [Documentation](#documentation)
+[Try the demo](https://ai.isravip.com/) · [Key capabilities](#key-capabilities) · [How it works](#how-it-works) · [Documentation](#documentation) · [Contribute](#contributing)
 
 ## Run a private local workspace
 
@@ -155,6 +155,10 @@ Detailed component and configuration guides are kept in the [documentation direc
 | [Development restoration specification](docs/development-restoration.md) | Accepted requirements, architecture decisions, and verification criteria |
 | [Configuration](docs/configuration.md) | Environment settings and their purpose |
 | [Third-party notices](docs/third-party.md) | Bundled libraries, runtime components and licenses |
+
+## Contributing
+
+Found a bug, have an idea, or want to improve the guides? Start with the [contribution guide](CONTRIBUTING.md) or choose an [issue form](https://github.com/ale4ko69/project-brain/issues/new/choose). Pull requests are welcome. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md) and use [private security reporting](SECURITY.md) for vulnerabilities. See the [changelog](CHANGELOG.md) for changes and release notes.
 
 ## Author
 
