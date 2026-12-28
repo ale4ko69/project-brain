@@ -80,6 +80,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
   try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private member metadata failed verification");}
   try{require("./team-memberships").verifyMemberships(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team membership failed verification");}
   try{require("./team-source-permissions").verifyPermissions(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team source permission failed verification");}
+  try{require("./project-groups").verifyProjectGroups(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private project group metadata failed verification");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -102,6 +103,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored member metadata failed verification");}
    try{require("./team-memberships").verifyMemberships(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored team membership failed verification");}
    try{require("./team-source-permissions").verifyPermissions(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored team source permission failed verification");}
+   try{require("./project-groups").verifyProjectGroups(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored project group metadata failed verification");}
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector,allSources:vectorExport==="all"}}:{})});}catch{throw fail("Restored candidate indexes changed during recovery");}
    try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}
