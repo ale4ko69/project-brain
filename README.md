@@ -72,7 +72,7 @@ Project Brain searches these channels independently, combines and ranks their re
 
 - **User profile / System Instructions:** Personal profile, work specialization, preferred level of explanation, and private instructions that guide AI answers across all your chats.
 - **AI settings:** Independent Chat and Researcher workload settings, configured provider/model, enable/disable controls, and usage budgets. The current implementation has an OpenAI-compatible model adapter.
-- **Sources and indexing:** Inspect the authorized repository, exact indexed revision, index status, and statistics for full-text, vector, and code-graph knowledge stores. The hosted demo uses a manually prepared, approved snapshot.
+- **Sources and indexing:** Inspect the authorized repository, exact indexed revision, index status, and statistics for full-text, vector, and code-graph knowledge stores. The hosted demo uses independently prepared, approved snapshots.
 - **Access and administration:** Verified identity, role- and source-scoped access, invitation management, request quotas, read-only guest views, and email notifications. Knowledge stores and embedding services stay private; a guest does not receive other users' conversations, private sources, or administrator records.
 - **Researcher:** A separately configured workload for project analysis and knowledge enrichment. It is independent of the interactive Chat workload.
 
@@ -100,7 +100,7 @@ The screenshot below shows a real AI-generated answer to a technical question ab
 
 **[Open the Project Brain live demonstration](https://ai.isravip.com/)**
 
-The hosted demonstration lets you explore [AI Agent Fabric](https://github.com/ale4ko69/ai-agent-fabric), another open-source project I developed, without installing anything. You can explore its architecture and agent responsibilities, ask technical questions, compare the two answer modes, and inspect the sources behind a response.
+The hosted demonstration lets you explore two public open-source repositories without installing anything: [AI Agent Fabric](https://github.com/ale4ko69/ai-agent-fabric), another project I developed, and [Project Brain](https://github.com/ale4ko69/project-brain) itself. After signing in, use the source selector in the sidebar to choose a repository. Each uses an independently verified, approved snapshot; search, citations and chat history are scoped to the selected source and revision. You can compare the two answer modes and inspect the evidence behind each response.
 
 Access is by invitation rather than open registration:
 
@@ -109,20 +109,28 @@ Access is by invitation rather than open registration:
 3. Submit your request. It is sent to the project administrator for review.
 4. If approved, you receive access by email and sign in using a one-time verification code. Demo access is time-limited, with a daily AI request allowance.
 
-Here are some questions to try:
+Here are some questions to try with each selected repository:
+
+**AI Agent Fabric**
 
 - How is AI Agent Fabric organized, and what are the responsibilities of its agents?
-- Why is Socrates the sole durable writer, and what invariant does it protect?
+- Why is Socrates the sole durable writer, and which project files stay local?
 - How does the project recover from a failed or repeated task?
 - How do its tools, commands, memory and harness fit into the agent workflow?
 
-Follow up with questions about the implementing modules, files, relationships, or invariants. Open **Sources** to verify the answer.
+**Project Brain**
+
+- What do SQLite FTS5, Chroma and CodeGraph each contribute before the answer is written?
+- How does Project Brain keep search and citations scoped to an approved source revision?
+- How does incremental indexing work when files change?
+
+Try asking about AI Agent Fabric, switch to Project Brain and ask a question about its retrieval architecture, then switch back. Open **Sources** after each answer to compare the evidence. The selector chooses one source at a time; it does not automatically search across both repositories.
 
 ## Project status and roadmap
 
 Project Brain has a working hosted demonstration with three-way retrieval, AI answers, chat history, source exploration, access management, and independent workload configuration.
 
-The current demo deliberately uses a fixed, approved source revision. The broader self-hosted installation and additional capabilities are being developed. Planned work includes:
+The current demo deliberately uses fixed, approved source revisions for the two public repositories. The broader self-hosted installation and additional capabilities are being developed. Planned work includes:
 
 - Multi-source administration, branch selection and source lifecycle management (the single-source Git and local-folder installers are already tested).
 - Further changed-file indexing optimization and operator rollback, plus repinning for independent vector modes (offline vector-disabled folder repinning, atomic publication and file manifests are tested locally).
