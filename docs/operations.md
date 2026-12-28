@@ -2,6 +2,8 @@
 
 The default `main` branch is a private standalone knowledge workspace. It uses Node.js 24 on supported POSIX systems, SQLite FTS5 and structural CodeGraph search. The separately hosted online demonstration uses the permanent `demo` branch, not a default local runtime or shared production target.
 
+Read the [architecture and operating model](architecture.md) for the component, source lifecycle, project group and deployment diagrams. The branch changelog distinguishes verified source changes from live activation.
+
 ## First launch
 
 From a trusted, clean checkout, run one interactive command in a private terminal:
@@ -30,7 +32,7 @@ The knowledge request has a 15-second retrieval deadline and cancellation is pro
 
 Workload reservations remain charged to request/token bounds even if a provider returns no usage. On supported Linux single-host deployment, owner lease recovery requires verified dead process identity; alive, inaccessible or ambiguous owners are not abandoned. Do not share one private runtime database between machine clones, containers or independent processes.
 
-An explicitly approved source index is published atomically, with previous checkpoints preserved on failure. Use the existing stopped-workspace recovery/repin commands rather than changing private identities or forcibly deleting uncertain locks. Additional sources have exact independent pins and explicit activation. Follow the [local workspace guide](../standalone/README.md) for current supported scope; a stopped vector-disabled workspace can be backed up and restored to a new private directory with verified manifests and copied dispatch authority disabled. Portable vector collection backups and Windows ACL support are not yet established.
+An explicitly approved source index is published atomically, with previous checkpoints preserved on failure. Use the existing stopped-workspace recovery/repin commands rather than changing private identities or forcibly deleting uncertain locks. Additional sources have exact independent pins and explicit activation. Follow the [local workspace guide](../standalone/README.md) for current supported scope; a stopped vector-disabled workspace can be backed up and restored to a new private directory with verified manifests and copied dispatch authority disabled. Verified stopped-workspace vector collection backup/restore is also available for supported proof-bound modes using fresh namespaces and explicit recovery; arbitrary endpoint migrations, automatic installed-workspace upgrades and Windows ACL support are not established.
 
 ## Release staging
 
