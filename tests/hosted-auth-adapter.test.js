@@ -151,7 +151,7 @@ test("admin page shares original chat shell, styles and sidebar collapse",async(
  const chat=read("ui-chat.html"),admin=read("ui-admin.html");
  const aside=s=>s.match(/<aside[\s\S]*?<\/aside>/)[0].replace(' aria-current="page"',"");
  const header=s=>s.match(/<div class="db-topbar chat-header">[\s\S]*?<div class="db-topbar-actions chat-header-actions">[\s\S]*?<\/div>\s*<\/div>/)[0].replace('id="chatHeaderTitle">Invitations','id="chatHeaderTitle">Chat').replace(' aria-current="page"','').replace(' style="visibility:hidden" aria-hidden="true" inert','');
- const chatSidebar=aside(chat);assert(chatSidebar.includes('id="chatAnswerMode"'));assert(chatSidebar.includes('id="collapsedModeButton"'));assert(!chat.slice(chat.indexOf('<main class="chat-main">'),chat.indexOf('</main>')).includes('id="chatAnswerMode"'));const commonChatSidebar=chatSidebar.replace(/<div class="chat-mode-picker sidebar-mode-picker">[\s\S]*?<div class="response-detail-current" hidden>/,'<div class="response-detail-current">');assert.equal(aside(admin),commonChatSidebar);assert.equal(header(admin),header(chat));
+ const chatSidebar=aside(chat);assert(chatSidebar.includes('id="chatAnswerMode"'));assert(chatSidebar.includes('id="collapsedModeButton"'));assert(!chat.slice(chat.indexOf('<main class="chat-main">'),chat.indexOf('</main>')).includes('id="chatAnswerMode"'));const commonChatSidebar=chatSidebar.replace(/<div class="chat-mode-picker sidebar-mode-picker">[\s\S]*?<div class="response-detail-current" hidden>/,'<div class="response-detail-current">');assert.equal(aside(admin),commonChatSidebar);assert.equal(header(admin),header(chat).replace(/<button[^>]*id="mobileChatSearch"[\s\S]*?<\/button>/,"").replace(' id="chatHeaderSearch"',""));
  assert.deepEqual(admin.match(/<link[^>]*>/g).filter(x=>!x.includes("gridjs.css")&&!x.includes("researcher-settings.css")),chat.match(/<link[^>]*>/g));assert(admin.includes("/preview-assets/gridjs.css"));
  assert(admin.includes('id="chatLayout"'));assert(admin.includes('id="sidebarToggle"'));assert(admin.includes('src="/preview-assets/chat.js"'));assert(admin.includes('src="/preview-assets/admin.js"'));assert(!admin.includes('id="chatComposerForm"'));
  const stored=new Map([["ai-brain.sidebar-collapsed","true"]]),events=new Map(),classes=new Set();
@@ -169,7 +169,7 @@ test("original Quick Hints and Help are available with public Fabric prompts; ad
  const fs=require("node:fs"),path=require("node:path");
  const read=n=>fs.readFileSync(path.join(__dirname,n==="ui-chat.html"?"../ui":n==="ui-chat.js"?"../ui/assets":"../demo",n),"utf8");
  const chat=read("ui-chat.html"),admin=read("ui-admin.html"),js=read("ui-chat.js");
- assert(chat.includes('id="btnQuickHints" aria-expanded="false"'));
+ assert(chat.includes('id="btnQuickHints" aria-label="Quick hints" aria-expanded="false"'));
  assert(!chat.includes('id="btnQuickHints" disabled'));
  assert(chat.includes("release pinning"));assert(chat.includes("Socrates"));
  const hint="Show how this project handles a user request as a Mermaid workflow diagram.";

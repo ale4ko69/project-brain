@@ -380,3 +380,5 @@
 !/demo/source-catalog.js
 
 !/demo/secondary-runtime.js
+
+!/tests/mobile-page-routes.test.js
