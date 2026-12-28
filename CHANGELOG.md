@@ -6,6 +6,8 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ### Prepared, not deployed
 
+- Hosted Phase 3c: opt-in approved ordinary public Fabric main tracking in the same shared index worker. Exact descendant candidates use verified unchanged blobs/BGE vectors, durable generation registry and bounded all-request drain before atomic activation; busy candidates defer without rebuild. Current revision-scoped history/group proof and retrieval quota stay isolated. Project Brain remains fixed to reviewed runtime manifest. Default disabled; no production activation.
+
 - Hosted Phase 3b: revision-bound Fabric Chat preserves exact current legacy IDs and exposes own mixed, unknown and previous-revision chats in a separate read-only archive. No stale history enters new Chat context; exact cited-file viewing only where current approved proof exists. Group history remains separate. No automatic source advance.
 
 - Hosted Phase 3a: optional reviewed same-pin immutable Fabric startup using independent read-only source SQLite and strict vector proof. Primary Chat and source status readers keep operational/auth stores unchanged; exact existing history is preserved, incompatible legacy history blocks adoption pending archive support. Default disabled; no tracked update or new revision activation.

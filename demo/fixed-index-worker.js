@@ -80,10 +80,18 @@ function createFixedIndexQueue({db,sources,root,intervalMinutes=60,clock=()=>new
    }catch{const reason=signal?.aborted?"INTERRUPTED_REVIEW_REQUIRED":s.proof()!==proof?"APPROVAL_OR_PUBLICATION_CHANGED":"VERIFICATION_UNAVAILABLE",finished=now();tx(()=>{db.prepare("UPDATE demo_fixed_index_checks SET state=?,finished=?,reason=? WHERE id=? AND state='running'").run(signal?.aborted?"interrupted":"held",finished,reason,id);db.prepare("UPDATE demo_fixed_index_queue SET state='held',lease=NULL,next_due=NULL,last_checked=?,reason=? WHERE slug=? AND lease=?").run(finished,reason,q.slug,id);});return {status:"failed"};}
   }finally{release();}
  }
- return Object.freeze({tick,hasWork,status,weekly,enqueue});
+ function prepareFabricSwap(next,previousRef){
+  const previous=map.get(FABRIC),proof=next?.proof?.();if(previous?.ref!==previousRef||next?.slug!==FABRIC||!match(next.ref,REF)||next.ref===previousRef||!match(proof,SHA)||typeof next.verify!=="function")throw fail();
+  return Object.freeze({persist(){if(!db.isTransaction||map.get(FABRIC)!==previous||next.proof()!==proof||db.prepare("SELECT 1 FROM demo_fixed_index_queue WHERE state='running' LIMIT 1").get())throw fail();
+   if(db.prepare("UPDATE demo_fixed_index_queue SET ref=?,approval=?,state='waiting',next_due=?,last_checked=NULL,last_success=NULL,reason=NULL,lease=NULL,proof_level=NULL,files=NULL,graph_nodes=NULL,graph_edges=NULL,vectors=NULL WHERE slug=? AND ref=? AND state!='running'").run(next.ref,proof,now(),FABRIC,previousRef).changes!==1)throw fail();
+  },apply(){map.set(FABRIC,next);}});
+ }
+ return Object.freeze({tick,hasWork,status,weekly,enqueue,prepareFabricSwap});
 }
 function createHostedFixedWorker(options){
- const queue=createFixedIndexQueue(options),worker=createResearcherWorker({enabled:true,indexQueue:queue,schedules:{tick:async()=>({status:"idle"})},clock:options.clock,pollMs:options.pollMs??30000,...(options.timers||{})});
- return Object.freeze({...queue,start:worker.start,stop:worker.stop,workerStatus:worker.status});
+ const queue=createFixedIndexQueue(options);let tracking=null;
+ const combined={hasWork:()=>queue.hasWork()||Boolean(tracking?.hasWork()),async tick(opts){if(queue.hasWork()){const result=await queue.tick(opts);if(result.status!=="idle")return result;}return tracking?.hasWork()?tracking.tick(opts):{status:"idle"};}};
+ const worker=createResearcherWorker({enabled:true,indexQueue:combined,schedules:{tick:async()=>({status:"idle"})},clock:options.clock,pollMs:options.pollMs??30000,...(options.timers||{})});
+ return Object.freeze({...queue,status(slug,ref){const s=queue.status(slug,ref);return s&&slug===FABRIC&&tracking?{...s,tracking:tracking.status()}:s;},attachTracking(value){if(tracking||typeof value?.hasWork!=="function"||typeof value?.tick!=="function"||typeof value?.status!=="function")throw fail();tracking=value;worker.wake();},start:worker.start,stop:worker.stop,workerStatus:worker.status});
 }
 module.exports={createFixedVerifiers,createFixedIndexQueue,createHostedFixedWorker,tryPinnedScanLock};

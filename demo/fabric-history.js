@@ -3,7 +3,7 @@
 // the same private history DB; classify legacy provenance, never rewrite it.
 const {randomUUID}=require("node:crypto"),{canonicalSourcePath}=require("../shared/source-access-policy"),{safeText,containsCredential,serializeHistoryResult}=require("../runtime/history"),{parseChatImport}=require("../runtime/chat-import");
 const F="ai-agent-fabric",REF=/^[a-f0-9]{40}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const fail=()=>Error("Fabric conversation unavailable"),own=i=>{if(i?.verified!==true||i.clientId!=="ai-brain"||!["admin","demo"].includes(i.role)||!UUID.test(i.subject??""))throw fail();return i.subject;},permit=p=>typeof p==="string"&&p.length<=512&&canonicalSourcePath(p)===F&&!containsCredential(p);
+const fail=()=>Object.assign(Error("Fabric conversation unavailable"),{publicCode:"source-unavailable"}),own=i=>{if(i?.verified!==true||i.clientId!=="ai-brain"||!["admin","demo"].includes(i.role)||!UUID.test(i.subject??""))throw fail();return i.subject;},permit=p=>typeof p==="string"&&p.length<=512&&canonicalSourcePath(p)===F&&!containsCredential(p);
 function archivedProjection(json){
  const unavailable=()=>({status:"unavailable-legacy-result",answer:null,citations:[]});
  if(typeof json!=="string"||Buffer.byteLength(json)>128*1024)return unavailable();

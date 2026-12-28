@@ -56,6 +56,16 @@ function createApprovedGitHubSync({runtimeDir,execute=runBoundedGit}={}){
   return {ref,directory:dir};
  }
  function exact({sourceId,ref,directory}){try{if(!SHA.test(ref??"")||mirror(sourceId)!==directory)return false;verifyBare(directory);return syncGit(directory,["rev-parse","--verify",REF+"^{commit}"])===ref;}catch{return false;}}
- return Object.freeze({observe,exact,refName:REF});
+ // A full verifyBare/ref proof is required before capturing this fence and
+ // after the last staged operation. During the locked source stage only a
+ // fixed set of private path identities and the exact loose ref are checked;
+ // never recursively walk or fork Git for each vector batch.
+ function fence({sourceId,ref,directory}){if(!SHA.test(ref??"")||mirror(sourceId)!==directory)throw fail("REMOTE_STORE_UNAVAILABLE");
+  const rel=["","config","HEAD","refs","refs/project-brain",REF,"packed-refs","shallow","objects","objects/pack","objects/info","info"],stat=f=>{try{const s=fs.lstatSync(f);if(s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)!==0||!s.isDirectory()&&!s.isFile()||s.isFile()&&s.nlink!==1)throw fail("REMOTE_STORE_UNAVAILABLE");return [s.dev,s.ino,s.mode,s.uid,s.nlink,s.size,s.mtimeMs,s.ctimeMs];}catch(e){if(e.code==="ENOENT")return null;throw e;}};
+  const files=rel.map(r=>path.join(directory,r)),captured=files.map(stat),readRef=()=>{const f=path.join(directory,REF),s=stat(f);return s&&s[5]<=128&&fs.readFileSync(f,"utf8").trim()===ref;};if(!readRef())throw fail("REMOTE_STORE_UNAVAILABLE");
+  return ()=>{try{return mirror(sourceId)===directory&&files.every((f,i)=>JSON.stringify(stat(f))===JSON.stringify(captured[i]))&&readRef();}catch{return false;}};
+ }
+ function verifyObserved({sourceId,ref}){try{return exact({sourceId,ref,directory:mirror(sourceId)});}catch{return false;}}
+ return Object.freeze({observe,exact,fence,verifyObserved,refName:REF});
 }
 module.exports={createApprovedGitHubSync,publicGitHubOrigin,publicGitHubSyncAvailable,runBoundedGit};

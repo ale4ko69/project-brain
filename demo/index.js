@@ -30,7 +30,7 @@ function createHandler(options){
  if(options?.localWorkspace!=null)throw Error("Hosted handler cannot use a local-only workspace");
  const admission=createHostedAdmissionRoutes({...options,sourceSlug:slug}),admin=createHostedAdminRoutes(options);
  const catalog=options.secondary?createHostedCatalog(options):null;
- const retrievalAdmission=createHostedRetrievalAdmission();
+ const retrievalAdmission=options.retrievalAdmission??createHostedRetrievalAdmission();
  const groups=options.hostedGroupEnabled===true&&catalog&&options.hostedGroupHistoryDb?require("./group-chat").createHostedGroupRoutes({catalog,knowledge:options.knowledge,historyDb:options.hostedGroupHistoryDb,retrievalAdmission,admitted:options.sourcePolicy.admitted,fabricIndexMode:options.hostedGroupFabricIndexMode}):null;
  const availableRoute={async handle({req,send,json,authenticateRequest}){
   const identity=await authenticateRequest(req),body=await json(req);if(!body||Object.keys(body).length)return send(400,{error:"Invalid request"});
@@ -107,10 +107,13 @@ async function main(){
  const command=process.argv[2],env=normalizeConfigEnv(process.env);
  if(!["index","serve","research","enrich"].includes(command))throw Error("Use index, serve, research or explicit enrichment on the authorized VM");
 
- const immutableMode=env.DEMO_FABRIC_PUBLICATION_ENABLED==="true";if(immutableMode&&command!=="serve")throw Error("Immutable primary is serve-only; use reviewed staged publication workflow");
+ const immutableMode=env.DEMO_FABRIC_PUBLICATION_ENABLED==="true",trackingMode=env.DEMO_FABRIC_TRACKING_ENABLED==="true";if(trackingMode&&!immutableMode)throw Error("Tracking requires immutable primary");if(immutableMode&&command!=="serve")throw Error("Immutable primary is serve-only; use reviewed staged publication workflow");
  const c=config(env),filename=path.join(c.actual,"demo-knowledge.sqlite");
  if(command!=="index"&&!fs.existsSync(filename))throw Error("Demo index not created");
  const db=new DatabaseSync(filename);db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
+ const persistedTracking=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='demo_fabric_tracking'").get()?db.prepare("SELECT active_ref FROM demo_fabric_tracking WHERE singleton=1").get():null;
+ const registryMode=trackingMode||Boolean(persistedTracking&&persistedTracking.active_ref!==env.SOURCE_PINNED_REF);
+ if(registryMode&&!immutableMode)throw Error("A tracked generation requires explicit immutable registry recovery; no legacy fallback");
  let knowledge=createKnowledge(db,{vectorAdapter:c.vector}),knowledgeDb=db,servingVector=c.vector,fabricPublication=null;
  const sourceActive=()=>!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='demo_source_acl'").get()||db.prepare("SELECT state FROM demo_source_acl WHERE slug=?").get(slug)?.state==="active";
  if(command==="index"){try{console.log(JSON.stringify(await runIndex(env,c,knowledge,sourceActive)));}finally{db.close();}return;}
@@ -137,36 +140,62 @@ async function main(){
  }
  const auth=createAuthAdapter({env,lookupInvitation:invitations?.lookupInvitation,bindIdentity:invitations?.bindIdentity,getAdminSubject:invitations?.getAdminSubject,diagnostic:event=>console.log(JSON.stringify(event))});
  const sourcePolicy=auth?createSourcePolicy(db,{getAdminSubject:invitations.getAdminSubject,servingCheckpoint:()=>knowledge.checkpoint.get(slug)}):null;
+ let trackingApproval=null,trackingRegistry=null,trackingQueue=null;
  if(immutableMode){
-  // First adoption only: same exact legacy pin, independently staged proof,
-  // no cross-revision history migration, no in-place scanner writes.
-  if(!sourcePolicy||!secondary||knowledge.checkpoint.get(slug)?.state!=="ready"||knowledge.checkpoint.get(slug)?.ref!==env.SOURCE_PINNED_REF)throw Error("Immutable same-pin adoption requires existing approved sources");
-  fabricPublication=await require("./fabric-publication").loadFabricPublication({env,root:c.actual,sourcePolicy});
+  // Retained legacy checkpoint anchors the operator-approved base. Tracked
+  // successors are read only from the durable private generation registry.
+  if(!sourcePolicy||!secondary||knowledge.checkpoint.get(slug)?.state!=="ready"||knowledge.checkpoint.get(slug)?.ref!==env.SOURCE_PINNED_REF)throw Error("Immutable adoption requires existing approved base sources");
+  const loader=require("./fabric-publication");
+  if(registryMode){const tracking=require("./fabric-tracking");trackingApproval=tracking.readTrackingPolicy({env:{...env,DEMO_FABRIC_TRACKING_ENABLED:"true"},root:c.actual});trackingRegistry=tracking.createTrackingRegistry({db,root:c.actual,approval:trackingApproval,sourcePolicy});fabricPublication=await loader.loadFabricDescriptor({env,root:c.actual,sourcePolicy,descriptor:trackingRegistry.active(),policyVersion:trackingApproval.policy.policyVersion});}
+  else fabricPublication=await loader.loadFabricPublication({env,root:c.actual,sourcePolicy});
   if(!fabricPublication)throw Error("Immutable publication required");
   knowledge=fabricPublication.knowledge;knowledgeDb=fabricPublication.db;servingVector=fabricPublication.vector;
  }
- const chat=createDemoChat({db,knowledge,env,providerSettings,enableSecondSource:Boolean(secondary)});
- let fixedWorker=null;if(env.DEMO_RESEARCH_INDEX_WORKER_ENABLED==="true"&&sourcePolicy&&secondary){try{const minutes=env.DEMO_RESEARCH_INDEX_VERIFY_INTERVAL_MINUTES??"60";if(!/^\d{2,5}$/.test(minutes))throw Error();fixedWorker=createHostedFixedWorker({db,root:c.actual,intervalMinutes:Number(minutes),sources:createFixedVerifiers({db,knowledgeDb,knowledge,vector:servingVector,sourcePolicy,fabricRef:env.SOURCE_PINNED_REF,secondary,fabricPublication})});}catch{console.error("Fixed-pin scheduler unavailable; no work started.");}}const scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR)&&(!immutableMode||Boolean(fixedWorker)),ref:env.SOURCE_PINNED_REF,fixedWorker,run:immutableMode?async()=>{throw Error("Immutable primary cannot be indexed in place");}:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;const adminApi=auth?createAdminObservability({db,knowledgeDb,knowledge,vector:servingVector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size,...(fabricPublication?{readKnowledgeDbBytes:()=>fs.statSync(path.join(fabricPublication.descriptor.directory,"knowledge.sqlite")).size}:{})}):null;
- const guestObservability=auth?createDemoObservability({db,knowledgeDb,knowledge,sourcePolicy,vector:servingVector,fixedWorker}):null;let history=null,profiles=null,historyDb=null,fabricArchive=null;
+ const currentRef=()=>fabricPublication?.ref??env.SOURCE_PINNED_REF;
+ const verifiers=publication=>createFixedVerifiers({db,knowledgeDb:publication?.db??knowledgeDb,knowledge:publication?.knowledge??knowledge,vector:publication?.vector??servingVector,sourcePolicy,fabricRef:publication?.ref??currentRef(),secondary,fabricPublication:publication});
+ let fixedWorker=null;if(env.DEMO_RESEARCH_INDEX_WORKER_ENABLED==="true"&&sourcePolicy&&secondary){try{const minutes=env.DEMO_RESEARCH_INDEX_VERIFY_INTERVAL_MINUTES??"60";if(!/^\d{2,5}$/.test(minutes))throw Error();fixedWorker=createHostedFixedWorker({db,root:c.actual,intervalMinutes:Number(minutes),sources:verifiers(fabricPublication)});}catch{console.error("Fixed-pin scheduler unavailable; no work started.");}}
+ if(trackingMode&&!fixedWorker)throw Error("Tracking requires the existing shared Researcher worker");
+ let scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR)&&(!immutableMode||Boolean(fixedWorker)),ref:currentRef(),currentRef,fixedWorker,run:immutableMode?async()=>{throw Error("Immutable primary cannot be indexed in place");}:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;
+ let historyBase=null,profiles=null,historyDb=null;
  if(auth){
   const historyFile=path.join(c.actual,"demo-chat.sqlite");
   if(!fs.existsSync(historyFile)){const fd=fs.openSync(historyFile,"wx",0o600);fs.closeSync(fd);}
   const info=fs.lstatSync(historyFile);if(!info.isFile()||info.isSymbolicLink())throw Error("Dedicated private chat database required");
   if(process.platform!=="win32"&&(info.mode&0o077)!==0)throw Error("Chat database permissions must be owner-only");
   historyDb=new DatabaseSync(historyFile);historyDb.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
-  history=createDemoHistory(historyDb,{sourceSlug:slug,legacySourceSlug:slug});if(immutableMode){const scoped=require("./fabric-history").createFabricHistory({db:historyDb,base:history,ref:fabricPublication.ref,indexedPaths:fabricPublication.indexedPaths(),readPage:knowledge.readIndexedFile});history=scoped.history;fabricArchive=scoped.archive;}profiles=createDemoProfiles(historyDb);
+  historyBase=createDemoHistory(historyDb,{sourceSlug:slug,legacySourceSlug:slug});profiles=createDemoProfiles(historyDb);
  }
- const common={...(env.DEMO_PROJECT_GROUP_ENABLED==="true"&&secondary&&historyDb?{hostedGroupEnabled:true,hostedGroupHistoryDb:historyDb,hostedGroupFabricIndexMode:env.VECTOR_MODE==="bge"?"semantic-bge":"lexical-chroma"}:{}),token:env.DEMO_ACCESS_TOKEN,fixedIndexWorker:fixedWorker,fabricArchive,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
- async function sourceCounts(selected,ref){
-  if(selected===BRAIN)return secondary?.currentProof()?.ref===ref?secondary.counts:null;
-  const cp=knowledge.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
-  if(fabricPublication){const p=fabricPublication.currentProof();if(p?.ref!==ref)return null;return fabricPublication.currentCounts();}
-  const detail=await servingVector.describe(slug,ref).catch(()=>null);
-  return {indexedFiles:knowledgeDb.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:knowledgeDb.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:knowledgeDb.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
+ const sharedRetrievalAdmission=createHostedRetrievalAdmission();
+ function buildHandler(publication){
+  const k=publication?.knowledge??knowledge,kdb=publication?.db??knowledgeDb,vec=publication?.vector??servingVector,other=secondary,worker=fixedWorker,scan=scanner;
+  const chat=createDemoChat({db,knowledge:k,env,providerSettings,enableSecondSource:Boolean(other)});
+  const adminApi=auth?createAdminObservability({db,knowledgeDb:kdb,knowledge:k,vector:vec,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner:scan,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size,...(publication?{readKnowledgeDbBytes:()=>fs.statSync(path.join(publication.descriptor.directory,"knowledge.sqlite")).size}:{})}):null;
+  const guestObservability=auth?createDemoObservability({db,knowledgeDb:kdb,knowledge:k,sourcePolicy,vector:vec,fixedWorker:worker}):null;
+  let history=historyBase,fabricArchive=null;if(publication){const scoped=require("./fabric-history").createFabricHistory({db:historyDb,base:historyBase,ref:publication.ref,indexedPaths:publication.indexedPaths(),readPage:k.readIndexedFile});history=scoped.history;fabricArchive=scoped.archive;}
+  async function sourceCounts(selected,ref){if(selected===BRAIN)return other?.currentProof()?.ref===ref?other.counts:null;const cp=k.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
+   if(publication)return publication.currentProof()?.ref===ref?publication.currentCounts():null;
+   const detail=await vec.describe(slug,ref).catch(()=>null);return {indexedFiles:kdb.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:kdb.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:kdb.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
+  }
+  return createHandler({...(env.DEMO_PROJECT_GROUP_ENABLED==="true"&&other&&historyDb?{hostedGroupEnabled:true,hostedGroupHistoryDb:historyDb,hostedGroupFabricIndexMode:env.VECTOR_MODE==="bge"?"semantic-bge":"lexical-chroma"}:{}),token:env.DEMO_ACCESS_TOKEN,retrievalAdmission:sharedRetrievalAdmission,fixedIndexWorker:worker,fabricArchive,knowledge:k,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner:scan,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true",...(other?{secondary:other,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledgeDb:kdb,knowledge:k,secondary:other,sourceCounts,fixedWorker:worker,manualVerificationEnabled:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR)&&(!immutableMode||Boolean(worker))})}:{})});
  }
  let handler;
- try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledgeDb,knowledge,secondary,sourceCounts,fixedWorker,manualVerificationEnabled:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR)&&(!immutableMode||Boolean(fixedWorker))})}:{})});}
- catch(e){if(immutableMode||!secondary)throw e;await fixedWorker?.stop();fixedWorker=null;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");const fallbackScanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;handler=createHandler({...common,hostedGroupEnabled:false,fixedIndexWorker:null,scanner:fallbackScanner,adminApi:auth?createAdminObservability({db,knowledgeDb,knowledge,vector:servingVector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner:fallbackScanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size,...(fabricPublication?{readKnowledgeDbBytes:()=>fs.statSync(path.join(fabricPublication.descriptor.directory,"knowledge.sqlite")).size}:{})}):null,guestObservability:auth?createDemoObservability({db,knowledgeDb,knowledge,sourcePolicy,vector:servingVector}):null});}
+ try{handler=buildHandler(fabricPublication);}
+ catch(e){if(immutableMode||!secondary)throw e;await fixedWorker?.stop();fixedWorker=null;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;handler=buildHandler(null);}
+ let traffic=null;
+ if(trackingMode){
+  const {createHostedTrackingQueue}=require("./fabric-tracking"),{loadFabricDescriptor}=require("./fabric-publication"),{createApprovedGitHubSync,publicGitHubSyncAvailable}=require("../standalone/approved-github-sync");
+  if(!publicGitHubSyncAvailable()||typeof env.SOURCE_CHECKOUT_DIR!=="string"||!path.isAbsolute(env.SOURCE_CHECKOUT_DIR)||fs.realpathSync(env.SOURCE_CHECKOUT_DIR)!==env.SOURCE_CHECKOUT_DIR)throw Error("Tracking requires approved local source anchor");
+  const vector={mode:"semantic-bge",url:env.CHROMA_INTERNAL_HTTP_URL.replace(/\/?$/,"/"),embeddingUrl:env.EMBEDDING_INTERNAL_HTTP_URL.replace(/\/?$/,"/")};
+  traffic=require("./publication-traffic").createPublicationTraffic(handler);
+  trackingQueue=createHostedTrackingQueue({registry:trackingRegistry,root:c.actual,sourcePolicy,checkoutDir:env.SOURCE_CHECKOUT_DIR,vector,originSync:createApprovedGitHubSync({runtimeDir:c.actual}),getActive:()=>fabricPublication,loadCandidate:(descriptor,{signal,authorize})=>loadFabricDescriptor({env,root:c.actual,sourcePolicy,descriptor,policyVersion:trackingApproval.policy.policyVersion,signal,authorizeExternal:authorize}),
+   async promote({candidate,previous,signal,authorize,commit}){
+    const gate=await traffic.pause({signal});if(!gate)return {deferred:true};let committed=false;
+    try{if(!authorize()||fabricPublication!==previous)throw Error("Tracking approval changed");const nextHandler=buildHandler(candidate),fixedSwap=fixedWorker.prepareFabricSwap(verifiers(candidate)[0],previous.ref);
+     if(!authorize())throw Error("Tracking approval changed");await candidate.verifyCurrent({signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});if(!authorize())throw Error("Tracking approval changed");commit(fixedSwap.persist);committed=true;fixedSwap.apply();fabricPublication=candidate;knowledge=candidate.knowledge;knowledgeDb=candidate.db;servingVector=candidate.vector;gate.swap(nextHandler);previous.close();gate.release();
+    }catch(e){if(!committed)gate.release();else{console.error("Publication committed; stop and restart from durable verified generation.");process.exitCode=1;server.close(()=>process.exit(1));}throw e;}
+   }});
+  fixedWorker.attachTracking(trackingQueue);handler=traffic.handler;
+ }
  const server=http.createServer(handler);server.requestTimeout=15000;server.headersTimeout=10000;
  server.listen(c.port,"127.0.0.1",()=>{fixedWorker?.start();console.log("Project Brain retrieval demo listening on VM loopback port 8080");});
  if(fixedWorker){let stopping=false;const stop=async()=>{if(stopping)return;stopping=true;await fixedWorker.stop();server.close(()=>process.exit(0));};process.once("SIGTERM",stop);process.once("SIGINT",stop);}
