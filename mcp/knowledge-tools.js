@@ -106,7 +106,7 @@ function createKnowledgeTools({ knowledge, resolveIdentity, authorizeSource } = 
       if (!safePath(requestedPath, slug)) return failure();
       const before = await grant(slug, extra);
       if (readReadyRef(knowledge, slug) !== revision || !await sameGrant(slug, extra, before, revision)) return failure();
-      const page = await knowledge.readIndexedFile(slug, requestedPath, revision);
+      const page = await knowledge.readIndexedFile(slug, requestedPath, revision,{signal:extra?.signal??null});
       if (!await sameGrant(slug, extra, before, revision) ||
           !page || page.path !== requestedPath || page.ref !== revision || page.kind !== "indexed-snapshot" ||
           typeof page.text !== "string" || Buffer.byteLength(page.text) > 65536 ||

@@ -558,7 +558,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  function authorize(input,sourceId,ref){return exact(sourceId,ref,current=>ownerSession(input,current))?.access??null;}
  function issueMachineBinding(input,sourceId,ref){
   const verified=exact(sourceId,ref,current=>ownerSession(input,current));
-  if(!verified||verified.access.indexMode!=="fts-only")return null;
+  if(!verified||verified.access.indexMode!=="fts-only"&&!verified.access.vectorProof)return null;
   return Object.freeze({sourceId,slug:verified.access.slug,ref,version:verified.access.version,sourceProof:verified.sourceProof});
  }
  // Internal only: caller passes a persisted, hash-authenticated grant row.
@@ -568,7 +568,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
    const ownerAllowed=current=>{const identity=auth.currentApiGrantOwner();return identity.subject===current.owner.subject&&identity.subject===row.owner_subject&&identity.generationProof===row.owner_generation;};
    if(!scope||row.client_kind!=="sdk-cli"||row.extension_origin!==null||scope.grant_id!==row.id)return null;
    const verified=exact(scope.source_id,row.source_ref,ownerAllowed),access=verified?.access;
-   if(!access||access.slug!==row.source_slug||access.indexMode!=="fts-only"||access.version!==scope.activation_version||verified.sourceProof!==scope.source_proof)return null;
+   if(!access||access.slug!==row.source_slug||access.indexMode!=="fts-only"&&!access.vectorProof||access.version!==scope.activation_version||verified.sourceProof!==scope.source_proof)return null;
    return access;
   }catch{return null;}
  }
