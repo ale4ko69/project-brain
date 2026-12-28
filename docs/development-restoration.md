@@ -157,3 +157,11 @@ main; promote shared improvements to demo deliberately. No separate live main
 runtime is required. Never treat the active release identity, anonymous HTTP
 smoke, passing synthetic tests or isolated vector acceptance as proof of all
 historical features or actual authenticated visual behavior.
+
+### Whole-feature engineering acceptance
+
+For every newly requested or restored feature, include an explicit impact matrix before implementation, not just the originating UI or discussion point. Review affected menu pages and controls (Chat, source picker, source/citation viewer, Settings, Sources, Dashboard, Researcher, Teams/Users, Integrations and Help/About as applicable), desktop and phone layouts, source identity and exact revision/mode, retrieval/index/database contracts, access and role boundaries, private history/artifacts, metrics/workloads, API/SDK/CLI/MCP and backup/restore/migration. List concrete changed files/interfaces, positive and negative tests, and actual observed results or a named unavailable/blocking condition for each affected surface.
+
+Maintain separate applicability and release acceptance for main and demo. Do not allow demo-specific policy to constrain the general product or automatically widen demo scope. If a source is supported in one view, do not silently hide it in another or show the primary source's statistics as all-source totals. Expose verified capabilities and honest unavailable states; an actual secondary repository Researcher operation, for example, requires its own permission, indexing/job and end-to-end acceptance rather than being inferred from the Chat selector.
+
+Mark the overall feature complete only when every affected entry point has been implemented and verified or explicitly recorded as unavailable with an owner-approved follow-up (never claim the unavailable capability is restored). Use targeted grouped tests per change and broad regression for major integrations/releases; inspect actual screens and exact deployment revision separately. See the [project group specification and impact matrix](development-project-groups.md) for an example.
