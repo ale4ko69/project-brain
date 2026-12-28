@@ -102,15 +102,15 @@ Prioritize the standalone core and MCP, then the other integration components in
 
 ## Acceptance checkpoint: standalone/demo split and remaining gates
 
-This is the current evidence summary for [restoration issue #1](https://github.com/ale4ko69/project-brain/issues/1), not a claim that the entire historical product or live release is restored. Reviewed source baselines: main `5f8a4f4393caf75ed16e42c107569da1f1685fd4` ([#112](https://github.com/ale4ko69/project-brain/pull/112)), demo `2d14b1a2da844fb28c5f1a19888d9feb63f5021e` ([#109](https://github.com/ale4ko69/project-brain/pull/109)). Main changes after the demo synchronization remain pending promotion. The running public demonstration has not been updated to these baselines.
+This is the current evidence summary for [restoration issue #1](https://github.com/ale4ko69/project-brain/issues/1), not a claim that the entire historical product or live release is restored. Reviewed source baselines: main `666c101df3fc7dcf36a2a86159336ffa3ee3ce24` ([#120](https://github.com/ale4ko69/project-brain/pull/120)), demo `d441d65cbad13bf009cc32baf2d8baabd02beaa6` ([#117](https://github.com/ale4ko69/project-brain/pull/117)). #117 includes the completed shared changes through #116 and was actually activated on the public demonstration, version 0.1.0. The reviewed hosted integration suite passed 342/342 with 85/85 pinned vendor assets. The deployed runtime manifest SHA256 is `5390db7330bb294f60366617d382a45e961732d7b774efa36738cd75ac0a02d3`; the deterministic release archive SHA256 is `25762b6720dd1877f392596320767a28c6db68faf5194a8618a9afe24795493e`. Public About/login showed the exact release identity; authentication status and anonymous search denial passed. The previous release and consistent protected SQLite backups were retained; only the application was restarted. No real model or OTP call was issued. This activation does not close issue #1. Main's subsequent #118-#120 increments are source-only and have not been promoted or deployed to the hosted demo.
 
 | Area | Verified evidence | Remaining acceptance |
 | --- | --- | --- |
-| Branch separation and release workflow | [#108](https://github.com/ale4ko69/project-brain/pull/108) removes hosted-only source/config/test dependencies from main; clean main integration 238/238. #109 preserves all hosted source and split test cases, demo integration 328/328 and 85 pinned browser assets. [#4](https://github.com/ale4ko69/project-brain/pull/4)/[#5](https://github.com/ale4ko69/project-brain/pull/5) branch/SHA/target-checked staging; #112 documents [reviewed promotion and cleanup](../tools/release/README.md). | Fresh final exact source promotion, inert artifact manifest, runtime candidate/rollback and authorized maintenance; source merge does not activate a service. |
+| Branch separation and release workflow | [#108](https://github.com/ale4ko69/project-brain/pull/108) removes hosted-only source/config/test dependencies from main; clean main integration 238/238. #109 preserves all hosted source and split test cases, demo integration 328/328 and 85 pinned browser assets. [#4](https://github.com/ale4ko69/project-brain/pull/4)/[#5](https://github.com/ale4ko69/project-brain/pull/5) branch/SHA/target-checked staging; #112 documents [reviewed promotion and cleanup](../tools/release/README.md). | #117 exact promotion, inert staging, runtime manifest and authorized activation passed; source merge alone does not activate a service. Actual rollback was not required or executed. Future release gates must be repeated for each candidate. |
 | Standalone installation, authentication and settings | [#32](https://github.com/ale4ko69/project-brain/pull/32) actual clean synthetic POSIX setup/HTTP and durable owner password; [#47](https://github.com/ale4ko69/project-brain/pull/47) optional local SMTP OTP with mocked delivery, password recovery; independent Chat/Researcher settings and budgets, no mandatory paid calls or hosted authentication. Vector-disabled private backup/restore [#69](https://github.com/ale4ko69/project-brain/pull/69). | Final published-revision clean external-user setup, real operator-approved SMTP/model acceptance as needed, portability outside verified POSIX platforms, all-store/vector backup, full upgrade/uninstall/rollback validation. |
-| Sources and indexes | Multiple approved Git/folder pins and collision-safe identities, explicit indexed mode/activation, owner-only inventory and terminal management, source-scoped citations/history. Transactional changed-file FTS/graph and compatible BGE chunk reuse. [#86](https://github.com/ale4ko69/project-brain/pull/86) actual isolated real BGE/Chroma acceptance: distinct normalized 384-dimensional vectors; semantic primary and independent candidate (FTS-only then semantic), exact source/ref isolation, corrupt/foreign proof denied, restored proof accepted, zero provider dispatches. [#105](https://github.com/ale4ko69/project-brain/pull/105) initial exact primary Git branch binding, [#111](https://github.com/ale4ko69/project-brain/pull/111) vector-disabled primary Git repin/recovery with atomic registry/index publication. | Actual latest candidate/primary vector repin and final clean three-store installation, coordinated all-store rollback/backup, broad multilingual accuracy, remote Git lifecycle and scheduled source sync. CodeGraph supports conservative static relations, not exhaustive cross-language calls, implements/references or runtime resolution. |
+| Sources and indexes | Multiple approved Git/folder pins and collision-safe identities, explicit indexed mode/activation, owner-only inventory and terminal management, source-scoped citations/history. Transactional changed-file FTS/graph and compatible BGE chunk reuse. [#86](https://github.com/ale4ko69/project-brain/pull/86) actual isolated real BGE/Chroma acceptance: distinct normalized 384-dimensional vectors; semantic primary and independent candidate (FTS-only then semantic), exact source/ref isolation, corrupt/foreign proof denied, restored proof accepted, zero provider dispatches. [#105](https://github.com/ale4ko69/project-brain/pull/105) initial exact primary Git branch binding, [#111](https://github.com/ale4ko69/project-brain/pull/111) vector-disabled primary Git repin/recovery with atomic registry/index publication. [#120](https://github.com/ale4ko69/project-brain/pull/120) extends primary Git/folder refresh to exact Chroma proof, reused unchanged chunks and crash recovery (15 focused tests, 13 combined integration tests); source-only. | [#114](https://github.com/ale4ko69/project-brain/pull/114) adds primary vector proof; #116 adds conservative TypeScript declared implements. The deployed BGE health and Chroma heartbeat responded successfully, with one ready approved source checkpoint; this is not a live semantic query. Actual real-service candidate/primary vector repin acceptance and final clean three-store installation, coordinated all-store rollback/backup, broad multilingual accuracy, remote Git lifecycle and scheduled source sync remain pending. CodeGraph remains conservative, not exhaustive cross-language calls, implements/references or runtime resolution. |
 | Chat, diagrams and presentation | Shared original components retained; scoped multi-turn history, selection, streaming/progress/cancel and recovery tested through synthetic HTTP/DOM. [#98](https://github.com/ale4ko69/project-brain/pull/98) standalone picker, [#102](https://github.com/ale4ko69/project-brain/pull/102) fixed approved hosted display, [#107](https://github.com/ale4ko69/project-brain/pull/107) redacted JSON round-trip, [#110](https://github.com/ale4ko69/project-brain/pull/110) Mermaid artifact manifest. Quick Hints request and source/citation controls retain existing design. | Actual browser rendering/interaction and final visual acceptance; broader persistent artifact lifecycle, connection/agent-health/watchdog, old context ranking/filtering and tier-aware depth remain partial or unverified. |
-| Researcher, administration and integrations | Separate workload configuration and actual synthetic manual job/opt-in scheduled queue; bounded cancellation, durable locks/recovery and private generated notes. Owner Sources/Dashboard/Settings; SDK, CLI, MCP stdio and read-only scoped API exercised with real local synthetic requests and revocation. [#36](https://github.com/ale4ko69/project-brain/pull/36) reproducible Chrome ZIP; [#48](https://github.com/ale4ko69/project-brain/pull/48) integration menu/download/help. | Complete Wiki/researcher reconciliation and weekly drill-down/quality/history/category process; per-source Researcher, generic team/multi-user ACL, deeper health/trends/alerts, external remote async/stream API/device identity and additional provider/ACP/CLI adapters; actual Chrome installation/browser acceptance. Do not enable remote access merely for testing. |
+| Researcher, administration and integrations | Separate workload configuration and actual synthetic manual job/opt-in scheduled queue; bounded cancellation, durable locks/recovery and private generated notes. Owner Sources/Dashboard/Settings; SDK, CLI, MCP stdio and read-only scoped API exercised with real local synthetic requests and revocation; [#113](https://github.com/ale4ko69/project-brain/pull/113) extends candidate-source API grants and [#115](https://github.com/ale4ko69/project-brain/pull/115) adds integration source selection. Subsequent standalone source-only [#118](https://github.com/ale4ko69/project-brain/pull/118) adds durable Researcher retry/heartbeat behavior (14 focused tests passed); [#119](https://github.com/ale4ko69/project-brain/pull/119) extends source-scoped vector grants (3 focused tests passed). Neither increment is part of deployed #117. [#36](https://github.com/ale4ko69/project-brain/pull/36) reproducible Chrome ZIP; [#48](https://github.com/ale4ko69/project-brain/pull/48) integration menu/download/help. | Complete Wiki/researcher reconciliation and weekly drill-down/quality/history/category process; per-source Researcher, generic team/multi-user ACL, deeper health/trends/alerts, external remote async/stream API/device identity and additional provider/ACP/CLI adapters; actual Chrome installation/browser acceptance. Do not enable remote access merely for testing. |
 
 Real BGE/Chroma acceptance above used an isolated synthetic workspace and
 fresh empty vector storage; the existing deployed services and data were
@@ -121,12 +121,12 @@ all-store rollback. Synthetic hosted legacy-history migration/old-version
 rollback checks preserve retained turns and exact approved source binding,
 not a claim that live rollback was executed.
 
-### Final visual and release acceptance (pending)
+### Visual and release acceptance (partially verified)
 
 A working native browser reaching the isolated private loopback runtime
 was not available for prior smoke attempts. Do not substitute DOM/assertion
 tests for an actual visual pass or expose the private workspace publicly to
-obtain one. After the remaining reviewed source changes are synchronized:
+obtain one. Actual #117 hosted activation passed the release and anonymous HTTP checks below; the user-facing visual and authenticated interaction checks remain pending. For every further release, synchronize the reviewed changes and repeat relevant gates:
 
 - [ ] Fresh standalone install from the exact reviewed published main
   revision with new disposable storage; verify local key-to-password flow,
@@ -138,19 +138,22 @@ obtain one. After the remaining reviewed source changes are synchronized:
   About revision/licenses, Sources/Settings/Dashboard/Integrations and
   verified downloads. Exercise actual Chrome extension only in a disposable,
   least-privilege setup.
-- [ ] Separate hosted demo candidate from exact demo branch and external
+- [x] For #117: separate hosted demo candidate from exact demo branch and external
   allowlist, with source/runtime hash and previous release recorded.
-  Verify fixed source display, OTP/guest expiry/caps, no source mutation
-  or private access, guest/administrator page boundaries, chat/citations,
-  Mermaid and About; no live provider or real account test without explicit
-  operator authorization.
-- [ ] Obtain approved maintenance window, verify absence of in-flight
+  Source/HTTP/DOM regression covers fixed source display, OTP/guest expiry/caps,
+  source/ACL protections, guest/administrator page boundaries, chat/citations,
+  Mermaid and About. Actual authenticated visual smoke remains pending; no live
+  provider or real account test without explicit operator authorization.
+- [x] For #117: obtain approved maintenance window, verify absence of in-flight
   work, consistent protected backups and compatible rollback plan.
   Activate only the verified hosted release through the existing service;
-  smoke health, authentication and role protections, and roll back if
-  acceptance fails. Record actual active SHA, artifact digest and outcome
-  separately from the source merge.
+  smoke health, authentication availability and anonymous role protection,
+  and roll back if acceptance fails. Actual active SHA and artifact digest are
+  recorded above; no rollback was executed. Other services were unchanged.
 
-Keep the umbrella restoration issue open until the accepted scope and
-verified release gates are recorded; explicitly defer any remaining
-historical features rather than claim they are complete.
+Keep the umbrella restoration issue open. #117 shipped the completed shared
+capabilities, not all original features. Continue remaining backlog against
+main; promote shared improvements to demo deliberately. No separate live main
+runtime is required. Never treat the active release identity, anonymous HTTP
+smoke, passing synthetic tests or isolated vector acceptance as proof of all
+historical features or actual authenticated visual behavior.
