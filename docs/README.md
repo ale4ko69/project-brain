@@ -2,7 +2,7 @@
 
 The public-targeted guides below describe the system, actual demonstrated behavior, and explicit future work. Local-only audit and dated backlog are excluded from distribution. No real service endpoints, credentials, or private knowledge are part of these guides.
 
-- [Architecture](architecture.md)
+- [Architecture and operating model](architecture.md) — start here for component and publication diagrams, source/group/history boundaries and release status.
 - [Chat](chat.md)
 - [Knowledge](knowledge.md)
 - [Researcher](researcher.md)
@@ -14,6 +14,11 @@ The public-targeted guides below describe the system, actual demonstrated behavi
 - [Third-party notices](third-party.md)
 
 - [Development restoration specification](development-restoration.md)
+- [Project groups specification and acceptance matrix](development-project-groups.md)
+- [Per-source Researcher lifecycle, priority queue and tracked updates](development-researcher-source-scope.md)
+- [Reviewed runtime staging](reviewed-runtime-staging.md)
+- [Maintainer workflow](maintainer-workflow.md)
+- [Branch-specific release staging](../tools/release/README.md)
 - [MCP component and tested setup](../mcp/README.md)
 - [Knowledge HTTP API contract and tested setup](../api/README.md)
 - [JavaScript SDK and tested setup](../sdk/README.md)

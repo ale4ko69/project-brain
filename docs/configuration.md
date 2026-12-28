@@ -2,6 +2,8 @@
 
 Install from the default `main` branch using the [local workspace setup guide](../standalone/README.md). The installer creates a private owner-only runtime directory and `config.json`. There is no implicit configuration from an environment file, no remote sign-in service, and no automatic paid provider request.
 
+See the [architecture and operating model](architecture.md) for source registration, shared dispatcher, group scope, and the distinction between standalone and hosted configuration.
+
 ## Workspace and source
 
 The saved JSON configuration identifies the exact approved source, private runtime directory and loopback origin. Use a clean, explicitly approved local Git checkout or a supported Linux documentation folder. The installer verifies the source, asks for a specific revision approval, and defaults to FTS5 and CodeGraph retrieval with vector mode disabled. Do not invent a source pin or folder identity, copy another workspace's configuration, or change the saved authority fields without the supported recovery/repin workflow.

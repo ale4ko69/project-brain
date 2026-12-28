@@ -1,8 +1,8 @@
 # Per-source Researcher lifecycle (#150)
 
-Status: staged engineering contract. A connected Chat repository is not proof that Researcher is configured, has jobs, or has scan history. Preserve the separately restricted hosted demo and a clean standalone fork.
+Status: phased engineering contract. Local per-source status, candidate owner-manual jobs, initial indexing, approved local tracked branches and public GitHub polling are implemented source capabilities. Hosted fixed-pin verification and separately reviewed tracking have their own release records; see [architecture and operating model](architecture.md) and the branch changelog. Original phase descriptions below preserve acceptance boundaries. A connected Chat repository is not proof that Researcher is configured, has jobs, or has scan history. Preserve the separately restricted hosted demo and a clean standalone fork.
 
-## Current contracts and gaps
+## Original phase baseline and gaps
 
 Standalone `local_research_jobs`, `local_research_artifacts`, `local_research_schedules`, occurrence/retry/heartbeat links and generated Wiki already record owner + slug + exact ref (some list methods intentionally include old refs). The running `createScheduledResearcherRuntime`, HTTP renderer, worker `tick`, Dashboard and Settings capability are mounted for the workspace primary only. The selected-source authority already verifies activated candidates, exact UUID/ref, private owner generation, activation version, and immutable index/vector proof. Do not reinterpret legacy rows as activated-candidate jobs. Initial read-only catalog must not create jobs, schedule, history, or read live checkout source.
 
