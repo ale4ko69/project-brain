@@ -305,3 +305,26 @@ test("proof-bound primary team permission only, legacy vector denied and candida
   await body(await o.post(ADMIN+"revoke-source",{teamId:team.id,sourceId:primary.sourceId,version:grant.version}));assert.equal((await read()).status,403);await f.close();
  }
 });
+
+test("group retrieval uses independent primary proof and candidate vector/FTS mode, verifies whole scope and cancels on group change",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),candidate=await index(f,mode);await activate(f);await verifyPrimaryVector({configFile:f.configFile,...terminal()});
+  const folder=path.join(f.base,"fts");fs.mkdirSync(folder);fs.writeFileSync(path.join(folder,"README.md"),"Orchid Cedar shared package fixture.");
+  await addSource({configFile:f.configFile,...terminal(["local-folder",folder,"shared-package","Shared package"])});await indexSource({configFile:f.configFile,slug:"shared-package",...terminal(["fts-only"])});await activateSource({configFile:f.configFile,slug:"shared-package",...terminal()});
+  await f.start();const o=client(f.config.origin);await o.login();const PREFIX_GROUP="/local/project-groups/",sources=(await body(await o.post(PREFIX_GROUP+"list"))).sources,id=slug=>sources.find(s=>s.slug===slug).sourceId;
+  const data={label:"Product",mainSourceId:id("primary"),sourceIds:[id("primary"),candidate.id,id("shared-package")]},group=(await body(await o.post(PREFIX_GROUP+"create",data))).group;
+  const request=()=>o.post(PREFIX_GROUP+"search",{groupId:group.id,version:group.version,question:"Orchid Cedar"}),result=await body(await request());
+  assert.equal(result.answer,null);assert.deepEqual(result.scope.sources.map(s=>s.indexMode),[mode,mode,"fts-only"]);assert.equal(result.coverage.sourcesSearched,3);assert(result.citations.some(c=>c.slug==="primary"));assert(result.citations.some(c=>c.slug==="candidate"));assert(result.citations.some(c=>c.slug==="shared-package"));assert(result.citations.some(c=>c.slug==="candidate"&&c.channels.includes("vector")));assert(result.citations.filter(c=>c.slug==="shared-package").every(c=>!c.channels.includes("vector")));assert(!f.queries.includes("shared-package"));
+  const candidateCol=collection(f,"candidate"),old=candidateCol.metadata.snapshotDigest;
+  const scopedPage={groupId:group.id,version:group.version,scopeDigest:result.scope.scopeDigest,sourceId:id("primary"),ref:sources.find(s=>s.slug==="primary").ref,path:"primary/README.md"};
+  assert.match((await body(await o.post(PREFIX_GROUP+"page",scopedPage))).result.text,/Orchid/);
+  candidateCol.metadata.snapshotDigest="b".repeat(64);assert.equal((await request()).status,403);assert.equal((await o.post(PREFIX_GROUP+"page",scopedPage)).status,403);candidateCol.metadata.snapshotDigest=old;
+  f.setAfterQuery(col=>{if(col===candidateCol)col.metadata.snapshotDigest="c".repeat(64);});const tamper=await request();assert.equal(tamper.status,403);assert(!JSON.stringify(await tamper.json()).includes("Orchid"));f.setAfterQuery(null);candidateCol.metadata.snapshotDigest=old;
+  const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{
+   const p="candidate/README.md",original=db.prepare("SELECT content FROM wiki_search WHERE path=?").get(p).content;
+   f.setAfterQuery(()=>db.prepare("UPDATE wiki_search SET content=? WHERE path=?").run(original+" unapproved raw change",p));
+   const changedBody=await request();assert.equal(changedBody.status,403);assert(!JSON.stringify(await changedBody.json()).includes("unapproved raw change"));f.setAfterQuery(null);db.prepare("UPDATE wiki_search SET content=? WHERE path=?").run(original,p);
+   f.setAfterQuery(()=>db.prepare("UPDATE local_project_groups SET version=version+1 WHERE id=?").run(group.id));const stale=await request();assert.equal(stale.status,403);assert(!JSON.stringify(await stale.json()).includes("Orchid"));}finally{f.setAfterQuery(null);db.close();}
+  assert.equal((await o.post(PREFIX_GROUP+"page",scopedPage)).status,403);assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);if(mode==="lexical-chroma")assert.equal(f.embeds.length,0);await f.close();
+ }
+});
