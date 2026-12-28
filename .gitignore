@@ -382,6 +382,7 @@
 !/docs/reviewed-runtime-staging.md
 
 !/tools/stage-public-project-brain.js
+!/tests/hosted-publication-candidate.test.js
 !/tests/public-project-brain-staging.test.js
 !/demo/group-chat.js
 !/demo/group-history.js
