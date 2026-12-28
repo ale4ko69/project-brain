@@ -357,3 +357,5 @@
 !/tests/research-source-status.test.js
 
 !/tests/standalone-index-queue.test.js
+
+!/standalone/approved-github-sync.js

@@ -70,3 +70,55 @@ test("tracked Git inspection counts rejected blobs within bounded work before re
  for(let i=0;i<4;i++)fs.writeFileSync(path.join(repo,String(i)+".md"),Buffer.from([0xff,0xff]));git("add",".");git("commit","-qm","invalid text fixtures");
  let seen=0;const {loadApprovedGitSource}=require("../shared/approved-git-source");await assert.rejects(()=>loadApprovedGitSource({approvedSource:true,slug:"limited",sourceRoot:repo,checkoutDir:repo,ref:git("rev-parse","HEAD"),expectedOrigin:null},{maxFiles:3,reuseVerified:()=>{seen++;return null;}}),/inspection budget exceeded/);assert.equal(seen,3);
 });
+test("explicit public GitHub policy polls a synthetic remote, fetches exact branch into private bare store and preserves the local checkout and old checkpoint on non-fast-forward",{skip:process.platform!=="linux",timeout:30000},async t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-remote-queue-")),source=path.join(base,"primary"),runtime=path.join(base,"runtime"),repo=path.join(base,"anchor"),author=path.join(base,"author"),remote=path.join(base,"remote.git"),url="https://github.com/fixture/project.git";let ws,time=Date.now();
+ t.after(async()=>{try{await ws?.close();}finally{fs.rmSync(base,{recursive:true,force:true});}});
+ const git=(cwd,...args)=>require("node:child_process").execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+ fs.mkdirSync(source);fs.writeFileSync(path.join(source,"README.md"),"Primary fixture");fs.mkdirSync(author);git(author,"init","-q","-b","main");git(author,"config","user.name","Fixture");git(author,"config","user.email","fixture@example.invalid");
+ fs.writeFileSync(path.join(author,"README.md"),"Unchanged fixture");fs.writeFileSync(path.join(author,"modify.md"),"Original source");git(author,"add",".");git(author,"commit","-qm","initial");const old=git(author,"rev-parse","HEAD");
+ git(base,"clone","-q","--bare",author,remote);git(base,"clone","-q",remote,repo);git(repo,"remote","set-url","origin",url);
+ const calls=[],execute=async({directory,args,authorize})=>{assert(authorize());calls.push(args[0]);if(args[0]==="init")return require("../standalone/approved-github-sync").runBoundedGit({directory,args,authorize});
+  if(args[0]==="ls-remote"){assert.deepEqual(args,["ls-remote","--exit-code","--refs",url,"refs/heads/main"]);return git(remote,"rev-parse","refs/heads/main")+"\trefs/heads/main";}
+  assert.equal(args[0],"fetch");assert(args.includes("--depth=128"));assert.equal(args.at(-2),url);assert.equal(args.at(-1),"+refs/heads/main:refs/project-brain/observed");return git(directory,...args.slice(0,-2),"file://"+remote,args.at(-1));};
+ const server=net.createServer();server.listen(0,"127.0.0.1");await once(server,"listening");const port=server.address().port;await new Promise(r=>server.close(r));
+ const answers=[source,"primary",runtime,String(port),"y","y"],installed=await installLocalWorkspace({sourceKind:"local-folder",ask:async()=>answers.shift(),write:()=>{},verifyAssets:()=>true}),origin=installed.config.origin,timers=new Map();let serial=0;
+ ws=await startLocalWorkspace(installed.config,{requireInstallerConfig:true,schedulerEnabled:false,schedulerClock:()=>new Date(time),schedulerTimers:{pollMs:1000,setTimer(fn){const id=++serial;timers.set(id,fn);return id;},clearTimer(id){timers.delete(id);}},originSyncExecute:execute,workloadRequest:async()=>assert.fail("No AI call"),vectorRequest:async()=>assert.fail("No vector call")});
+ async function tick(){assert.equal(timers.size,1);const [id,fn]=timers.entries().next().value;timers.delete(id);await fn();}
+ let cookie="",csrf="";async function post(route,body={}){return fetch(origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(body)});}
+ async function login(route,body){const result=await post(route,body);assert.equal(result.status,200);csrf=(await result.json()).csrf;cookie=result.headers.get("set-cookie").split(";")[0];}
+ const password="synthetic public github owner password";await login("/auth/local/login",{accessKey:installed.accessKey});assert.equal((await post("/auth/local/password/setup",{password})).status,200);await login("/auth/local/password/login",{password});
+ const route="/local/source-management/register-",payload={approved:true,kind:"git",location:repo,slug:"remote-fixture",label:"Public fixture",origin:url,policy:"tracked-github",intervalMinutes:60};
+ assert.notEqual((await post(route+"preview",{...payload,origin:"https://evil.invalid/test.git"})).status,200);
+ const previewResponse=await post(route+"preview",payload);assert.equal(previewResponse.status,200);const preview=await previewResponse.json();assert.equal(preview.policy,"tracked-github");assert.equal(preview.ref,old);
+ const confirmation=await post(route+"confirm",{token:preview.token,ref:old,approved:true});assert.equal(confirmation.status,201);const candidate=(await confirmation.json()).source;
+ const db=new DatabaseSync(path.join(runtime,"workspace.sqlite"));t.after(()=>db.close());const q=()=>db.prepare("SELECT * FROM local_source_index_queue WHERE slug='remote-fixture'").get(),cp=()=>db.prepare("SELECT * FROM local_knowledge_checkpoint WHERE slug='remote-fixture'").get();
+ await tick();assert.equal(q().state,"ready");assert.deepEqual(calls,[]);assert.equal(cp().ref,old);time=q().next_due;await tick();assert.equal(q().reason,"UNCHANGED");assert.deepEqual(calls,["init","ls-remote"]);
+ fs.writeFileSync(path.join(author,"modify.md"),"Updated remote source");fs.writeFileSync(path.join(author,"added.md"),"Added source");git(author,"add",".");git(author,"commit","-qm","update");const next=git(author,"rev-parse","HEAD");git(author,"push","-q",remote,"main");
+ time=q().next_due;await tick();assert.equal(q().state,"ready",q().reason);assert.equal(cp().ref,next);assert.equal(q().blob_reads,2);assert.equal(q().blob_reused,1);assert.deepEqual(calls,["init","ls-remote","ls-remote","fetch"]);
+ assert.equal(git(repo,"rev-parse","HEAD"),old);assert.equal(fs.readFileSync(path.join(repo,"modify.md"),"utf8"),"Original source");assert.equal(git(repo,"status","--porcelain"),"");
+ const page=ref=>post("/local/sources/page",{sourceId:candidate.id,ref,path:"remote-fixture/modify.md"});assert.equal((await page(old)).status,403);assert.match((await(await page(next)).json()).result.text,/Updated remote source/);
+ git(author,"checkout","--orphan","unrelated");git(author,"rm","-rf",".");fs.writeFileSync(path.join(author,"README.md"),"Unapproved different history");git(author,"add",".");git(author,"commit","-qm","unrelated");git(author,"push","-q","--force",remote,"unrelated:main");
+ time=q().next_due;await tick();assert.equal(q().state,"failed");assert.equal(q().reason,"REMOTE_ANCESTRY_UNVERIFIED");assert.equal(cp().ref,next);assert.equal((await page(next)).status,200);assert.equal(git(repo,"rev-parse","HEAD"),old);
+ await ws.close();ws=null;const {backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup"),backup=path.join(base,"backup"),restored=path.join(base,"restored");await backupWorkspace({configFile:installed.configFile,destination:backup,ask:async()=>"BACKUP",write:()=>{}});assert(!fs.existsSync(path.join(backup,"managed-git")));const sock=net.createServer();sock.listen(0,"127.0.0.1");await once(sock,"listening");const p=sock.address().port;await new Promise(r=>sock.close(r));assert.equal((await restoreWorkspace({backup,destination:restored,port:p,ask:async()=>"RESTORE",write:()=>{}})).status,"restored");const copy=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{const restoredQueue=copy.prepare("SELECT state,next_due,lease FROM local_source_index_queue WHERE slug='remote-fixture'").get();assert.equal(restoredQueue.state,"failed");assert.equal(restoredQueue.next_due,null);assert.equal(restoredQueue.lease,null);assert(!fs.existsSync(path.join(restored,"managed-git")));}finally{copy.close();}
+});
+test("aborted Git group kills a surviving helper even when the Git parent closes and releases stdout",{skip:process.platform!=="linux",timeout:10000},async t=>{
+ const {runBoundedGit}=require("../standalone/approved-github-sync"),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-process-group-")),pidfile=path.join(base,"helper.pid"),script=path.join(base,"helper.py"),controller=new AbortController();let pid;
+ t.after(()=>{if(pid)try{process.kill(pid,"SIGKILL");}catch{}fs.rmSync(base,{recursive:true,force:true});});
+ await runBoundedGit({directory:base,args:["init","--bare","--template="]});
+ // A test-only Git alias launches a helper with closed stdout and SIGTERM ignored.
+ // Production callers only send fixed init/ls-remote/fetch argument lists.
+ fs.writeFileSync(script,"import os, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwith open("+JSON.stringify(pidfile)+",'w') as f: f.write(str(os.getpid()))\nwhile True: time.sleep(1)\n");
+ const running=runBoundedGit({directory:base,args:["-c","alias.fixture=!/usr/bin/python3 "+script+" >/dev/null 2>&1 & wait","fixture"],signal:controller.signal});
+ const rejected=assert.rejects(running,/REMOTE_FETCH_FAILED/);
+ const pause=ms=>new Promise(r=>setTimeout(r,ms));for(let i=0;i<100&&!fs.existsSync(pidfile);i++)await pause(20);assert(fs.existsSync(pidfile));pid=Number(fs.readFileSync(pidfile,"utf8"));assert(pid>0);
+ controller.abort();await rejected;
+ const alive=()=>{try{const stat=fs.readFileSync("/proc/"+pid+"/stat","utf8");return !/^Z\b/.test(stat.slice(stat.lastIndexOf(") ")+2));}catch{return false;}};
+ for(let i=0;i<60&&alive();i++)await pause(20);assert.equal(alive(),false,"surviving helper must be dead or reaped");pid=null;
+});
+test("managed Git store refuses an unexpected graft before remote query",{skip:process.platform!=="linux",timeout:10000},async t=>{
+ const {createApprovedGitHubSync,runBoundedGit}=require("../standalone/approved-github-sync"),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-graft-store-")),sourceId="12345678-abcd-1234-abcd-123456789abc",ref="a".repeat(40);t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+ const parent=path.join(base,"managed-git"),directory=path.join(parent,sourceId+".git");fs.mkdirSync(parent,{mode:0o700});fs.mkdirSync(directory,{mode:0o700});
+ await runBoundedGit({directory,args:["init","--bare","--template="]});fs.mkdirSync(path.join(directory,"info"),{recursive:true});fs.writeFileSync(path.join(directory,"info","grafts"),ref+" "+"b".repeat(40)+"\n");
+ let requests=0;const sync=createApprovedGitHubSync({runtimeDir:base,execute:async()=>{requests++;assert.fail("Grafted store must never reach remote query");}});
+ await assert.rejects(sync.observe({sourceId,origin:"https://github.com/fixture/repo.git",branch:"main",currentRef:ref}),/REMOTE_STORE_LIMIT/);assert.equal(requests,0);assert.equal(sync.exact({sourceId,ref,directory}),false);
+});
