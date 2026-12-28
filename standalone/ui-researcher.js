@@ -38,6 +38,9 @@
    const heading=document.createElement("h4");heading.textContent=job.path;card.append(heading);
    const state=document.createElement("p");state.textContent=job.state+" · "+job.stage+(job.reason?" · "+job.reason:"");card.append(state);
    const revision=document.createElement("p");revision.textContent="Revision: "+job.ref;card.append(revision);
+   if(job.heartbeatAt!=null){const beat=document.createElement("p");beat.textContent="Last recorded local worker heartbeat: "+new Date(job.heartbeatAt).toLocaleString()+" (not model progress)";card.append(beat);}
+   if(job.retryOf){const note=document.createElement("p");note.textContent="Retry of job: "+job.retryOf;card.append(note);}
+   if(job.retryQueued){const note=document.createElement("p");note.textContent="Retry queued as: "+job.retryQueued;card.append(note);}
    if(job.scheduleId){const linked=document.createElement("p");linked.textContent="Scheduled occurrence: "+job.occurrenceId;card.append(linked);}
    const actions=document.createElement("div");actions.className="local-actions";
    if(job.state==="queued"){
@@ -48,6 +51,7 @@
     actions.append(action("Cancel",()=>void requestAction("cancel",{id:job.id}),!csrf));
    }else if(job.state==="running")actions.append(action("Cancel",()=>void requestAction("cancel",{id:job.id}),!csrf));
    else if(job.state==="complete")actions.append(action("View note",()=>void openNote(job.id),!csrf||job.ref!==data.source.ref||!data.source.ready));
+   if(["failed","interrupted"].includes(job.state)&&!job.scheduleId&&!job.retryQueued)actions.append(action("Queue retry (no model call)",()=>void requestAction("retry",{id:job.id,approved:true}),!csrf||job.ref!==data.source.ref||!data.source.ready));
    card.append(actions);jobs.append(card);
   }
   $("researchRecover").disabled=!csrf||!$("researchStopped").checked||runPending||!data?.jobs.some(j=>j.state==="running"&&!j.scheduleId);

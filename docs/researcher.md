@@ -256,3 +256,17 @@ timers, synthetic approved Git/SQLite runtime, mocked Researcher provider,
 default-off behavior, opted-in due execution, pause, shutdown abort and
 await, restart persistence and uncertain claim recovery. No live provider,
 automatic deployment or real browser visual inspection was performed.
+
+### Explicit manual retry and worker heartbeat
+
+Failed or interrupted manual attempts may be queued again from their job card.
+A retry is a newly identified durable job linked to the original attempt, not
+a replay; at most one successor per attempt, within the existing queue bounds.
+The previous job and any provider charge remain unchanged. Only the password
+owner may queue a retry of the exact still-approved file/ref/fingerprint, and
+Run must be separately approved. Scheduled occurrences are never retried by
+this route. The local worker records a lease-bound heartbeat while awaiting
+a provider (every five seconds); the job shows its last recorded timestamp
+separately from stage. It is not model progress, a percentage, or permission
+to steal a lease or assume a dead worker. Recovery still requires explicit
+confirmation of stopped worker and never automatically dispatches.

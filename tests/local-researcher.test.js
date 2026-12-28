@@ -83,3 +83,28 @@ test("revoked owner/source policy and provider settings changed in flight withho
  const next=enqueue(x);x.requestImpl(async()=>{x.workloads.configure(x.identity,{role:"researcher",version:1,settings:{enabled:false}});return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Stale provider report",citations:[x.path]})}}]}));});
  assert.equal((await x.service.run(x.input,{id:next.id,approved:true})).state,"failed");assert.equal(x.db.prepare("SELECT count(*) n FROM local_research_artifacts").get().n,0);
 });
+
+test("durable owner-approved retry creates one new queued attempt; live heartbeat stops on cancellation and no replay", {skip}, async t=>{
+ const x=await fixture(t);let release,entered,now=Date.now();
+ const service=createLocalResearcher({...x.options,clock:()=>new Date(now),heartbeatMs:15});
+ x.requestImpl(async()=>{throw Error("synthetic provider failure");});
+ const first=service.enqueue(x.input,{path:x.path,ref:x.source.ref,approved:true});
+ const failed=await service.run(x.input,{id:first.id,approved:true});assert.equal(failed.state,"failed");assert.equal(x.calls.length,1);
+ assert.throws(()=>service.retry(x.input,{id:first.id}));assert.throws(()=>service.retry({...x.input,csrf:"A".repeat(43)},{id:first.id,approved:true}));
+ const retry=service.retry(x.input,{id:first.id,approved:true});assert.equal(retry.state,"queued");assert.equal(retry.retryOf,first.id);assert.notEqual(retry.id,first.id);assert.equal(x.calls.length,1);
+ assert.equal(service.get(x.input,first.id).retryQueued,retry.id);assert.throws(()=>service.retry(x.input,{id:first.id,approved:true}));
+ const db2=new DatabaseSync(x.filename);t.after(()=>db2.close());const restarted=createLocalResearcher({...x.options,db:db2});
+ assert.equal(restarted.get(x.input,retry.id).retryOf,first.id);assert.equal(restarted.get(x.input,first.id).state,"failed");
+ const start=new Promise(resolve=>entered=resolve);
+ x.requestImpl(async()=>{entered();return new Promise(resolve=>release=()=>resolve(new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({text:"Late note",citations:[x.path]})}}]}))));});
+ const pending=service.run(x.input,{id:retry.id,approved:true});await start;
+ const initial=service.get(x.input,retry.id).heartbeatAt;assert.equal(initial,now);
+ now+=1000;await new Promise(resolve=>setTimeout(resolve,55));assert.equal(service.get(x.input,retry.id).heartbeatAt,now);
+ const other=service.enqueue(x.input,{path:x.path,ref:x.source.ref,approved:true});service.cancel(x.input,retry.id);
+ await assert.rejects(()=>service.run(x.input,{id:other.id,approved:true}),/JOB_BUSY/);
+ release();assert.equal((await pending).state,"cancelled");const stopped=service.get(x.input,retry.id).heartbeatAt;now+=1000;await new Promise(resolve=>setTimeout(resolve,55));assert.equal(service.get(x.input,retry.id).heartbeatAt,stopped);
+ assert.equal(x.calls.length,2);assert.equal(x.db.prepare("SELECT count(*) n FROM local_research_artifacts").get().n,0);
+ // A linked schedule is never eligible for the manual retry path.
+ x.db.prepare("INSERT INTO local_research_schedule_jobs VALUES(?,?,?)").run("occ","sched",first.id);
+ assert.throws(()=>service.retry(x.input,{id:first.id,approved:true}));await x.changeRef();assert.throws(()=>service.retry(x.input,{id:first.id,approved:true}));
+});
