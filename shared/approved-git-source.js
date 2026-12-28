@@ -31,19 +31,21 @@ async function verifyCheckout({dir,ref,expectedOrigin,sourceRoot}){
 // expectedOrigin is explicit local-repository approval, not a fallback for hosted sources.
 // Registry owns unique stable slugs; this loader never creates or infers one from a basename.
 async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir,ref,expectedOrigin}={},{
- maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true,reviewedRuntime=false,reuseVerified=null
+ maxFiles=1000,maxBytes=128*1024,maxTotalBytes=8*1024*1024,allowed=()=>true,reviewedRuntime=false,reuseVerified=null,objectStore=null
 }={}){
  if(approvedSource!==true||typeof slug!=="string"||!SLUG.test(slug)||typeof ref!=="string"||!SHA.test(ref)||
     typeof sourceRoot!=="string"||!path.isAbsolute(sourceRoot)||typeof checkoutDir!=="string"||!path.isAbsolute(checkoutDir)||
     !(expectedOrigin===null||typeof expectedOrigin==="string"&&expectedOrigin.length>0&&expectedOrigin.length<=2048&&!/[\x00-\x1f]/.test(expectedOrigin)))
   throw Error("Explicit approved Git source, root, checkout, slug, origin policy and full ref required");
  if(!Number.isSafeInteger(maxFiles)||maxFiles<1||maxFiles>5000||!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>1024*1024||
-    !Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>64*1024*1024||typeof allowed!=="function"||typeof reviewedRuntime!=="boolean"||reuseVerified!==null&&(typeof reuseVerified!=="function"||reviewedRuntime))throw Error("Invalid source scan limits");
+    !Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>64*1024*1024||typeof allowed!=="function"||typeof reviewedRuntime!=="boolean"||reuseVerified!==null&&(typeof reuseVerified!=="function"||reviewedRuntime)||objectStore!==null&&(reviewedRuntime||!objectStore||Object.keys(objectStore).sort().join(",")!=="directory,refName"||objectStore.refName!=="refs/project-brain/observed"||typeof objectStore.directory!=="string"||!path.isAbsolute(objectStore.directory)||!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(expectedOrigin??"")))throw Error("Invalid source scan limits");
  if(!allowed())throw Error("Source disabled");
  const review=reviewedRuntime?require("./reviewed-public-runtime").loadReviewedRuntimePolicy({slug,expectedOrigin,ref}):null,reviewedSeen=new Set();
- const root=fs.realpathSync(sourceRoot),dir=resolveInside(root,checkoutDir,"Approved source directory");
- if(!fs.statSync(dir).isDirectory()||fs.realpathSync(dir)!==dir)throw Error("Approved source directory required");
- const approval={dir,ref,expectedOrigin,sourceRoot:root};await verifyCheckout(approval);
+ const root=fs.realpathSync(sourceRoot),checkout=resolveInside(root,checkoutDir,"Approved source directory");
+ if(!fs.statSync(checkout).isDirectory()||fs.realpathSync(checkout)!==checkout)throw Error("Approved source directory required");
+ const dir=objectStore?.directory??checkout,approval={dir,ref,expectedOrigin,sourceRoot:root};
+ async function verify(){if(!objectStore)return verifyCheckout(approval);const stat=fs.lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(dir)!==dir||typeof process.getuid!=="function"||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||await line(dir,["rev-parse","--is-bare-repository"])!=="true"||await line(dir,["rev-parse","--verify",objectStore.refName+"^{commit}"])!==ref)throw Error("Approved immutable Git object store unavailable");}
+ await verify();
  // Exact commit objects only: never ingest ignored/untracked file contents.
  // The clean-check above may enumerate untracked filenames, not their data.
  const entries=text(await git(dir,["ls-tree","-r","-l","-z","--full-tree",ref])).split("\0").filter(Boolean);
@@ -74,7 +76,7 @@ async function loadApprovedGitSource({approvedSource,slug,sourceRoot,checkoutDir
  }
  if(!files.length)throw Error("No indexable files");
  if(review){const manifest=require("./local-index-manifest").sourceManifest(slug,files);if(reviewedSeen.size!==review.files.size||files.length!==review.manifest.files||total!==review.manifest.bytes||manifest.digest!==review.manifest.combinedManifest)throw Error("Reviewed public runtime combined manifest mismatch");}
- await verifyCheckout(approval);
+ await verify();
  if(!allowed())throw Error("Source disabled");
  return {slug,ref,files,skipped,...(reuseVerified?{blobReads:{read,reused}}:{})};
 }
