@@ -13,20 +13,21 @@ function tryPinnedScanLock(root){
 }
 // Legacy Fabric's actual FTS/graph rows and vector count are checked against
 // the pinned checkpoint. This is not the strict immutable secondary proof.
-function createFixedVerifiers({db,knowledge,vector,sourcePolicy,fabricRef,secondary}){
+function createFixedVerifiers({db,knowledgeDb=db,knowledge,vector,sourcePolicy,fabricRef,secondary,fabricPublication=null}){
  if(!match(fabricRef,REF)||!match(secondary?.ref,REF)||typeof secondary.verifyCurrent!=="function")throw fail();
  function fabricProof(){
-  const policy=sourcePolicy.record(FABRIC),cp=db.prepare("SELECT slug,ref,state,lease FROM local_knowledge_checkpoint WHERE slug=?").get(FABRIC);
+  const policy=sourcePolicy.record(FABRIC),cp=knowledgeDb.prepare("SELECT slug,ref,state,lease FROM local_knowledge_checkpoint WHERE slug=?").get(FABRIC);
   if(policy?.state!=="active"||!Number.isSafeInteger(policy.version)||cp?.state!=="ready"||cp.ref!==fabricRef||knowledge.checkpoint.get(FABRIC)?.ref!==fabricRef)return null;
-  return hash([FABRIC,policy.version,cp]);
+  if(fabricPublication){const p=fabricPublication.currentProof();if(p?.ref!==fabricRef)return null;return hash([FABRIC,policy.version,p]);}return hash([FABRIC,policy.version,cp]);
  }
  function brainProof(){const p=secondary.currentProof();return p?.slug===BRAIN&&p.ref===secondary.ref&&secondary.knowledge.checkpoint.get(BRAIN)?.state==="ready"?hash(p):null;}
  return [
   {slug:FABRIC,ref:fabricRef,proof:fabricProof,async verify(signal){
    const before=fabricProof();if(!before||signal?.aborted)throw fail();
-   const pages=db.prepare("SELECT path,title,category,content,teams FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%");
-   const hashes=db.prepare("SELECT path,hash FROM wiki_page_hashes WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%");
-   const nodes=db.prepare("SELECT file_path FROM demo_graph_nodes WHERE slug=? ORDER BY file_path LIMIT 1001").all(FABRIC),edges=db.prepare("SELECT source,target FROM demo_graph_edges WHERE slug=? LIMIT 20001").all(FABRIC);
+   if(fabricPublication){const value=await fabricPublication.verifyCurrent({signal});if(signal?.aborted||fabricProof()!==before||!value)throw fail();return {files:value.indexedFiles,graphNodes:value.graphNodes,graphEdges:value.graphEdges,vectors:value.vectorCount,proofLevel:"immutable-publication-proof"};}
+   const pages=knowledgeDb.prepare("SELECT path,title,category,content,teams FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%");
+   const hashes=knowledgeDb.prepare("SELECT path,hash FROM wiki_page_hashes WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%");
+   const nodes=knowledgeDb.prepare("SELECT file_path FROM demo_graph_nodes WHERE slug=? ORDER BY file_path LIMIT 1001").all(FABRIC),edges=knowledgeDb.prepare("SELECT source,target FROM demo_graph_edges WHERE slug=? LIMIT 20001").all(FABRIC);
    if(!pages.length||pages.length>1000||hashes.length!==pages.length||nodes.length!==pages.length||edges.length>20000)throw fail();
    const byPath=new Set(pages.map(p=>p.path));let sourceBytes=0,expectedVectors=0;
    for(const [i,p] of pages.entries()){if(canonicalSourcePath(p.path)!==FABRIC||hashes[i].path!==p.path||hashes[i].hash!==hash([p.title,p.category,p.content,p.teams])||nodes[i].file_path!==p.path||!p.content.startsWith("Source ref: "+fabricRef+"\nSHA256: "))throw fail();const end=p.content.indexOf("\n\n");if(end<0||!SHA.test(p.content.slice(("Source ref: "+fabricRef+"\nSHA256: ").length,end)))throw fail();sourceBytes+=Buffer.byteLength(p.content);if(sourceBytes>10*1024*1024)throw fail();expectedVectors+=String(vector.mode).startsWith("semantic")?splitEmbeddingChunks(p.content).length:1;}

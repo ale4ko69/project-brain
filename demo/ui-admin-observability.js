@@ -22,7 +22,7 @@
   for(const [name,value] of [["Indexed pages",data.counts.indexedPages],["Vectors",data.vectors.count],["CodeGraph nodes",data.counts.graphNodes],["CodeGraph edges",data.counts.graphEdges]]){
    const card=node("div","demo-admin-card demo-kpi");card.append(node("div","db-kpi-label",name),node("div","demo-kpi-value",show(value)));host.append(card);
   }
-  rows(el("dashboardIndex"),[...indexRows(data),["SQLite storage (bytes)",data.storage.sqliteBytes]]);
+  rows(el("dashboardIndex"),[...indexRows(data),["SQLite storage (bytes)"+(data.storage.knowledgeSqliteBytes!==undefined?" · operational DB":""),data.storage.sqliteBytes],...(data.storage.knowledgeSqliteBytes!==undefined?[["Immutable Fabric SQLite (bytes)",data.storage.knowledgeSqliteBytes]]:[])]);
   rows(el("dashboardProviders"),[["Chat AI",providerInfo(data.providers.chat)],["LLM Researcher",providerInfo(data.providers.researcher)],["Scanner",data.scanner.mode],["Scheduled scanning",data.scanner.schedulerEnabled?"Enabled":"Disabled"]]);
   rows(el("dashboardRuntime"),[["Uptime (seconds)",data.runtime.uptimeSeconds],["Process memory (bytes)",data.runtime.rssBytes],["Last checked",data.checkedAt],["Not collected",data.unavailable.join(", ")]]);
  }

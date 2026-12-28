@@ -2,13 +2,13 @@
 const {canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history"),{researchWeek}=require("../shared/research-week"),{scanWeekly}=require("./scan-weekly");
 const FABRIC="ai-agent-fabric",BRAIN="project-brain",REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const fail=()=>Error("Hosted Researcher source unavailable");
-function createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts,fixedWorker=null,manualVerificationEnabled=false}){
+function createHostedResearchSourceReader({db,knowledgeDb=db,knowledge,secondary,sourceCounts,fixedWorker=null,manualVerificationEnabled=false}){
  if(typeof sourceCounts!=="function"||!knowledge?.checkpoint||!db)throw fail();
  return async function read(slug,ref,weekStart){
   researchWeek(weekStart);if(![FABRIC,BRAIN].includes(slug)||!REF.test(ref??""))throw fail();
   const current=()=>slug===FABRIC?knowledge.checkpoint.get(FABRIC)?.state==="ready"&&knowledge.checkpoint.get(FABRIC)?.ref===ref:secondary?.ref===ref&&secondary.currentProof()?.ref===ref&&secondary.knowledge.checkpoint.get(BRAIN)?.ref===ref&&secondary.knowledge.checkpoint.get(BRAIN)?.state==="ready";
   if(!current())throw fail();
-  const files=slug===FABRIC?db.prepare("SELECT path FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%").map(row=>row.path):secondary?.indexedPaths?.();
+  const files=slug===FABRIC?knowledgeDb.prepare("SELECT path FROM wiki_search WHERE path LIKE ? ORDER BY path LIMIT 1001").all(FABRIC+"/%").map(row=>row.path):secondary?.indexedPaths?.();
   if(!Array.isArray(files)||files.length<1||files.length>1000||new Set(files).size!==files.length||files.some(p=>typeof p!=="string"||p.length>512||canonicalSourcePath(p)!==slug||containsCredential(p)))throw fail();
   const counts=await sourceCounts(slug,ref);if(!current()||counts?.indexedFiles!==files.length||!["graphNodes","graphEdges","vectorCount"].every(k=>counts[k]===null||Number.isSafeInteger(counts[k])&&counts[k]>=0))throw fail();
   const week=slug===FABRIC?scanWeekly(db,{slug,ref,weekStart}):{weekStart,mode:"staged-read-only",available:false,counts:null};
