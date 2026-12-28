@@ -89,8 +89,16 @@ function createFixedIndexQueue({db,sources,root,intervalMinutes=60,clock=()=>new
  return Object.freeze({tick,hasWork,status,weekly,enqueue,prepareSourceSwap,prepareFabricSwap:prepareSourceSwap});
 }
 function createHostedFixedWorker(options){
- const queue=createFixedIndexQueue(options),tracking=new Map();let cursor=0;
- const combined={hasWork:()=>queue.hasWork()||[...tracking.values()].some(v=>v.hasWork()),async tick(opts){if(queue.hasWork()){const result=await queue.tick(opts);if(result.status!=="idle")return result;}const values=[...tracking.values()];for(let i=0;i<values.length;i++){const index=(cursor+i)%values.length,v=values[index];if(v.hasWork()){cursor=(index+1)%values.length;return v.tick(opts);}}return {status:"idle"};}};
+ const queue=createFixedIndexQueue(options),tracking=new Map();let cursor=0,fixedBurst=0;
+ // Give initial/proof checks priority, but never more than two consecutive
+ // fixed dispatches while a tracked source is due. Busy lock attempts count
+ // toward the burst too; both queues use the same lock and cannot overlap.
+ const combined={hasWork:()=>queue.hasWork()||[...tracking.values()].some(v=>v.hasWork()),async tick(opts){
+  const values=[...tracking.values()],trackedDue=values.some(v=>v.hasWork());if(!trackedDue)fixedBurst=0;
+  if(queue.hasWork()&&(!trackedDue||fixedBurst<2)){const result=await queue.tick(opts);if(result.status!=="idle"){if(trackedDue)fixedBurst++;return result;}}
+  for(let i=0;i<values.length;i++){const index=(cursor+i)%values.length,v=values[index];if(v.hasWork()){cursor=(index+1)%values.length;fixedBurst=0;return v.tick(opts);}}
+  if(queue.hasWork()){fixedBurst=0;return queue.tick(opts);}return {status:"idle"};
+ }};
  const worker=createResearcherWorker({enabled:true,indexQueue:combined,schedules:{tick:async()=>({status:"idle"})},clock:options.clock,pollMs:options.pollMs??30000,...(options.timers||{})});
  return Object.freeze({...queue,status(slug,ref){const s=queue.status(slug,ref),t=tracking.get(slug);return s&&t?{...s,tracking:t.status()}:s;},trackingStatuses(){return [...tracking.entries()].map(([slug,t])=>({slug,...t.status()}));},trackingWeekly(slug,ref,weekStart){return queue.status(slug,ref)&&tracking.get(slug)?.weekly?.(weekStart)||null;},attachTracking(value,slug=FABRIC){if(![FABRIC,BRAIN].includes(slug)||tracking.has(slug)||typeof value?.hasWork!=="function"||typeof value?.tick!=="function"||typeof value?.status!=="function")throw fail();tracking.set(slug,value);worker.wake();},start:worker.start,stop:worker.stop,workerStatus:worker.status});
 }
