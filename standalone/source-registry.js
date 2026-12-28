@@ -4,7 +4,7 @@ const {inside}=require("../shared/project-layout"),{readLocalOwnerBinding}=requi
 const {validateLocalVector,createLocalVector}=require("./vector-runtime"),{createKnowledge}=require("../runtime/knowledge");
 const {loadApprovedFolderSource}=require("../shared/approved-folder-source"),{sourceManifest,storageDigest,changes}=require("../shared/local-index-manifest"),{canonicalSourcePath}=require("../shared/source-access-policy"),{containsCredential}=require("../runtime/history");
 const {modeLabel,readMode,storeMode,verifySnapshot:verifyVectorSnapshot,verifyNoExternalVectorModes}=require("./source-vector-proof");
-const {publicGitHubOrigin}=require("./approved-github-sync");
+const {publicGitHubOrigin,publicGitHubSyncAvailable}=require("./approved-github-sync");
 const ROOT=fs.realpathSync(path.resolve(__dirname,"..")),LOCK=".workspace.lock",MAX_SOURCES=50,MAX_ACTIVE=8;
 const SLUG=/^[a-z0-9][a-z0-9-]{0,63}$/,SHA=/^[a-f0-9]{64}$/,REF=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const fail=message=>Object.assign(Error(message),{code:"LOCAL_SOURCE_REGISTRY_REFUSED"});
@@ -727,7 +727,7 @@ function createRuntimeIndexQueue({db,config,workspaceIdentity,workspaceNamespace
   if(meta?.format!==1||meta.owner_subject!==a.owner.subject||meta.workspace_identity!==a.workspace.identity||!primary||!equal(primary.source,a.config.source))throw fail("Registry unavailable");return rows;
  }
  function registrationSpec(a,body){
-  if(!keys(body,"approved,intervalMinutes,kind,label,location,origin,policy,slug")||body.approved!==true||!["git","local-folder"].includes(body.kind)||!["fixed-pin","tracked-branch","tracked-github"].includes(body.policy)||!SLUG.test(body.slug??"")||containsCredential(body.slug)||body.kind==="local-folder"&&body.origin!==null||body.kind==="git"&&!validOrigin(body.origin)||body.policy!=="fixed-pin"&&(body.kind!=="git"||!Number.isSafeInteger(body.intervalMinutes)||body.intervalMinutes<60||body.intervalMinutes>10080)||body.policy==="fixed-pin"&&body.intervalMinutes!==null||body.policy==="tracked-github"&&!publicGitHubOrigin(body.origin))throw fail("Explicit source approval required");
+  if(!keys(body,"approved,intervalMinutes,kind,label,location,origin,policy,slug")||body.approved!==true||!["git","local-folder"].includes(body.kind)||!["fixed-pin","tracked-branch","tracked-github"].includes(body.policy)||!SLUG.test(body.slug??"")||containsCredential(body.slug)||body.kind==="local-folder"&&body.origin!==null||body.kind==="git"&&!validOrigin(body.origin)||body.policy!=="fixed-pin"&&(body.kind!=="git"||!Number.isSafeInteger(body.intervalMinutes)||body.intervalMinutes<60||body.intervalMinutes>10080)||body.policy==="fixed-pin"&&body.intervalMinutes!==null||body.policy==="tracked-github"&&(!publicGitHubOrigin(body.origin)||!publicGitHubSyncAvailable()))throw fail("Explicit source approval required");
   const location=directory(body.location),displayLabel=label(body.label);if(overlap(dir,location))throw fail("Separate source required");
   const provisional={approvedSource:true,slug:body.slug,sourceRoot:location,...(body.kind==="git"?{checkoutDir:location,expectedOrigin:body.origin}:{kind:"local-folder",folderDir:location})};
   const stat=fs.lstatSync(location,{bigint:true}),binding={rootDevice:String(stat.dev),rootInode:String(stat.ino),folderDevice:String(stat.dev),folderInode:String(stat.ino)};

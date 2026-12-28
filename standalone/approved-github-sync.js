@@ -37,11 +37,12 @@ function runBoundedGit({directory,args,signal,authorize=()=>true}){
   timer=setTimeout(stop,45000);timer.unref?.();monitor=setInterval(()=>{try{if(!authorize())throw fail("REMOTE_POLICY_CHANGED");inspectStore(directory,{transient:true});}catch{stop();}},250);monitor.unref?.();signal?.addEventListener("abort",stop,{once:true});
  });
 }
+function publicGitHubSyncAvailable(){try{return process.platform==="linux"&&["/usr/bin/git","/usr/bin/prlimit"].every(file=>{fs.accessSync(file,fs.constants.X_OK);return fs.statSync(file).isFile();});}catch{return false;}}
 function createApprovedGitHubSync({runtimeDir,execute=runBoundedGit}={}){
- if(process.platform!=="linux"||typeof execute!=="function")throw fail("REMOTE_SYNC_UNAVAILABLE");
+ if(typeof execute!=="function")throw fail("REMOTE_SYNC_UNAVAILABLE");
  function mirror(id,{create=false}={}){if(!UUID.test(id??""))throw fail("REMOTE_POLICY_CHANGED");privateDirectory(runtimeDir);const parent=path.join(runtimeDir,"managed-git");if(create)privateDirectory(parent,{create:true});else privateDirectory(parent);const directory=path.join(parent,id+".git");return privateDirectory(directory,{create});}
  async function observe({sourceId,origin,branch,currentRef,signal,authorize=()=>true}={}){
-  if(!UUID.test(sourceId??"")||!publicGitHubOrigin(origin)||!branchOK(branch)||!SHA.test(currentRef??""))throw fail("REMOTE_POLICY_CHANGED");
+  if(!publicGitHubSyncAvailable()||!UUID.test(sourceId??"")||!publicGitHubOrigin(origin)||!branchOK(branch)||!SHA.test(currentRef??""))throw fail("REMOTE_POLICY_CHANGED");
   const guard=()=>{if(signal?.aborted||!authorize())throw fail("REMOTE_POLICY_CHANGED");};guard();const dir=mirror(sourceId,{create:true});if(fs.readdirSync(dir).length===0)await execute({directory:dir,args:["init","--bare","--template="],signal,authorize});guard();verifyBare(dir);
   const branchRef="refs/heads/"+branch,output=await execute({directory:dir,args:["ls-remote","--exit-code","--refs",origin,branchRef],signal,authorize}),match=/^([a-f0-9]{40})\t(.+)$/.exec(output);
   guard();if(!match||match[2]!==branchRef)throw fail("REMOTE_REF_CHANGED");const ref=match[1];if(ref===currentRef)return {ref,directory:null};
@@ -53,4 +54,4 @@ function createApprovedGitHubSync({runtimeDir,execute=runBoundedGit}={}){
  function exact({sourceId,ref,directory}){try{if(!SHA.test(ref??"")||mirror(sourceId)!==directory)return false;verifyBare(directory);return syncGit(directory,["rev-parse","--verify",REF+"^{commit}"])===ref;}catch{return false;}}
  return Object.freeze({observe,exact,refName:REF});
 }
-module.exports={createApprovedGitHubSync,publicGitHubOrigin,runBoundedGit};
+module.exports={createApprovedGitHubSync,publicGitHubOrigin,publicGitHubSyncAvailable,runBoundedGit};
