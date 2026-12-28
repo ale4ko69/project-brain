@@ -280,6 +280,14 @@
 !/tests/chat-artifacts.test.js
 
 !/tests/candidate-api-grants.test.js
+
+!/standalone/team-metadata.js
+!/standalone/teams-http.js
+!/standalone/ui-teams.html
+!/standalone/ui-teams.js
+!/tests/standalone-teams.test.js
+!/shared/research-week.js
+!/tests/research-week.test.js
 !/demo/
 !/demo/README.md
 !/demo/admin-observability.js
@@ -342,3 +350,5 @@
 !/tests/hosted-public-info.test.js
 !/tests/hosted-release-safety.test.js
 !/tests/hosted-system-instructions.test.js
+!/demo/scan-weekly.js
+!/tests/hosted-scan-weekly.test.js

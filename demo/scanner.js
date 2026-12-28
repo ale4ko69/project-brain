@@ -1,6 +1,8 @@
 "use strict";
 const {randomUUID}=require("node:crypto");
 const slug="ai-agent-fabric";
+const {scanWeekly}=require("./scan-weekly");
+const {currentResearchWeek}=require("../shared/research-week");
 function createPinnedScanner(db,{sourcePolicy,getAdminSubject,run=null,configured=false,clock=Date.now,ref=null}={}){
  if(typeof getAdminSubject!=="function"||!sourcePolicy)throw Error("Scanner authority required");
  db.exec("CREATE TABLE IF NOT EXISTS demo_scan_cycles(id TEXT PRIMARY KEY,slug TEXT NOT NULL,ref TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','complete','failed','interrupted')),started_at INTEGER NOT NULL,finished_at INTEGER,indexed_files INTEGER)");
@@ -25,6 +27,7 @@ function createPinnedScanner(db,{sourcePolicy,getAdminSubject,run=null,configure
   }).catch(()=>{db.prepare("UPDATE demo_scan_cycles SET state='failed',finished_at=? WHERE id=? AND state='running'").run(clock(),id);}).finally(()=>{pending=null;});
   return {id,state:"running"};
  }
- return {status,start,wait:()=>pending||Promise.resolve()};
+ function weekly(identity,weekStart){admin(identity);if(sourcePolicy.proof(identity,slug)==null)throw Error("Source unavailable");return scanWeekly(db,{slug,weekStart:weekStart??currentResearchWeek(clock())});}
+ return {status,weekly,start,wait:()=>pending||Promise.resolve()};
 }
 module.exports={createPinnedScanner};

@@ -122,12 +122,12 @@ function inspect(db,authority){return allRows(db).map(row=>publicRow(db,row,auth
 // Trusted stopped-workspace backup verification, without touching candidate
 // source paths. The primary config remains the only authority for its ref.
 // Every other published namespace must match a registered candidate pin.
-function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity}={}){
+function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity,primaryVector=null}={}){
  assertNoCandidateRepin(db);
- if(primaryVectorMarker(db))throw fail("Primary vector proof backup is not supported");
- verifyNoExternalVectorModes(db); // Vector-aware portable backups are not implemented.
+ if(!primaryVector){if(primaryVectorMarker(db))throw fail("Primary vector proof backup is not supported");verifyNoExternalVectorModes(db);} // Vector-aware portable backups are not implemented.
  const registry=hasTable(db,"local_source_registry"),metaTable=hasTable(db,"local_source_registry_meta");
  if(registry!==metaTable||!registry&&hasTable(db,ACTIVATION))throw fail("Incomplete private source registry metadata");
+ if(primaryVector&&!registry)throw fail("Verified primary vector registry required");
  const approved=new Map([[primarySource.slug,primarySource]]),roots=[primarySource.sourceRoot],ready=new Set([primarySource.slug]);
  if(registry){
   const meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get();
@@ -135,14 +135,16 @@ function verifyRegistryIndexes(db,{primarySource,ownerSubject,workspaceIdentity}
   const rows=allRows(db),primary=rows.find(r=>r.state==="primary");
   if(!primary||primary.slug!==primarySource.slug||!equal(workspaceSourceIdentity(primary.source),workspaceSourceIdentity(primarySource)))throw fail("Registry primary binding differs from the backup primary");
   const primaryIndex=published(db,primarySource);
+  const vectorAuthority=primaryVector?{owner:{subject:ownerSubject},workspace:{identity:workspaceIdentity,namespace:primaryVector.namespace},config:{source:primarySource,vector:primaryVector.vector}}:null;
+  if(vectorAuthority){const mode=primaryVectorMetadata(db,primary,vectorAuthority);if(!mode||primary.source.ref!==primarySource.ref)throw fail("Verified primary vector proof required");const modeRows=db.prepare("SELECT source_id,mode FROM local_source_index_modes LIMIT 51").all();if(modeRows.length>50||modeRows.some(r=>r.source_id!==primary.id&&(r.mode!=="disabled"||!rows.some(x=>x.id===r.source_id&&x.state!=="primary"))))throw fail("Additional vector candidates are not supported by primary-only backup");}
   if(primary.source.ref===primarySource.ref&&(primary.source_digest!==primaryIndex.digest||primary.file_count!==primaryIndex.count))throw fail("Registry primary manifest mismatch");
-  for(const acl of activationRows(db)){const row=rows.find(r=>r.id===acl.source_id);if(!row||row.state==="primary"||row.slug!==acl.source_slug||row.source.ref!==acl.source_ref||sourceProof(row)!==acl.source_proof||acl.owner_subject!==ownerSubject||row.state==="disabled"&&acl.enabled===1)throw fail("Invalid candidate activation in backup");}
+  for(const acl of activationRows(db)){const row=rows.find(r=>r.id===acl.source_id);if(!row||row.state==="primary"||row.slug!==acl.source_slug||row.source.ref!==acl.source_ref||(vectorAuthority?sourceMode(db,row,vectorAuthority)?.scope:sourceProof(row))!==acl.source_proof||acl.owner_subject!==ownerSubject||row.state==="disabled"&&acl.enabled===1)throw fail("Invalid candidate activation in backup");}
   for(const row of rows){
    if(row.state==="primary")continue;
    if(approved.has(row.slug)||[...approved.values()].some(s=>overlap(pathOf(s),pathOf(row.source))))throw fail("Conflicting registry backup source scope");
    approved.set(row.slug,row.source);roots.push(row.source.sourceRoot);
    const state=indexEvidence(db,row);
-   if(state==="ready")ready.add(row.slug);
+   if(state==="ready"){if(vectorAuthority&&sourceMode(db,row,vectorAuthority)?.mode!=="disabled")throw fail("Additional unverified/vector candidate is not supported");ready.add(row.slug);}
    else if(!["not-indexed","failed"].includes(state))throw fail("Candidate index is incomplete or failed verification; backup refused");
   }
  }
@@ -215,12 +217,13 @@ function assertBoundPrimaryGit(config){
 }
 /** Private primary Git repin contract. Called only while the exact stopped
  * workspace lock is held by the journal workflow. No source content read. */
-function primaryGitRepinRow(db,config){
+function primaryRepinRow(db,config){
  assertNoCandidateRepin(db);
  const owner=readLocalOwnerBinding({directory:config.runtimeDir}),workspace=JSON.parse(privateFile(config.runtimeDir,"workspace.json",1024).toString("utf8")),meta=db.prepare("SELECT format,workspace_identity,owner_subject FROM local_source_registry_meta WHERE singleton=1").get(),row=allRows(db).find(x=>x.state==="primary");
- if(!owner.passwordConfigured||meta?.format!==1||meta.owner_subject!==owner.subject||meta.workspace_identity!==workspace.identity||workspace.identity!==workspaceBindingIdentity(config,owner.subject)||!row||sourceKind(row.source)!=="git"||row.branch_kind!=="branch"||row.source.ref!==config.source.ref||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(config.source))||!equal(physical(row.source),row.binding))throw fail("Explicit same-bound primary Git branch proof required");
+ if(!owner.passwordConfigured||meta?.format!==1||meta.owner_subject!==owner.subject||meta.workspace_identity!==workspace.identity||workspace.identity!==workspaceBindingIdentity(config,owner.subject)||!row||sourceKind(row.source)!==sourceKind(config.source)||sourceKind(row.source)==="git"&&row.branch_kind!=="branch"||row.source.ref!==config.source.ref||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(config.source))||!equal(physical(row.source),row.binding))throw fail("Explicit same-bound primary source proof required");
  return row;
 }
+function primaryGitRepinRow(db,config){if(sourceKind(config.source)!=="git")throw fail("Explicit same-bound primary Git branch proof required");return primaryRepinRow(db,config);}
 function primaryGitRepinProof(row){return {sourceId:row.id,branch:row.branch_name,proof:sourceProof(row),count:row.file_count,digest:row.source_digest};}
 function nextPrimaryGitRepinRow(row,source,manifest,count){return {...row,source,descriptor_json:JSON.stringify(source),source_digest:manifest.digest,file_count:count};}
 function assertPrimaryGitRepinProof(db,config,expected){const row=primaryGitRepinRow(db,config);if(!equal(primaryGitRepinProof(row),expected))throw fail("Primary Git registry proof changed");return row;}
@@ -240,6 +243,31 @@ function primaryVectorMetadata(db,row,authority){
  if(!marker||!stored||!row||marker.format!==1||marker.source_id!==row.id||marker.owner_subject!==authority.owner.subject||marker.workspace_identity!==authority.workspace.identity||marker.source_ref!==row.source.ref||row.source.ref!==authority.config.source.ref||row.state!=="primary"||sourceKind(row.source)==="git"&&row.branch_kind!=="branch")throw fail("Primary vector proof binding is missing or changed");
  const mode=sourceMode(db,row,authority);if(!mode?.explicit||mode.mode==="disabled"||mode.mode!==authority.config.vector.mode||!mode.vectorProof||marker.mode_scope!==mode.scope)throw fail("Primary vector proof binding is missing or changed");
  return mode;
+}
+function primaryVectorRepinState(db,config){
+ const row=primaryRepinRow(db,config),owner=readLocalOwnerBinding({directory:config.runtimeDir}),workspace=JSON.parse(privateFile(config.runtimeDir,"workspace.json",1024).toString("utf8")),mode=primaryVectorMetadata(db,row,{owner,config,workspace});
+ if(!mode||mode.mode!==config.vector.mode)throw fail("Explicitly verify and bind the existing primary vector proof before repinning");
+ return {row,owner,workspace,mode};
+}
+function assertPrimaryVectorRepinProof(db,config,registryProof,oldMode,newVectorProof=null){
+ const state=primaryVectorRepinState(db,config);
+ if(!equal(primaryGitRepinProof(state.row),registryProof)||(!newVectorProof?!equal(state.mode,oldMode):state.mode.mode!==oldMode.mode||!equal(state.mode.vectorProof,newVectorProof)))throw fail("Primary vector registry or mode proof changed");
+ return state;
+}
+function publishPrimaryVectorRepin(db,oldConfig,newConfig,manifest,oldProof,newProof,oldMode,newVectorProof){
+ if(!db.isTransaction||!newVectorProof)throw fail("Atomic primary vector publication required");
+ const state=assertPrimaryVectorRepinProof(db,oldConfig,oldProof,oldMode),row=state.row,next=nextPrimaryGitRepinRow(row,newConfig.source,manifest,newProof.count);
+ if(sourceKind(row.source)==="git"){const pin=gitPin(pathOf(row.source));if(pin.branchKind!=="branch"||pin.branchName!==row.branch_name||pin.ref!==newConfig.source.ref)throw fail("Approved Git branch or commit changed before publication");}
+ if(!equal(primaryGitRepinProof(next),newProof)||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(next.source))||!equal(oldConfig.vector,newConfig.vector))throw fail("Primary vector publication proof mismatch");
+ if(db.prepare("UPDATE local_source_registry SET descriptor_json=?,source_digest=?,file_count=?,updated_at=? WHERE id=? AND state='primary' AND descriptor_json=?").run(next.descriptor_json,next.source_digest,next.file_count,Date.now(),row.id,row.descriptor_json).changes!==1)throw fail("Primary registry changed");
+ const bound=storeMode(db,next,newConfig.vector,state.workspace.namespace,sourceProof(next),oldMode.mode,newVectorProof);
+ if(db.prepare("UPDATE local_primary_vector_binding SET source_ref=?,mode_scope=? WHERE singleton=1 AND source_id=? AND source_ref=? AND mode_scope=?").run(next.source.ref,bound.scope,row.id,row.source.ref,oldMode.scope).changes!==1)throw fail("Primary vector binding changed");
+ assertPrimaryVectorRepinProof(db,newConfig,newProof,oldMode,newVectorProof);
+}
+function primaryVectorBackupProof(db,config,ownerSubject,workspace){
+ const row=allRows(db).find(x=>x.state==="primary"),mode=primaryVectorMetadata(db,row,{owner:{subject:ownerSubject},config,workspace});
+ if(!mode||!row||row.source.ref!==config.source.ref||!equal(workspaceSourceIdentity(row.source),workspaceSourceIdentity(config.source)))throw fail("Exact primary vector backup proof unavailable");
+ return {sourceId:row.id,slug:row.slug,ref:row.source.ref,mode:mode.mode,proof:mode.vectorProof};
 }
 function primaryVectorProofStatus(db,row,authority){
  if(authority.config.vector.mode==="disabled"&&!primaryVectorMarker(db)&&!primaryVectorModeRecord(db,row))return "not-applicable";
@@ -558,7 +586,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  function authorize(input,sourceId,ref){return exact(sourceId,ref,current=>ownerSession(input,current))?.access??null;}
  function issueMachineBinding(input,sourceId,ref){
   const verified=exact(sourceId,ref,current=>ownerSession(input,current));
-  if(!verified||verified.access.indexMode!=="fts-only")return null;
+  if(!verified||verified.access.indexMode!=="fts-only"&&!verified.access.vectorProof)return null;
   return Object.freeze({sourceId,slug:verified.access.slug,ref,version:verified.access.version,sourceProof:verified.sourceProof});
  }
  // Internal only: caller passes a persisted, hash-authenticated grant row.
@@ -568,7 +596,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
    const ownerAllowed=current=>{const identity=auth.currentApiGrantOwner();return identity.subject===current.owner.subject&&identity.subject===row.owner_subject&&identity.generationProof===row.owner_generation;};
    if(!scope||row.client_kind!=="sdk-cli"||row.extension_origin!==null||scope.grant_id!==row.id)return null;
    const verified=exact(scope.source_id,row.source_ref,ownerAllowed),access=verified?.access;
-   if(!access||access.slug!==row.source_slug||access.indexMode!=="fts-only"||access.version!==scope.activation_version||verified.sourceProof!==scope.source_proof)return null;
+   if(!access||access.slug!==row.source_slug||access.indexMode!=="fts-only"&&!access.vectorProof||access.version!==scope.activation_version||verified.sourceProof!==scope.source_proof)return null;
    return access;
   }catch{return null;}
  }
@@ -616,4 +644,4 @@ async function main(){
  try{const result=op==="list"?await listSources({configFile}):op==="add"?await addSource({configFile,...io}):op==="index"?await indexSource({configFile,slug,...io}):op==="activate"?await activateSource({configFile,slug,...io}):op==="deactivate"?await deactivateSource({configFile,slug,...io}):op==="rename"?await renameSource({configFile,slug,...io}):op==="repin"?await repinCandidate({configFile,slug,...io}):op==="recover"?await recoverCandidateRepin({configFile,...io}):op==="bind-primary-git"?await bindPrimaryGit({configFile,...io}):op==="verify-primary-vector"?await verifyPrimaryVector({configFile,...io}):await disableSource({configFile,slug,...io});io.write(JSON.stringify(result,null,2));}finally{rl.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e?.code==="LOCAL_SOURCE_REGISTRY_REFUSED"?e.message:"Source registry operation refused");process.exitCode=1;});
-module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};
+module.exports={listSources,addSource,indexSource,activateSource,deactivateSource,disableSource,renameSource,repinCandidate,recoverCandidateRepin,bindPrimaryGit,assertBoundPrimaryGit,primaryGitRepinRow,primaryGitRepinProof,nextPrimaryGitRepinRow,assertPrimaryGitRepinProof,publishPrimaryGitRepin,previewBoundPrimaryGit:previewCandidate,verifyPrimaryVector,readPrimaryVectorGuard,verifyPrimaryVectorGuard,guardPrimaryVectorKnowledge,primaryVectorRepinState,assertPrimaryVectorRepinProof,publishPrimaryVectorRepin,primaryVectorBackupProof,verifyRegistryIndexes,createSelectedSourceAuthority,prepareRuntimePrimaryRegistry,readRuntimeSourceMetadata};

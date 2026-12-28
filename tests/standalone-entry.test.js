@@ -18,6 +18,8 @@ test("demo profile exposes explicit hosted commands, with separate local aliases
  assert.equal(scripts["embedding"],"node runtime/bge-worker.mjs");
  assert.equal(scripts["embedding:demo"],"node demo/bge-worker.mjs");
  assert.equal(scripts["backup:local"],"node standalone/workspace-backup.js backup");
+ assert.equal(scripts["backup:primary-vector"],"node standalone/workspace-backup.js backup-primary-vector");
+ assert.equal(scripts["verify:primary-vector-backup"],"node standalone/workspace-backup.js verify-primary-vector");
  assert.equal(scripts["restore:local"],"node standalone/workspace-backup.js restore");
  for(const command of ["list","add","index","activate","deactivate","disable","rename","repin","recover","bind-primary-git","verify-primary-vector"]){
   assert.equal(scripts["sources:"+command],"node standalone/source-registry.js "+command);

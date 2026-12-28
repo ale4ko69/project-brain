@@ -11,13 +11,13 @@
   if(!SLUG.test(state.source??"")||!REF.test(state.revision??"")||!Array.isArray(state.candidateSources)||state.candidateSources.length>8)throw Error("Invalid source status");
   const result=[{key:"primary:"+state.revision,slug:state.source,ref:state.revision,label:state.source+" (primary)",primary:true}],seen=new Set(),slugs=new Set([state.source]);
   for(const row of state.candidateSources){
-   if(!UUID.test(row?.sourceId??"")||seen.has(row.sourceId)||!SLUG.test(row.slug??"")||slugs.has(row.slug)||!REF.test(row.ref??"")||typeof row.label!=="string"||!row.label.trim()||row.label.length>80||row.indexMode!=="fts-only"||!["branch","unknown","detached","not-applicable"].includes(row.branchState)||row.branchState==="branch"&&(typeof row.branch!=="string"||!row.branch||row.branch.length>128)||row.branchState!=="branch"&&row.branch!==null)throw Error("Invalid candidate status");
+   if(!UUID.test(row?.sourceId??"")||seen.has(row.sourceId)||!SLUG.test(row.slug??"")||slugs.has(row.slug)||!REF.test(row.ref??"")||typeof row.label!=="string"||!row.label.trim()||row.label.length>80||!["fts-only","lexical-chroma","semantic-bge"].includes(row.indexMode)||!["branch","unknown","detached","not-applicable"].includes(row.branchState)||row.branchState==="branch"&&(typeof row.branch!=="string"||!row.branch||row.branch.length>128)||row.branchState!=="branch"&&row.branch!==null)throw Error("Invalid candidate status");
    seen.add(row.sourceId);slugs.add(row.slug);const branch=row.branchState==="branch"?" · "+row.branch:row.branchState==="detached"?" · detached":row.branchState==="not-applicable"?" · folder":" · branch unavailable";
-   result.push({key:row.sourceId+":"+row.ref,sourceId:row.sourceId,slug:row.slug,ref:row.ref,label:row.label+" ("+row.slug+")"+branch,primary:false});
+   result.push({key:row.sourceId+":"+row.ref+":"+row.indexMode,indexMode:row.indexMode,sourceId:row.sourceId,slug:row.slug,ref:row.ref,label:row.label+" ("+row.slug+")"+branch,primary:false});
   }
   return result;
  }
- function sourceNote(){const source=selected();text("grantSourceRef",source?"Source: "+source.slug+" · Exact revision: "+source.ref+(source.primary?" · Primary":" · FTS / CodeGraph only"):"Choose an approved source explicitly. Chrome credentials are primary-only.");}
+ function sourceNote(){const source=selected();text("grantSourceRef",source?"Source: "+source.slug+" · Exact revision: "+source.ref+(source.primary?" · Primary":source.indexMode==="fts-only"?" · FTS / CodeGraph only":source.indexMode==="semantic-bge"?" · Semantic BGE + FTS / CodeGraph":" · Lexical Chroma (not semantic AI)"):"Choose an approved source explicitly. Chrome credentials are primary-only.");}
  async function renderChoices(initial=false){
   const picker=$("grantSource"),available=allowed(),current=++choiceGeneration;sourceUpdating=true;controls();picker.replaceChildren();
   for(const source of available){const option=document.createElement("sl-option");option.value=source.key;option.textContent=source.label;picker.append(option);}
@@ -45,7 +45,7 @@
   busy=true;controls();try{
    const body={clientKind,extensionOrigin:clientKind==="chrome-extension"?"chrome-extension://"+id:null,ttlMinutes,...(source.primary?{}:{sourceId:source.sourceId,ref:source.ref})};
    const result=(await post("/auth/local/api-grants/issue",body)).result,grant=result.grant;
-   if(!/^[A-Za-z0-9_-]{43}$/.test(result.credential??"")||grant?.source!==source.slug||grant.revision!==source.ref||grant.clientKind!==clientKind||grant.status!=="active"||(!source.primary?grant.sourceId!==source.sourceId:grant.sourceId!==undefined))throw Error("Grant scope mismatch");
+   if(!/^[A-Za-z0-9_-]{43}$/.test(result.credential??"")||grant?.source!==source.slug||grant.revision!==source.ref||grant.clientKind!==clientKind||grant.status!=="active"||(!source.primary?grant.sourceId!==source.sourceId||grant.indexMode!==source.indexMode:grant.sourceId!==undefined))throw Error("Grant scope mismatch");
    credential=result.credential;text("issuedCredential",credential);text("issuedScope",grant.source+" · Exact revision: "+grant.revision);$("issuedPanel").hidden=false;
    await refreshGrants();text("grantStatus",canManage?"Credential issued once. Copy and dismiss it.":"Credential issued once; current status could not be refreshed. Copy privately and verify before use.");
   }catch{clearCredential();text("grantStatus","Credential issuance failed. Refresh the approved source and check your owner session and active grant limit.");}finally{busy=false;controls();}
