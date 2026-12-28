@@ -343,3 +343,8 @@
 !/tests/public-project-brain-staging.test.js
 
 !/tests/mobile-page-routes.test.js
+
+!/docs/development-researcher-source-scope.md
+
+!/standalone/research-source-status.js
+!/tests/research-source-status.test.js
