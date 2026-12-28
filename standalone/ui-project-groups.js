@@ -47,7 +47,7 @@
    host.append(box);
   }
  }
- async function refresh(){const result=await post("list");if(!Array.isArray(result.groups)||!Array.isArray(result.sources))throw Error();groups=result.groups;sources=result.sources;const cap=$("projectGroupCapability");if(cap)cap.textContent=result.groupChatEnabled===true?"In Chat, select an active group for retrieval across its approved repository snapshots. No source is scanned again.":"This is organization only; grouped search and Chat are not enabled.";reset();render();}
+ async function refresh(){const result=await post("list");if(!Array.isArray(result.groups)||!Array.isArray(result.sources))throw Error();groups=result.groups;sources=result.sources;const cap=$("projectGroupCapability");if(cap)cap.textContent=result.groupChatEnabled===true?"In Chat, select an active group for retrieval across its approved repository snapshots. When configured and available, group AI answers can be selected explicitly. No source is scanned again.":"This is organization only; grouped search and Chat are not enabled.";reset();render();}
  $("projectGroupMain").addEventListener("sl-change",()=>{const value=$("projectGroupRelated").value;options($("projectGroupRelated"),{related:true,selected:Array.isArray(value)?value:[]});preview();});
  $("projectGroupRelated").addEventListener("sl-change",preview);
  $("projectGroupCancel").addEventListener("click",reset);
