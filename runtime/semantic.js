@@ -56,4 +56,8 @@ function splitEmbeddingChunks(text){
  const chunks=[]; for(let n=0;n<text.length;n+=CHUNK_STRIDE){const value=text.slice(n,n+CHUNK_SIZE).trim();if(value)chunks.push(value);}
  return chunks;
 }
-module.exports={bgeArtifactIdentity,createBgeEmbedding,splitEmbeddingChunks,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE};
+// The default/ordinary source bound is unchanged. Only explicitly configured
+// hosted reviewed Brain semantic adapters may pass a larger capped budget.
+const DEFAULT_VECTOR_CHUNKS=2600,MAX_BRAIN_VECTOR_CHUNKS=3500;
+function semanticChunkLimit(slug,brainMaxChunks=DEFAULT_VECTOR_CHUNKS){if(!Number.isSafeInteger(brainMaxChunks)||brainMaxChunks<DEFAULT_VECTOR_CHUNKS||brainMaxChunks>MAX_BRAIN_VECTOR_CHUNKS)throw Error("Invalid Brain semantic chunk budget");return slug==="project-brain"?brainMaxChunks:DEFAULT_VECTOR_CHUNKS;}
+module.exports={DEFAULT_VECTOR_CHUNKS,MAX_BRAIN_VECTOR_CHUNKS,semanticChunkLimit,bgeArtifactIdentity,createBgeEmbedding,splitEmbeddingChunks,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE};

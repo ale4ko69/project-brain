@@ -1,6 +1,6 @@
 "use strict";
 const {createPrivateChroma}=require("../runtime/vector");
-const {createBgeEmbedding,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE}=require("../runtime/semantic");
+const {createBgeEmbedding,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE,DEFAULT_VECTOR_CHUNKS,semanticChunkLimit}=require("../runtime/semantic");
 function loopback(raw,minimum=1024){
  if(typeof raw!=="string"||!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/$/.test(raw))return false;
  try{const parsed=new URL(raw),port=Number(parsed.port);return parsed.href===raw&&port>=minimum&&port<=65535;}catch{return false;}
@@ -12,11 +12,12 @@ function validateLocalVector(vector,origin){
  if(keys==="embeddingUrl,mode,url"&&vector.mode==="semantic-bge"&&loopback(vector.url)&&loopback(vector.embeddingUrl)&&vector.url!==vector.embeddingUrl&&vector.url!==origin+"/"&&vector.embeddingUrl!==origin+"/")return {...vector};
  throw Error("Explicit disabled vector, isolated loopback lexical Chroma, or separate loopback semantic BGE and Chroma services required");
 }
-async function createLocalVector({vector,namespace,request=fetch,embeddingRequest=fetch,signal=null}={}){
+async function createLocalVector({vector,namespace,request=fetch,embeddingRequest=fetch,signal=null,brainMaxChunks=DEFAULT_VECTOR_CHUNKS}={}){
+ semanticChunkLimit("project-brain",brainMaxChunks);if(brainMaxChunks!==DEFAULT_VECTOR_CHUNKS&&vector.mode!=="semantic-bge")throw Error("Brain chunk budget requires strict semantic mode");
  if(vector.mode==="disabled")return {adapter:null,health:async()=>({status:"disabled",mode:"disabled"})};
  const embedding=vector.mode==="semantic-bge"?createBgeEmbedding(vector.embeddingUrl,{request:embeddingRequest,strictArtifact:true}):null;
  if(embedding)await embedding.health({signal});
- const adapter=createPrivateChroma(vector.url,{request,embedding,namespace});
+ const adapter=createPrivateChroma(vector.url,{request,embedding,namespace,brainMaxChunks});
  async function health(slug,ref){
   const mode=vector.mode,meta=embedding?{model:BGE_MODEL,dimensions:BGE_DIMENSIONS,chunkSize:CHUNK_SIZE,chunkStride:CHUNK_STRIDE}:{};
   try{

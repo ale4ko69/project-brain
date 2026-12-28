@@ -1,12 +1,14 @@
 "use strict";
 const {lexicalVector}=require("./knowledge");
 const {createHash}=require("node:crypto");
-const {splitEmbeddingChunks,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE}=require("./semantic");
+const {splitEmbeddingChunks,BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE,semanticChunkLimit,DEFAULT_VECTOR_CHUNKS}=require("./semantic");
 const {canonicalSourcePath}=require("../shared/source-access-policy");
-function assertVectorBudget(count,semantic){if(!Number.isSafeInteger(count)||count<0||count>(semantic?2600:2000))throw Error("Demo vector chunk budget exceeded");}
-function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}={}){
+function assertVectorBudget(count,semantic){return assertChunkLimit(count,semantic?DEFAULT_VECTOR_CHUNKS:2000);}
+function assertChunkLimit(count,limit){if(!Number.isSafeInteger(count)||count<0||count>limit)throw Error("Demo vector chunk budget exceeded");}
+function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null,brainMaxChunks=DEFAULT_VECTOR_CHUNKS}={}){
  if(namespace!==null&&(typeof namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(namespace)))throw Error("Invalid vector namespace");
- const strictLocal=Boolean(namespace),strictSemantic=Boolean(namespace&&embedding);
+ const strictLocal=Boolean(namespace),strictSemantic=Boolean(namespace&&embedding);semanticChunkLimit("project-brain",brainMaxChunks);if(brainMaxChunks!==DEFAULT_VECTOR_CHUNKS&&!strictSemantic)throw Error("Brain chunk budget requires strict semantic namespace");
+ const limit=slug=>embedding?semanticChunkLimit(slug,brainMaxChunks):2000;
  if(strictSemantic&&(embedding.model!==BGE_MODEL||embedding.dimensions!==BGE_DIMENSIONS||embedding.mode!=="semantic-bge-small-en-v1.5"))throw Error("Invalid local BGE adapter contract");
  const bodyContract="semantic-body-v2",artifactDigest=strictSemantic?embedding.artifactDigest:null;
  if(strictSemantic&&(typeof artifactDigest!=="string"||! /^[a-f0-9]{64}$/.test(artifactDigest)))throw Error("Verified local BGE artifact identity required");
@@ -49,7 +51,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
   const metadata=col.metadata;
   const expected=contract(slug,ref,metadata.expectedCount,metadata.snapshotDigest,state,metadata);
   return Boolean(col.name===name(slug,ref)&&typeof col.id==="string"&&col.id&&
-   Number.isSafeInteger(metadata.expectedCount)&&metadata.expectedCount>0&&metadata.expectedCount<=(embedding?2600:2000)&&
+   Number.isSafeInteger(metadata.expectedCount)&&metadata.expectedCount>0&&metadata.expectedCount<=limit(slug)&&
    (!strictSemantic||Number.isSafeInteger(metadata.embeddedCount)&&metadata.embeddedCount>=0&&Number.isSafeInteger(metadata.reusedCount)&&metadata.reusedCount>=0&&metadata.embeddedCount+metadata.reusedCount===metadata.expectedCount)&&
    typeof metadata.snapshotDigest==="string"&&/^[a-f0-9]{64}$/.test(metadata.snapshotDigest)&&
    (count===null||metadata.expectedCount===count)&&(digest===null||metadata.snapshotDigest===digest)&&
@@ -61,7 +63,7 @@ function createPrivateChroma(base,{request=fetch,embedding=null,namespace=null}=
  function chunksFor(slug,ref,pages){
   if(!Array.isArray(pages))throw Error("Invalid local vector source snapshot");
   const chunks=embedding?pages.flatMap(p=>splitEmbeddingChunks(p.content).map((content,i)=>({path:p.path,content,chunk:i}))):pages.map(p=>({...p,chunk:0}));
-  assertVectorBudget(chunks.length,Boolean(embedding));
+  assertChunkLimit(chunks.length,limit(slug));
   let snapshotDigest=null;
   if(strictLocal){
    if(!chunks.length||!fullRef(ref)||chunks.some(c=>canonicalSourcePath(c.path)!==slug)||new Set(chunks.map(vectorId)).size!==chunks.length)throw Error("Invalid local vector source snapshot");
