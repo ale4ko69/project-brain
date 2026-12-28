@@ -39,6 +39,10 @@ The source-status update was deployed and verified from demo commit `ba7f7808fe6
 
 - The branch includes standalone owner-only manual Researcher dispatch across exact authorized candidate pins, the existing shared worker’s approved deterministic initial-index queue, and group machine REST/SDK/CLI/stdio MCP with explicit owner-issued read-only credentials (#171, #172, #174, #176). These are local regression capabilities only, not remotely enabled hosted features. Runtime group retrieval helper and knowledge changes are source-only; the verified hosted checkpoint is still #175.
 
+### Standalone tracked updates (source parity only)
+
+- Local owner-approved named-branch tracking, live two-step Git/folder onboarding, one-worker A/B/C priority and failure isolation, and explicit Linux public GitHub HTTPS polling with private bounded object storage are included in demo source for standalone local regression (#180, #181, #182). Fixed pins do not advance. The synthetic acceptance covered tracked update/registration behavior, while the existing hosted environment passed only a bounded credential-free HTTPS reference lookup. No hosted tracked update, fetch, rescan, schedule or republish is claimed by this parity promotion.
+
 ### Scope and pending work
 
 The hosted demo remains limited to the approved public sources and existing access policies. Standalone arbitrary project group configuration, dependency evidence, machine credentials and group AI are not hosted capabilities. The fixed hosted group is retrieval-only. Full secondary-repository Researcher execution is not claimed as restored. Complete-only group AI is a standalone capability; hosted group AI and group AI streaming are not enabled.

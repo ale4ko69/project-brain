@@ -9,7 +9,7 @@ function createResearcherWorker({enabled=false,schedules,indexQueue=null,pollMs=
  const status=()=>({enabled,indexingEnabled:Boolean(indexQueue),indexingPending:Boolean(indexQueue?.hasWork()),state:!enabled?"disabled":stopping?(active?"stopping":"stopped"):!started?"not-started":active?"running":"waiting",lastTick,lastCheckedAt,pollMs});
  function schedule(){
   if(!canRun()||!started||stopping||timer!==null||active)return;
-  timer=setTimer(()=>{timer=null;return run();},pollMs);
+  timer=setTimer(()=>{timer=null;return run();},indexQueue?.initialDue?.()?Math.min(1000,pollMs):pollMs);
  }
  async function run(){
   if(!canRun()||!started||stopping||active)return;
@@ -23,6 +23,7 @@ function createResearcherWorker({enabled=false,schedules,indexQueue=null,pollMs=
   finally{lastCheckedAt=clock().getTime();active=null;controller=null;schedule();}
  }
  function start(){if(started||stopping)return;started=true;schedule();}
+ function wake(){if(!started||stopping||active)return;if(timer!==null){clearTimer(timer);timer=null;}schedule();}
  async function stop(){
   stopping=true;
   if(timer!==null){clearTimer(timer);timer=null;}
@@ -31,6 +32,6 @@ function createResearcherWorker({enabled=false,schedules,indexQueue=null,pollMs=
   // including its ledger/artifact/occurrence transaction and recovery state.
   if(active)try{await active;}catch{}
  }
- return Object.freeze({start,stop,status});
+ return Object.freeze({start,stop,status,wake});
 }
 module.exports={createResearcherWorker};

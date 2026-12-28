@@ -59,7 +59,7 @@ function bindWorkspace(config,ownerSubject){
  if(record?.version!==1||record.identity!==identity||typeof record.namespace!=="string"||!/^pb-local-[a-f0-9]{16}$/.test(record.namespace))throw Error("Runtime already belongs to another source, owner or vector configuration");
  return record;
 }
-async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport,requireInstallerConfig=false,schedulerEnabled=process.env.PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED==="true",schedulerClock=()=>new Date(),schedulerTimers={}}={}){
+async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fetch,workloadEnv=process.env,workloadRequest=fetch,smtpEnv=process.env,smtpCreateTransport,requireInstallerConfig=false,schedulerEnabled=process.env.PROJECT_BRAIN_RESEARCH_SCHEDULER_ENABLED==="true",schedulerClock=()=>new Date(),schedulerTimers={},originSyncExecute}={}){
  const config=validateConfig(raw),{runtimeDir,source,vector}=config;
  const {assertNoRepinJournal,assertCurrentFolderConfig}=require("./folder-repin");assertNoRepinJournal(runtimeDir);
  let auth=createLocalOwnerAuth({directory:runtimeDir,origin:config.origin});
@@ -100,7 +100,8 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const chat=createLocalChat({db,auth,knowledge,source,workloads});
   const chatGate=createLocalChatGate(),selectedChat=createSelectedChatHttp({db,auth,history,knowledge,ftsKnowledge:selectedFts,workloads,profiles,gate:chatGate});
   const {researcher,schedules}=createScheduledResearcherRuntime({db,auth,ownerDirectory:runtimeDir,knowledge,source,workloads,sourceAllowed:(_owner,approved)=>approved.slug===source.slug&&approved.ref===source.ref,exclusiveRuntime:true,workerEnabled:schedulerEnabled,clock:schedulerClock});
-  const indexQueue=require("./source-registry").createRuntimeIndexQueue({db,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,lockFd:fd,selectedAuthority,researcher,vectorAdapter,clock:schedulerClock});
+  const indexQueue=require("./source-registry").createRuntimeIndexQueue({db,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,lockFd:fd,selectedAuthority,researcher,auth,vectorAdapter,originSync:require("./approved-github-sync").createApprovedGitHubSync({runtimeDir:config.runtimeDir,...(originSyncExecute?{execute:originSyncExecute}:{})}),clock:schedulerClock});
+  researcher.bindIndexPriority(indexQueue.initialDue);
   worker=createResearcherWorker({enabled:schedulerEnabled,schedules,indexQueue,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
   const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
   const researchSourceStatus=require("./research-source-status").createResearchSourceStatus({db,auth,source,authority:selectedAuthority,researcher});
@@ -111,7 +112,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const groupChat=require("./group-chat-http").createGroupChatHttp({db,auth,workspaceIdentity:binding.identity,groupRuntime:groupRetrieval,chatGate,workloads});
   const membersHttp=require("./members-http").createMembersHttp({db,auth,ownerSubject:auth.getAdminSubject(),workspaceIdentity:binding.identity,origin:config.origin,authority:selectedAuthority,primaryAuthority:primaryTeamAuthority,ftsKnowledge:selectedFts,knowledge,vectorAdapter});
   const teamsHttp=require("./teams-http").createTeamsHttp({db,auth,workspaceIdentity:binding.identity,ownerSubject:auth.getAdminSubject()});
-  const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace});
+  const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,registration:indexQueue.registration,wake:worker.wake});
   const dashboard=createLocalDashboard({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),workloads,worker});
   const handle=createHandler({profile:"local",sourceSlug:source.slug,retrievalAdmission:null,auth,knowledge,chat,history,profiles,localWorkspace:{sourceSlug:source.slug,chatGate,allowLocalOtp:!!auth.otp,loginHtml,setupHtml,renderChat:html=>renderChat(html,source.slug,vector.mode,sourceKind(source))}});
   const apiRoutes=require("./api-grants").createLocalApiRoutes({db,auth,knowledge,source,origin:config.origin,candidateAuthority:selectedAuthority,ftsKnowledge:selectedFts,vectorAdapter});
