@@ -107,6 +107,19 @@ function normalizeSourceOptions(values){
  });
  if(out.filter(s=>s.primary).length!==1)throw Error("Primary source unavailable");return out;
 }
+function normalizeHostedOptions(values){
+ if(!Array.isArray(values)||!values.length||values.length>2)throw Error("Source list unavailable");
+ const labels={"ai-agent-fabric":"AI Agent Fabric","project-brain":"Project Brain"},seen=new Set();
+ return values.map(v=>{
+  if(!v||!Object.hasOwn(labels,v.slug)||seen.has(v.slug)||v.label!==labels[v.slug]||typeof v.ref!=="string"||!sourceRef.test(v.ref))throw Error("Invalid hosted source metadata");
+  let counts=null;if(v.counts!==null&&v.counts!==undefined){if(!["indexedFiles","graphNodes","graphEdges","vectorCount"].every(k=>v.counts[k]===null||Number.isSafeInteger(v.counts[k])&&v.counts[k]>=0))throw Error("Invalid source counts");counts=Object.freeze({...v.counts});}
+  seen.add(v.slug);return Object.freeze({sourceId:v.slug,slug:v.slug,label:v.label,ref:v.ref,primary:v.slug==="ai-agent-fabric",indexMode:"Read-only demo",branchState:"unknown",branch:null,kind:"git",counts});
+ });
+}
+function hostedScopeHeaders(scope){return scope?{"X-Project-Brain-Source":scope.slug,"X-Project-Brain-Ref":scope.ref}:{};}
+function validHostedResult(result,scope,{historical=false}={}){
+ return Boolean(scope&&result&&Array.isArray(result.citations)&&result.citations.every(c=>displayCitation(c)&&c.path.startsWith(scope.slug+"/")&&(historical&&scope.primary||c.ref===scope.ref)));
+}
 function sourceLabel(s){const branch=s.branchState==="branch"?s.branch:s.branchState==="detached"?"Detached HEAD":s.branchState==="not-applicable"?"Folder snapshot":"Branch not recorded";return s.label+(s.label===s.slug?"":" ("+s.slug+")")+" · "+branch;}
 function sameSource(actual,expected){return Boolean(actual&&expected&&actual.sourceId===expected.sourceId&&actual.ref===expected.ref&&actual.slug===expected.slug);}
 function validSelectedResult(result,source){return !source||sameSource(result?.source,source)&&Array.isArray(result.citations)&&result.citations.every(c=>displayCitation(c)&&c.path.startsWith(source.slug+"/")&&c.ref===source.ref);}
@@ -130,9 +143,9 @@ async function readChatResponse(response,{signal,source=null,onStage=()=>{},onSe
   throw Error("Incomplete stream");
  }finally{signal?.removeEventListener("abort",cancel);cancel();}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,chatJson,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,sourceLabel,sameSource,validSelectedResult,verifiedArtifactCode,responseCopyText};
+if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,chatJson,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,normalizeHostedOptions,hostedScopeHeaders,validHostedResult,sourceLabel,sameSource,validSelectedResult,verifiedArtifactCode,responseCopyText};
 if(typeof document!=="undefined")(()=>{
- const localWorkspace=document.body?.dataset?.workspace==="local";
+ const localWorkspace=document.body?.dataset?.workspace==="local",hostedSelected=document.getElementById("localSourcePickerWrap")?.dataset?.hostedCatalog==="true";
  const el=id=>document.getElementById(id),messages=el("chatMessages"),input=el("chatInput"),button=el("btnSend");
  let csrf=null,busy=false,controller=null,generation=0,answerMode="retrieval",aiAvailable=false,verifiedProfile=null,activeChatId=null,chats=[],historyReady=false,selectionBusy=false;
  let selectedMode=false,sourceScope=null,sourceOptions=[],loadedHistory=null,historyVersion=0;const scopeCurrent=scope=>!selectedMode||scope!==null&&sourceScope===scope;const staleSource=()=>Object.assign(Error("Source selection changed"),{code:"STALE_SOURCE"});const showScopedError=(scope,text)=>{if(scopeCurrent(scope))append("error",text);};
@@ -327,12 +340,15 @@ if(typeof document!=="undefined")(()=>{
   if(!csrf)throw Error("Sign in required");
   if(selectedMode&&!scopeCurrent(scope))throw staleSource();
   const mutating=!["get","list"].includes(path);if(mutating)invalidateHistory();
-  const response=await fetch(selectedMode?"/local/sources/chats/"+path:"/auth/chats/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(selectedMode?{...body,sourceId:scope.sourceId,ref:scope.ref}:body)});
+  const response=await fetch(selectedMode&&!hostedSelected?"/local/sources/chats/"+path:"/auth/chats/"+path,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf,...(hostedSelected?hostedScopeHeaders(scope):{})},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(selectedMode&&!hostedSelected?{...body,sourceId:scope.sourceId,ref:scope.ref}:body)});
   if(!scopeCurrent(scope))throw staleSource();
   if(response.status===401){invalidateHistory();csrf=null;location.replace("/login");throw Error("Sign in required");}
   if(!response.ok){invalidateHistory();throw Error("Chat unavailable");}const value=await response.json();
   if(!scopeCurrent(scope))throw staleSource();
-  if(selectedMode){
+  if(hostedSelected){
+   const validChat=c=>c&&sourceUuid.test(c.id||"");
+   if(value.chat&&!validChat(value.chat)||value.chats&&(!Array.isArray(value.chats)||value.chats.some(c=>!validChat(c)))||value.turns&&(!Array.isArray(value.turns)||value.turns.some(t=>!validHostedResult(t.result,scope,{historical:true}))))throw Error("Source history mismatch");
+  }else if(selectedMode){
    const validChat=c=>c?.sourceId===scope.sourceId&&c.sourceSlug===scope.slug&&sourceUuid.test(c.id||"");
    if(!sameSource(value.source,scope)||value.chat&&!validChat(value.chat)||value.chats&&(!Array.isArray(value.chats)||value.chats.some(c=>!validChat(c))))throw Error("Source history mismatch");
    if(value.turns&&(!Array.isArray(value.turns)||value.turns.some(t=>!Array.isArray(t.result?.citations)||t.result.citations.some(c=>!displayCitation(c)||!c.path.startsWith(scope.slug+"/")||t.sourceRef!==c.ref))))throw Error("Source turn mismatch");
@@ -372,7 +388,7 @@ if(typeof document!=="undefined")(()=>{
  el("deleteChatCancel").addEventListener("click",()=>el("deleteChatDialog").hide());
  el("renameChatConfirm").addEventListener("click",async e=>{e.preventDefault();if(!renameTarget)return;const target=renameTarget;if(!scopeCurrent(target.scope))return;try{await historyPost("rename",{id:target.id,title:el("renameChatInput").value},target.scope);if(!scopeCurrent(target.scope))return;el("renameChatDialog").hide();await refreshChats(target.scope);const current=chats.find(c=>c.id===activeChatId);if(current)el("chatHeaderTitle").textContent=current.title;}catch{showScopedError(target.scope,"Unable to rename chat.");}});
  el("deleteChatConfirm").addEventListener("click",async()=>{if(!deleteTarget)return;const target=deleteTarget;if(!scopeCurrent(target.scope))return;try{await historyPost("delete",{id:target.id},target.scope);if(!scopeCurrent(target.scope))return;el("deleteChatDialog").hide();if(target.id===activeChatId){generation++;controller?.abort();activeChatId=null;clearConversation();}await refreshChats(target.scope);}catch{showScopedError(target.scope,"Unable to delete chat.");}});
- const sourcePicker=el("localSourcePicker"),sourceNote=el("localSourceRef"),sourceWrap=el("localSourcePickerWrap"),collapsedSource=el("collapsedSourceButton"),sourceKey="pb.local-source-selection";
+ const sourcePicker=el("localSourcePicker"),sourceNote=el("localSourceRef"),sourceWrap=el("localSourcePickerWrap"),collapsedSource=el("collapsedSourceButton"),sourceKey=hostedSelected?"pb.hosted-source-selection":"pb.local-source-selection";
  async function switchSource(option,{persist=true}={}){
   if(!selectedMode||!option||!sourceOptions.includes(option)||sameSource(sourceScope,option))return;
   invalidateHistory();generation++;selectionGeneration++;viewerGeneration++;controller?.abort();
@@ -381,17 +397,17 @@ if(typeof document!=="undefined")(()=>{
   for(const id of ["renameChatDialog","deleteChatDialog","sourceViewer"]){const dialog=el(id);if(dialog?.open)dialog.hide();}
   for(const dialog of document.querySelectorAll("sl-dialog[data-chat-confirmation]"))if(dialog.open)dialog.hide();
   if(el("sourceViewerText"))el("sourceViewerText").textContent="";
-  input.value="";renderChatList();clearConversation();sourcePicker.value=option.sourceId;sourceNote.textContent="Pinned revision: "+option.ref+" · "+option.indexMode;
+  input.value="";renderChatList();clearConversation();sourcePicker.value=option.sourceId;sourceNote.textContent="Pinned revision: "+option.ref+" · "+option.indexMode+(option.counts?" · "+(option.counts.indexedFiles??"Unavailable")+" files, "+(option.counts.graphNodes??"Unavailable")+" graph nodes, "+(option.counts.graphEdges??"Unavailable")+" graph edges, "+(option.counts.vectorCount??"Unavailable")+" vectors":"");
   if(persist)try{sessionStorage.setItem(sourceKey,JSON.stringify({sourceId:option.sourceId,ref:option.ref}));}catch{}
   try{await refreshChats(scope);if(!scopeCurrent(scope))return;if(chats.length)await selectChat(chats[0].id,scope);if(scopeCurrent(scope)){historyReady=true;button.disabled=busy||selectionBusy;}}
   catch{if(scopeCurrent(scope)){historyReady=false;button.disabled=true;sourceNote.textContent="Pinned revision: "+option.ref+" · This source history is unavailable. Select another approved source explicitly or reload.";append("error","Conversation history unavailable for the selected source.");}}
  }
  async function initializeSources(){
   sourceWrap.hidden=false;collapsedSource.hidden=false;sourcePicker.disabled=true;sourceNote.textContent="Loading approved sources…";
-  const response=await fetch("/local/sources/chats/available",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:"{}"});
-  if(!response.ok)throw Error("Source list unavailable");sourceOptions=normalizeSourceOptions((await response.json()).sources);
+  const response=await fetch(hostedSelected?"/auth/demo/sources/available":"/local/sources/chats/available",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:"{}"});
+  if(!response.ok)throw Error("Source list unavailable");sourceOptions=(hostedSelected?normalizeHostedOptions:normalizeSourceOptions)((await response.json()).sources);
   await customElements.whenDefined("sl-select");await customElements.whenDefined("sl-option");
-  sourcePicker.replaceChildren();for(const s of sourceOptions){const option=node("sl-option",null,sourceLabel(s));option.value=s.sourceId;sourcePicker.append(option);}if(sourcePicker.updateComplete)await sourcePicker.updateComplete;sourcePicker.disabled=false;
+  sourcePicker.replaceChildren();for(const s of sourceOptions){const option=node("sl-option",null,hostedSelected?s.label:sourceLabel(s));option.value=s.sourceId;sourcePicker.append(option);}if(sourcePicker.updateComplete)await sourcePicker.updateComplete;sourcePicker.disabled=false;
   let saved=null,hadSaved=false;try{const raw=sessionStorage.getItem(sourceKey);hadSaved=raw!==null;if(hadSaved)saved=JSON.parse(raw);}catch{hadSaved=true;}
   const chosen=hadSaved?sourceOptions.find(s=>s.sourceId===saved?.sourceId&&s.ref===saved?.ref):sourceOptions.find(s=>s.primary);
   if(!chosen){sourcePicker.value="";sourceNote.textContent="Previous source or revision unavailable. Choose an approved source explicitly.";clearConversation();button.disabled=true;return;}
@@ -401,7 +417,7 @@ if(typeof document!=="undefined")(()=>{
  if(collapsedSource)collapsedSource.addEventListener("click",()=>{if(el("chatLayout").classList.contains("is-collapsed"))el("sidebarToggle").click();sourcePicker.focus();});
  window.AIBrainShell.ready.then(async identity=>{
   if(!identity)return;
-  selectedMode=localWorkspace&&identity.email===null;
+  selectedMode=hostedSelected||localWorkspace&&identity.email===null;
   if(selectedMode){try{if(!sourcePicker||!sourceWrap||!sourceNote||!collapsedSource)throw Error("Source selector unavailable");await initializeSources();}catch{historyReady=false;button.disabled=true;if(sourceNote)sourceNote.textContent="Approved sources unavailable. Reload to retry; no source was selected.";append("error","Approved source list unavailable.");}return;}
   try{await refreshChats();if(chats.length)await selectChat(chats[0].id);historyReady=true;button.disabled=false;}catch{historyReady=false;button.disabled=true;append("error","Conversation history unavailable.");}
  });
@@ -412,7 +428,7 @@ if(typeof document!=="undefined")(()=>{
   const current=++viewerGeneration,meta=el("sourceViewerMeta"),text=el("sourceViewerText");viewer.label=citation.path;meta.textContent="Loading indexed snapshot…";text.textContent="";if(!viewer.open)viewer.show();
   if(scope&&(!citation.path.startsWith(scope.slug+"/")||citation.ref!==scope.ref)){meta.textContent="This citation belongs to an older or different approved revision. Its indexed snapshot is unavailable here.";return;}
   try{
-   const candidate=Boolean(scope&&!scope.primary),response=await fetch(candidate?"/local/sources/page":"/source/read",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(candidate?{sourceId:scope.sourceId,ref:scope.ref,path:citation.path}:{path:citation.path,ref:citation.ref})});
+   const candidate=Boolean(scope&&!scope.primary&&!hostedSelected),response=await fetch(candidate?"/local/sources/page":"/source/read",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf,...(hostedSelected?hostedScopeHeaders(scope):{})},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(candidate?{sourceId:scope.sourceId,ref:scope.ref,path:citation.path}:{path:citation.path,ref:citation.ref})});
    const value=await response.json();if(current!==viewerGeneration||!scopeCurrent(scope))return;
    const result=candidate?value.result:value;if(!response.ok||candidate&&!sameSource(value.source,scope)||result?.path!==citation.path||result.ref!==citation.ref)throw Error("Unavailable");
    meta.textContent="Indexed snapshot | Revision "+result.ref+" | Snapshot lines "+result.snapshotLineStart+"–"+result.snapshotLineEnd+(result.truncated?" | Truncated to viewer limit":" | Stored snapshot")+(Number.isSafeInteger(citation.codeLine)&&citation.codeLine>=1&&citation.codeLine<=8*1024*1024?" | Graph code line "+citation.codeLine+" (source body)":"");text.textContent=String(result.text||"");
@@ -484,7 +500,7 @@ if(typeof document!=="undefined")(()=>{
   invalidateHistory();clearSelection();busy=true;button.disabled=true;
   try{if(!activeChatId){const fresh=await historyPost("create",{},scope);if(!scopeCurrent(scope)||generation!==startGeneration)throw staleSource();activeChatId=fresh.chat.id;await refreshChats(scope);}if(!scopeCurrent(scope)||generation!==startGeneration)throw staleSource();}
   catch{busy=false;button.disabled=!csrf||!historyReady||selectionBusy;showScopedError(scope,"Unable to create chat.");return;}
-  const chatId=activeChatId,requestId=crypto.randomUUID(),request={question,mode:answerMode,chatId,requestId,...(scope?{sourceId:scope.sourceId,ref:scope.ref}:{})};
+  const chatId=activeChatId,requestId=crypto.randomUUID(),request={question,mode:answerMode,chatId,requestId,...(scope&&!hostedSelected?{sourceId:scope.sourceId,ref:scope.ref}:{})};
   previousRecovery?.();previousRecovery=null;latestRequest=request;input.value="";const current=generation,attempt=new AbortController();controller=attempt;
   messages.querySelector(".suggestions-container")?.remove();append("user",question);mode("Searching");
   let partial=null,progress=null,stageText=null,elapsed=null,timer=null,committed=false;
@@ -495,9 +511,9 @@ if(typeof document!=="undefined")(()=>{
   }
   function clearPreview(){partial?.closest(".message")?.remove();partial=null;progress?.remove();}
   try{
-   const response=await fetch(scope?"/local/sources/chat":"/search",{method:"POST",headers:{"Accept":"application/x-ndjson","Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",signal:attempt.signal,body:JSON.stringify(request)});
+   const response=await fetch(scope&&!hostedSelected?"/local/sources/chat":"/search",{method:"POST",headers:{"Accept":"application/x-ndjson","Content-Type":"application/json","X-AI-Brain-CSRF":csrf,...(hostedSelected?hostedScopeHeaders(scope):{})},credentials:"same-origin",cache:"no-store",redirect:"error",signal:attempt.signal,body:JSON.stringify(request)});
    if(!scopeCurrent(scope)||current!==generation)return;connection("connected");
-   const {result,status}=await readChatResponse(response,{signal:attempt.signal,source:scope,onStage:stage=>{
+   const {result,status}=await readChatResponse(response,{signal:attempt.signal,source:hostedSelected?null:scope,onStage:stage=>{
     if(scopeCurrent(scope)&&current===generation&&stageText)stageText.textContent=chatStages[stage];
    },onSection:text=>{
     if(!scopeCurrent(scope)||current!==generation||attempt.signal.aborted)return;
@@ -507,6 +523,7 @@ if(typeof document!=="undefined")(()=>{
    clearPreview();if(!scopeCurrent(scope)||current!==generation)return;
    if(status===401){csrf=null;location.replace("/login");return;}
    if(status>=400){append("error",String(result?.error||"Unavailable"));mode("Unavailable");return;}
+   if(hostedSelected&&!validHostedResult(result,scope))throw Error("Source response mismatch");
    if(!result||!["grounded-ai","retrieval-only","no-evidence"].includes(result.status))throw Error("Incomplete response");
    committed=true;if(stopButton)stopButton.disabled=true;render(result,chatId,requestId);
    try{await refreshChats(scope);if(!scopeCurrent(scope))return;const selected=chats.find(c=>c.id===activeChatId);if(selected)el("chatHeaderTitle").textContent=selected.title;}catch{/* A saved answer is still valid if refreshing the list fails. */}
