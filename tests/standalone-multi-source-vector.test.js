@@ -164,3 +164,18 @@ test("explicit primary lexical proof retains diagnostic mode and never recreates
  const row=[...primary.rows.values()][0],original=row.vector;row.vector=Array(256).fill(0);row.vector[0]=1;await assert.rejects(f.start(),/lexical vector integrity/);assert.equal(f.writes.length,old);row.vector=original;
  await f.start();const o=client(f.config.origin);await o.login();const result=await body(await o.post("/search",{question:"Orchid",mode:"retrieval",chatId:f.chatId,requestId:randomUUID()}));assert.equal(result.vectorMode,"lexical-hash (not semantic AI)");assert.equal(result.retrievalStatus.vector,"ready");await f.close();assert.deepEqual(f.deletions,[]);
 });
+
+test("candidate vector machine grants use exact semantic or lexical proof, deny tamper and no fallback",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),row=await index(f,mode);await activate(f);await f.start();const o=client(f.config.origin);await o.login();
+  const grantPath="/auth/local/api-grants/",status=(await body(await o.post(grantPath+"status"))).result;assert.equal(status.candidateSources[0].indexMode,mode);
+  const {credential,grant}=(await body(await o.post(grantPath+"issue",{clientKind:"sdk-cli",extensionOrigin:null,ttlMinutes:60,...payload(row)}))).result;assert.equal(grant.indexMode,mode);
+  const call=(op,input)=>fetch(f.config.origin+"/api/knowledge/v1/"+op,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+credential},body:JSON.stringify(input)}),q={source:row.slug,query:"Cedar"};
+  const response=(await body(await call("search",q))).result;assert.equal(response.revision,row.ref);assert(response.matches.some(c=>c.channels.includes("vector")));assert(response.matches.every(c=>c.path.startsWith(row.slug+"/")));assert.equal(f.queries.at(-1),row.slug);
+  const page={source:row.slug,path:row.slug+"/README.md",revision:row.ref};assert.match((await body(await call("page",page))).result.text,/Cedar/);
+  assert.notEqual((await call("search",{source:"primary",query:"Orchid"})).status,200);
+  const col=collection(f,row.slug),digest=col.metadata.snapshotDigest,count=f.queries.length;col.metadata.snapshotDigest="b".repeat(64);assert.notEqual((await call("search",q)).status,200);assert.notEqual((await call("page",page)).status,200);assert.equal(f.queries.length,count);col.metadata.snapshotDigest=digest;
+  f.setAfterQuery(c=>{if(c===col)c.metadata.snapshotDigest="c".repeat(64);});assert.notEqual((await call("search",q)).status,200);f.setAfterQuery(null);col.metadata.snapshotDigest=digest;
+  f.setAfterQuery(c=>{if(c===col){const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1 WHERE source_id=?").run(row.id);}finally{db.close();}}});assert.notEqual((await call("search",q)).status,200);f.setAfterQuery(null);assert.notEqual((await call("page",page)).status,200);await f.close();
+ }
+});
