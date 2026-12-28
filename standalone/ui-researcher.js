@@ -211,7 +211,7 @@
    await Promise.all(["sl-input","sl-select","sl-option","sl-checkbox","sl-button"].map(n=>customElements.whenDefined(n)));
    const r=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"}),session=await r.json();
    if(!r.ok||session.email!==null||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf||""))throw Error("Sign in with owner password.");
-   csrf=session.csrf;await refresh();await loadWiki();await loadResearchSources();
+   csrf=session.csrf;void window.PBGroupChat?.renderSavedContext(document.getElementById("selectedChatGroupContext"),csrf,"Researcher has its own repository selector. It does not run grouped jobs or schedules.");await refresh();await loadWiki();await loadResearchSources();
   }catch(error){status.textContent=error.message;csrf=null;}
  }
  void bootstrap();

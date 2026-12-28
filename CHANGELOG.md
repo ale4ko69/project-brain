@@ -22,8 +22,12 @@ The combined UI update was deployed from demo commit `d59416b3470c5159dd302ad681
 
 The source-status update was deployed and verified from demo commit `ba7f7808fe65ac25d90995c04a1dfa13ee07e88d`. Both repository and history stores were available, five protected routes including the new source-status route denied anonymous access, and public/local version and canonical asset checks passed. Three mutable databases were backed up and verified; existing source indexes were retained. No real OTP, paid model requests, scans or schedules were run during release verification.
 
+### Source parity awaiting deployment
+
+- Standalone owner-only private group history, scoped Chat UI and optional configured Chat model in explicit complete-only AI mode are now included in demo branch source for local regression (#159, #165, #166, #167). Hosted users do not gain group selection, group API access or model privileges. The current hosted deployment remains the verified #164 checkpoint above.
+
 ### Scope and pending work
 
-The hosted demo remains limited to the approved public sources and existing access policies. Standalone project group settings, retrieval, dependency evidence and history are not hosted group capabilities. Full secondary-repository Researcher execution and group Chat frontend/AI answers are not claimed as restored.
+The hosted demo remains limited to the approved public sources and existing access policies. Standalone project group settings, retrieval, dependency evidence and history are not hosted group capabilities. Full secondary-repository Researcher execution is not claimed as restored. Private group Chat and complete-only AI are standalone capabilities only; hosted groups and group AI streaming are not enabled.
 
 See the [README](README.md) for current hosted and standalone instructions.

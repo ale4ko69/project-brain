@@ -72,8 +72,8 @@ function fuseGroup(scope,results){
 function createGroupRetrieval({resolver,knowledge,ftsKnowledge=knowledge,vectorAdapter=null,dependencies=null}){
  async function check(scope,access,signal){if(signal?.aborted||!scope.current())throw fail();if(access.indexMode!=="fts-only"){if(!access.vectorProof||typeof vectorAdapter?.verifyProof!=="function")throw fail();await vectorAdapter.verifyProof(access.slug,access.ref,access.vectorProof,{signal});}if(signal?.aborted||!scope.current())throw fail();}
  const adapter=access=>access.indexMode==="fts-only"?ftsKnowledge:knowledge;
- async function search(input,{groupId,version,question},signal,deadline=Infinity){
-  const scope=resolver.open(input,groupId,version),results=new Array(scope.internal.length);
+ async function search(input,{groupId,version,question},signal,deadline=Infinity,bound=null){
+  const scope=bound??resolver.open(input,groupId,version);if(scope.scope.groupId!==groupId||scope.scope.groupVersion!==version||!scope.current())throw fail();const results=new Array(scope.internal.length);
   const local=new AbortController(),combined=signal?AbortSignal.any([signal,local.signal]):local.signal;
   let next=0;
   async function worker(){while(next<scope.internal.length){const i=next++,v=scope.internal[i],a=v.access;try{
@@ -102,6 +102,7 @@ function createGroupRetrieval({resolver,knowledge,ftsKnowledge=knowledge,vectorA
   for(const member of scope.internal)await check(scope,member.access,signal);
   if(signal?.aborted||Date.now()>=deadline||!scope.verify()||Date.now()>=deadline)throw fail();return {scope:scope.scope,source:v.public,result};
  }
- return Object.freeze({search,page});
+ async function verifyScope(scope,signal,deadline=Infinity){for(const v of scope.internal)await check(scope,v.access,signal);if(signal?.aborted||Date.now()>=deadline||!scope.verify()||Date.now()>=deadline)throw fail();return true;}
+ return Object.freeze({search,page,verifyScope});
 }
 module.exports={createGroupScopeResolver,createGroupRetrieval,fuseGroup};
