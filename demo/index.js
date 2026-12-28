@@ -8,7 +8,7 @@ const {createPrivateChroma}=require("../runtime/vector");
 const {createBgeEmbedding}=require("../runtime/semantic");
 const {createDemoChat}=require("./chat");
 const {createDemoResearcher}=require("./researcher");const {createManualEnrichment}=require("./researcher-enrichment");
-const {createDemoProfiles}=require("../runtime/profiles");const {createSourcePolicy}=require("./source-policy");const {createPinnedScanner}=require("./scanner");const {createProviderSettings}=require("./provider-settings");const {createDemoObservability}=require("./guest-observability");
+const {createDemoProfiles}=require("../runtime/profiles");const {createSourcePolicy}=require("./source-policy");const {createPinnedScanner}=require("./scanner");const {createFixedVerifiers,createHostedFixedWorker,tryPinnedScanLock}=require("./fixed-index-worker");const {createProviderSettings}=require("./provider-settings");const {createDemoObservability}=require("./guest-observability");
 const {createAuthAdapter}=require("./auth-adapter");
 const {createDemoInvitations}=require("./invitations");
 const {createAdminObservability}=require("./admin-observability");
@@ -34,7 +34,7 @@ function createHandler(options){
  const availableRoute={async handle({req,send,json,authenticateRequest}){
   const identity=await authenticateRequest(req),body=await json(req);if(!body||Object.keys(body).length)return send(400,{error:"Invalid request"});
   const fresh=await authenticateRequest(req);if(fresh.subject!==identity.subject||fresh.role!==identity.role)return send(403,{error:"Source access unavailable"});
-  const sources=await catalog.available(fresh),last=await authenticateRequest(req);if(last.subject!==fresh.subject||last.role!==fresh.role)return send(403,{error:"Source access unavailable"});return send(200,{sources:sources.filter(s=>catalog.permitted(last,s.slug,s.ref))});
+  const sources=await catalog.available(fresh),last=await authenticateRequest(req);if(last.subject!==fresh.subject||last.role!==fresh.role)return send(403,{error:"Source access unavailable"});return send(200,{sources:sources.filter(s=>catalog.permitted(last,s.slug,s.ref)).map(s=>({...s,...(options.fixedIndexWorker?{scheduler:options.fixedIndexWorker.status(s.slug,s.ref)}:{})}))});
  },recover:()=>false};
  const researchSourceRoute={async handle({req,send,json,authenticateRequest}){
   const identity=await authenticateRequest(req),body=await json(req);
@@ -43,7 +43,7 @@ function createHandler(options){
   const fresh=await authenticateRequest(req),same=(a,b)=>a.subject===b.subject&&a.role===b.role;
   if(!same(identity,fresh))return send(403,{error:"Researcher source unavailable"});
   const prior=catalog.proofVersion(fresh,body.slug,body.ref);if(prior===null||typeof options.researchSourceStatus!=="function")return send(403,{error:"Researcher source unavailable"});
-  try{const data=await options.researchSourceStatus(body.slug,body.ref,body.weekStart),last=await authenticateRequest(req);if(!same(fresh,last)||catalog.proofVersion(last,body.slug,body.ref)!==prior||data.source.slug!==body.slug||data.source.ref!==body.ref)throw Error();return send(200,data);}catch{return send(403,{error:"Researcher source unavailable"});}
+  try{const data=await options.researchSourceStatus(body.slug,body.ref,body.weekStart),last=await authenticateRequest(req);if(!same(fresh,last)||catalog.proofVersion(last,body.slug,body.ref)!==prior||data.source.slug!==body.slug||data.source.ref!==body.ref)throw Error();return send(200,{...data,researcher:{...data.researcher,manualVerificationEnabled:last.role==="admin"&&data.researcher?.manualVerificationEnabled===true}});}catch{return send(403,{error:"Researcher source unavailable"});}
  },recover:()=>false};
  const routeFor=url=>groups?.matches(url)?groups:catalog&&url==="/auth/demo/researcher/source-status"?researchSourceRoute:catalog&&url==="/auth/demo/sources/available"?availableRoute:admission.matches(url)?admission:admin.matches(url)?admin:null;
  const hostedAdmissionRoutes=Object.freeze({matches:url=>Boolean(routeFor(url)),handle:context=>routeFor(context.req.url).handle(context),recover:context=>routeFor(context.req.url)?.recover(context)||false});
@@ -80,14 +80,14 @@ function config(env){
 const demoSourceOrigin="https://github.com/ale4ko69/ai-agent-fabric.git";
 async function runIndex(env,c,knowledge,allowed=()=>true){
  env=normalizeConfigEnv(env);
- if(!allowed())throw Error("Source disabled");const lock=path.join(c.actual,".pinned-scan.lock");const fd=fs.openSync(lock,"wx",0o600);try{
+ if(!allowed())throw Error("Source disabled");const release=tryPinnedScanLock(c.actual);if(!release)throw Error("Scanner already running or interrupted review required");try{
  const source=env.SOURCE_CHECKOUT_DIR,ref=env.SOURCE_PINNED_REF;
  if(!source||!path.isAbsolute(source))throw Error("Explicit approved source directory required");
  const dir=fs.realpathSync(source);
  const scan=await loadApprovedGitSource({approvedSource:true,slug,sourceRoot:path.dirname(dir),checkoutDir:dir,ref,expectedOrigin:demoSourceOrigin},{maxFiles:1000,maxBytes:128*1024,allowed});
  if(!allowed())throw Error("Source disabled");const result=await knowledge.index(scan.slug,scan.files,scan.ref);
  return {status:result.state,source:scan.slug,ref:scan.ref,indexedFiles:scan.files.length,skipped:scan.skipped};
- }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+ }finally{release();}
 }
 async function main(){
  const command=process.argv[2],env=normalizeConfigEnv(process.env);
@@ -121,8 +121,8 @@ async function main(){
   invitations=createDemoInvitations(db,{onGrant:notifications.enqueueInvitation,defaultDailyLimit:Number(env.DEMO_GUEST_DEFAULT_DAILY_REQUESTS||30),maxDailyLimit:Number(env.DEMO_GUEST_MAX_DAILY_REQUESTS||100)});
  }
  const auth=createAuthAdapter({env,lookupInvitation:invitations?.lookupInvitation,bindIdentity:invitations?.bindIdentity,getAdminSubject:invitations?.getAdminSubject,diagnostic:event=>console.log(JSON.stringify(event))});
- const sourcePolicy=auth?createSourcePolicy(db,{getAdminSubject:invitations.getAdminSubject}):null;const scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;const adminApi=auth?createAdminObservability({db,vector:c.vector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size}):null;
- const guestObservability=auth?createDemoObservability({db,sourcePolicy,vector:c.vector}):null;let history=null,profiles=null,historyDb=null;
+ const sourcePolicy=auth?createSourcePolicy(db,{getAdminSubject:invitations.getAdminSubject}):null;let fixedWorker=null;if(env.DEMO_RESEARCH_INDEX_WORKER_ENABLED==="true"&&sourcePolicy&&secondary){try{const minutes=env.DEMO_RESEARCH_INDEX_VERIFY_INTERVAL_MINUTES??"60";if(!/^\d{2,5}$/.test(minutes))throw Error();fixedWorker=createHostedFixedWorker({db,root:c.actual,intervalMinutes:Number(minutes),sources:createFixedVerifiers({db,knowledge,vector:c.vector,sourcePolicy,fabricRef:env.SOURCE_PINNED_REF,secondary})});}catch{console.error("Fixed-pin scheduler unavailable; no work started.");}}const scanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,fixedWorker,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;const adminApi=auth?createAdminObservability({db,vector:c.vector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size}):null;
+ const guestObservability=auth?createDemoObservability({db,sourcePolicy,vector:c.vector,fixedWorker}):null;let history=null,profiles=null,historyDb=null;
  if(auth){
   const historyFile=path.join(c.actual,"demo-chat.sqlite");
   if(!fs.existsSync(historyFile)){const fd=fs.openSync(historyFile,"wx",0o600);fs.closeSync(fd);}
@@ -131,7 +131,7 @@ async function main(){
   historyDb=new DatabaseSync(historyFile);historyDb.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
   history=createDemoHistory(historyDb,{sourceSlug:slug,legacySourceSlug:slug});profiles=createDemoProfiles(historyDb);
  }
- const common={...(env.DEMO_PROJECT_GROUP_ENABLED==="true"&&secondary&&historyDb?{hostedGroupEnabled:true,hostedGroupHistoryDb:historyDb,hostedGroupFabricIndexMode:env.VECTOR_MODE==="bge"?"semantic-bge":"lexical-chroma"}:{}),token:env.DEMO_ACCESS_TOKEN,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
+ const common={...(env.DEMO_PROJECT_GROUP_ENABLED==="true"&&secondary&&historyDb?{hostedGroupEnabled:true,hostedGroupHistoryDb:historyDb,hostedGroupFabricIndexMode:env.VECTOR_MODE==="bge"?"semantic-bge":"lexical-chroma"}:{}),token:env.DEMO_ACCESS_TOKEN,fixedIndexWorker:fixedWorker,knowledge,chat,auth,invitations,adminApi,history,profiles,sourcePolicy,scanner,providerSettings,guestObservability,notifications,retrievalFallback:env.CHAT_AI_RETRIEVAL_FALLBACK==="true",originalLoginPreview:env.DEMO_ORIGINAL_LOGIN_PREVIEW==="true"};
  async function sourceCounts(selected,ref){
   if(selected===BRAIN)return secondary?.currentProof()?.ref===ref?secondary.counts:null;
   const cp=knowledge.checkpoint.get(slug);if(selected!==slug||cp?.state!=="ready"||cp.ref!==ref)return null;
@@ -139,10 +139,11 @@ async function main(){
   return {indexedFiles:db.prepare("SELECT count(*) n FROM wiki_search WHERE path LIKE ?").get(slug+"/%").n,graphNodes:db.prepare("SELECT count(*) n FROM demo_graph_nodes WHERE slug=?").get(slug).n,graphEdges:db.prepare("SELECT count(*) n FROM demo_graph_edges WHERE slug=?").get(slug).n,vectorCount:detail?.status==="ready"&&detail.ref===ref?detail.count:null};
  }
  let handler;
- try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts})}:{})});}
- catch(e){if(!secondary)throw e;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");handler=createHandler({...common,hostedGroupEnabled:false});}
+ try{handler=createHandler({...common,...(secondary?{secondary,sourceCounts,researchSourceStatus:require("./research-source-status").createHostedResearchSourceReader({db,knowledge,secondary,sourceCounts,fixedWorker,manualVerificationEnabled:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR)})}:{})});}
+ catch(e){if(!secondary)throw e;await fixedWorker?.stop();fixedWorker=null;secondary.close();secondary=null;console.error("Second public source catalog unavailable; existing Fabric service remains available.");const fallbackScanner=auth?createPinnedScanner(db,{sourcePolicy,getAdminSubject:invitations.getAdminSubject,configured:env.SCANNER_UI_ENABLED==="true"&&Boolean(env.SOURCE_CHECKOUT_DIR),ref:env.SOURCE_PINNED_REF,run:({allowed})=>runIndex(env,c,knowledge,allowed)}):null;handler=createHandler({...common,hostedGroupEnabled:false,fixedIndexWorker:null,scanner:fallbackScanner,adminApi:auth?createAdminObservability({db,vector:c.vector,getAdminSubject:invitations.getAdminSubject,sourcePolicy,scanner:fallbackScanner,providerSettings,env,readDbBytes:()=>fs.statSync(filename).size}):null,guestObservability:auth?createDemoObservability({db,sourcePolicy,vector:c.vector}):null});}
  const server=http.createServer(handler);server.requestTimeout=15000;server.headersTimeout=10000;
- server.listen(c.port,"127.0.0.1",()=>console.log("Project Brain retrieval demo listening on VM loopback port 8080"));
+ server.listen(c.port,"127.0.0.1",()=>{fixedWorker?.start();console.log("Project Brain retrieval demo listening on VM loopback port 8080");});
+ if(fixedWorker){let stopping=false;const stop=async()=>{if(stopping)return;stopping=true;await fixedWorker.stop();server.close(()=>process.exit(0));};process.once("SIGTERM",stop);process.once("SIGINT",stop);}
 }
 if(require.main===module)main().catch(()=>{console.error("Demo startup/index failed; verify configuration and approved source. No legacy runtime started.");process.exitCode=1;});
 module.exports={createHandler,config,runIndex};

@@ -64,7 +64,8 @@ async function loadSecondaryRuntime({env,root,pin=PIN,embeddingFactory=createBge
   const currentProof=()=>{try{const current=privatePath(dbFile),p=privatePath(proofFile);if(current.dev!==opened.dev||current.ino!==opened.ino||current.size!==opened.size||current.mtimeMs!==opened.mtimeMs||current.ctimeMs!==opened.ctimeMs||hash(readPrivate(proofFile,64*1024).bytes)!==env.DEMO_SECONDARY_SOURCE_PROOF_SHA256||p.size!==proofBytes.length)return null;return publication;}catch{return null;}};
   const paths=Object.freeze(rows.map(row=>row.path));
   const indexedPaths=()=>{if(!currentProof())throw fail();return paths.slice();};
-  return {slug:BRAIN,origin:ORIGIN,ref:pin.ref,knowledge,historyDb,currentProof,counts,indexedPaths,close(){historyDb.close();db.close();}};
+ const verifyCurrent=async({signal=null}={})=>{const before=currentProof();if(!before||signal?.aborted)throw fail();const actual=await vector.verifyProof(BRAIN,pin.ref,before.vectorProof,{signal});const after=currentProof();if(!after||signal?.aborted||!same(actual,before.vectorProof)||JSON.stringify(after)!==JSON.stringify(before))throw fail();return {...counts};};
+  return {slug:BRAIN,origin:ORIGIN,ref:pin.ref,knowledge,historyDb,currentProof,counts,indexedPaths,verifyCurrent,close(){historyDb.close();db.close();}};
  }catch{try{historyDb?.close();}catch{}try{db?.close();}catch{}return null;}
 }
 module.exports={loadSecondaryRuntime,PIN,validateProof};

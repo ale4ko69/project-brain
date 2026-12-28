@@ -110,7 +110,7 @@ function createAdminObservability({db,vector,getAdminSubject,sourcePolicy=null,s
    counts,vectors,storage:{sqliteBytes:readDbBytes()},providers:{chat:provider("CHAT_AI"),researcher:provider("RESEARCHER_AI")},
    scanner:{mode:"manual",schedulerEnabled:false,sourceCount:snapshotSources().length,historyAvailable:Boolean(scanner),...(scanner?scanner.status(identity):{})},
    usage:usage(),runtime:{uptimeSeconds:Math.floor(process.uptime()),rssBytes:process.memoryUsage().rss,inspectionMs:Date.now()-start},
-   unavailable:["Scheduler cycle history","Full knowledge coverage","Exact provider billing"]
+   unavailable:[...(scanner?.status(identity).schedulerEnabled?[]:["Scheduler cycle history"]),"Full knowledge coverage","Exact provider billing"]
   };
  }
  return {dashboard,listSources,registerSource,renameSource,removeSource};

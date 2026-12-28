@@ -311,6 +311,7 @@
 !/demo/provider-settings.js
 !/demo/researcher-enrichment.js
 !/demo/researcher.js
+!/demo/fixed-index-worker.js
 !/demo/scanner.js
 !/demo/source-policy.js
 !/demo/ui-admin-observability.js
@@ -346,6 +347,7 @@
 !/tests/hosted-demo.test.js
 !/tests/hosted-graph-fusion.test.js
 !/tests/hosted-group-chat.test.js
+!/tests/hosted-fixed-index-worker.test.js
 !/tests/hosted-history.test.js
 !/tests/hosted-neutral-http-handler.test.js
 !/tests/hosted-profile-release-provenance.test.js
