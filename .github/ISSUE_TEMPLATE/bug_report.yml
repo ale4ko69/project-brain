@@ -1,0 +1,58 @@
+name: Bug report
+description: Tell us what went wrong and how to reproduce it.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Project Brain. Please search existing issues first.
+        Do not include secrets, private code, personal data or real runtime files.
+        Security vulnerabilities should follow [SECURITY.md](https://github.com/ale4ko69/project-brain/blob/main/SECURITY.md).
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where did this happen?
+      options:
+        - Standalone (main)
+        - Hosted demo (demo)
+        - Development checkout
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Use the visible version or Git commit if known, otherwise "unknown".
+      placeholder: "Version or commit SHA"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Give the shortest safe example using synthetic data.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Environment and additional details
+      description: OS, browser, Node version, sanitized error text or screenshots if relevant.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched for duplicates and removed sensitive or proprietary material from this report.
+          required: true

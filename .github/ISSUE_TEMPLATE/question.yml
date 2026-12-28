@@ -1,0 +1,30 @@
+name: Question or documentation feedback
+description: Ask how something works or help us improve the guides.
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with the [documentation](https://github.com/ale4ko69/project-brain/tree/main/docs).
+        Please do not share account details, credentials, private source or runtime data.
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Installation or setup
+        - Usage or configuration
+        - Documentation feedback
+        - Contribution workflow
+        - Request a private contact channel (no sensitive details)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know or improve?
+      description: Include the relevant public documentation page or revision if available. For private contact requests, do not include the subject or security details.
+    validations:
+      required: true
