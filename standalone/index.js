@@ -107,7 +107,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher,researcherWorker:worker});
   const primaryTeamAuthority=primaryVector.createPrimaryTeamAuthority({db,auth,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace,lockFd:fd,primaryVectorGuard});
   const groupRetrieval=require("./group-retrieval-http").createGroupRetrievalHttp({db,auth,workspaceIdentity:binding.identity,primaryAuthority:primaryTeamAuthority,candidateAuthority:selectedAuthority,knowledge,ftsKnowledge:selectedFts,vectorAdapter});
-  const groupChat=require("./group-chat-http").createGroupChatHttp({db,auth,workspaceIdentity:binding.identity,groupRuntime:groupRetrieval,chatGate});
+  const groupChat=require("./group-chat-http").createGroupChatHttp({db,auth,workspaceIdentity:binding.identity,groupRuntime:groupRetrieval,chatGate,workloads});
   const membersHttp=require("./members-http").createMembersHttp({db,auth,ownerSubject:auth.getAdminSubject(),workspaceIdentity:binding.identity,origin:config.origin,authority:selectedAuthority,primaryAuthority:primaryTeamAuthority,ftsKnowledge:selectedFts,knowledge,vectorAdapter});
   const teamsHttp=require("./teams-http").createTeamsHttp({db,auth,workspaceIdentity:binding.identity,ownerSubject:auth.getAdminSubject()});
   const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace});

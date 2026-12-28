@@ -180,6 +180,8 @@
 !/standalone/project-groups-http.js
 !/standalone/group-retrieval.js
 !/standalone/group-history.js
+!/standalone/group-ai.js
+!/tests/standalone-group-ai.test.js
 !/standalone/group-chat-http.js
 !/tests/standalone-group-chat.test.js
 !/standalone/group-dependencies.js
