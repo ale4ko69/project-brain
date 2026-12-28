@@ -79,6 +79,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
   try{require("./team-metadata").verifyTeamMetadata(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team metadata failed verification");}
   try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private member metadata failed verification");}
   try{require("./team-memberships").verifyMemberships(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team membership failed verification");}
+  try{require("./team-source-permissions").verifyPermissions(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Private team source permission failed verification");}
   if(destination!==null&&roots.some(root=>overlap(root,destination)))throw fail("Choose backup/restore destination outside every registered source");
   if(mutate){
    // Preserve index, chat, profile, ledgers and completed research. No copied
@@ -87,6 +88,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    const table=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name),now=Date.now();
    try{
     if(table("local_source_activation"))db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1,updated_at=? WHERE enabled=1").run(now);
+    require("./team-source-permissions").revokePermissions(db);
     require("./team-memberships").revokeMemberships(db,now);
     require("./local-members").revokeRestoredMembers(db,now);
     if(table("local_api_grants"))db.prepare("UPDATE local_api_grants SET revoked_at=COALESCE(revoked_at,?)").run(now);
@@ -99,6 +101,7 @@ function ensureDatabase(dir,config,{mutate=false,destination=null,vectorExport=f
    }catch(e){db.exec("ROLLBACK");throw e;}integrity();
    try{require("./local-members").verifyMemberBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored member metadata failed verification");}
    try{require("./team-memberships").verifyMemberships(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored team membership failed verification");}
+   try{require("./team-source-permissions").verifyPermissions(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity});}catch{throw fail("Restored team source permission failed verification");}
    if(storageDigest(db,slug)!==row.storage_digest)throw fail("Restored primary index changed during recovery");
    try{verifyRegistryIndexes(db,{primarySource:config.source,ownerSubject:owner.subject,workspaceIdentity:workspace.identity,...(vectorExport?{primaryVector:{namespace:workspace.namespace,vector:config.vector,allSources:vectorExport==="all"}}:{})});}catch{throw fail("Restored candidate indexes changed during recovery");}
    try{require("./local-source-history").verifyLocalHistoryBindings(db,{ownerSubject:owner.subject,workspaceIdentity:workspace.identity,primarySlug:config.source.slug});}catch{throw fail("Restored source-scoped history failed verification");}

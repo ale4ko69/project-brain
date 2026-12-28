@@ -68,4 +68,4 @@ function createSelectedSourceHttp({auth,authority,knowledge,ftsKnowledge=knowled
   }catch{return deny(res,503);}finally{clearTimeout(timer);req.off("aborted",abort);res.off("close",abort);active--;}
  }};
 }
-module.exports={createSelectedSourceHttp,validateSelectedRetrieval:retrieval};
+module.exports={createSelectedSourceHttp,validateSelectedRetrieval:retrieval,validateSelectedPage:page};
