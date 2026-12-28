@@ -1,7 +1,7 @@
 "use strict";
 // Hosted-only revision binding. Keep original chat/turn IDs and bodies in
 // the same private history DB; classify legacy provenance, never rewrite it.
-const {randomUUID}=require("node:crypto"),{canonicalSourcePath}=require("../shared/source-access-policy"),{safeText,containsCredential}=require("../runtime/history"),{parseChatImport}=require("../runtime/chat-import");
+const {randomUUID}=require("node:crypto"),{canonicalSourcePath}=require("../shared/source-access-policy"),{safeText,containsCredential,serializeHistoryResult}=require("../runtime/history"),{parseChatImport}=require("../runtime/chat-import");
 const F="ai-agent-fabric",REF=/^[a-f0-9]{40}$/,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=()=>Error("Fabric conversation unavailable"),own=i=>{if(i?.verified!==true||i.clientId!=="ai-brain"||!["admin","demo"].includes(i.role)||!UUID.test(i.subject??""))throw fail();return i.subject;},permit=p=>typeof p==="string"&&p.length<=512&&canonicalSourcePath(p)===F&&!containsCredential(p);
 function archivedProjection(json){
@@ -11,10 +11,26 @@ function archivedProjection(json){
   return {status:r.status,answer:["grounded-ai","imported-transcript"].includes(r.status)?safeText(r.answer,16000):null,citations:r.citations.map(c=>({path:c.path,ref:c.ref,title:safeText(c.title,512),excerpt:safeText(c.excerpt,2000)}))};
  }catch{return unavailable();}
 }
+// Accept only existing hosted serializer fields, including older records
+// which omit optional fields now populated by the serializer. Never treat
+// arbitrary extra fields or unredacted credential text as active history.
+function sameStoredSubset(raw,canonical){
+ if(raw===null||typeof raw!=="object")return raw===canonical;
+ if(Array.isArray(raw))return Array.isArray(canonical)&&raw.length===canonical.length&&raw.every((v,i)=>sameStoredSubset(v,canonical[i]));
+ return canonical&&typeof canonical==="object"&&!Array.isArray(canonical)&&Object.keys(raw).every(k=>Object.hasOwn(canonical,k)&&sameStoredSubset(raw[k],canonical[k]));
+}
+function activeResult(row){
+ try{if(typeof row.result_json!=="string"||Buffer.byteLength(row.result_json)>128*1024||!["ai","retrieval"].includes(row.mode))return null;const r=JSON.parse(row.result_json);
+  if(!r||typeof r!=="object"||Array.isArray(r)||!Array.isArray(r.citations)||r.citations.some(c=>!c||!permit(c.path)||!REF.test(c.ref??""))||containsCredential(row.result_json))return null;
+  if(r.status==="imported-transcript"){const canonical={status:"imported-transcript",answer:safeText(r.answer,16000),citations:[],graph:[],vectorMode:""};return row.mode==="retrieval"&&typeof r.answer==="string"&&r.answer.trim()&&sameStoredSubset(r,canonical)?r:null;}
+  if(r.status==="grounded-ai"&&(!r.citations.length||typeof r.answer!=="string"||!r.answer.trim()))return null;
+  const canonical=JSON.parse(serializeHistoryResult(r,row.mode,permit));return sameStoredSubset(r,canonical)?r:null;
+ }catch{return null;}
+}
 function classify(rows,ref,paths){
  const refs=new Set();let unknown=false,foreign=false;
  if(!rows.length)return {kind:"unknown",ref:null};
- for(const row of rows){let r;try{if(Buffer.byteLength(row.result_json)>128*1024)throw Error();r=JSON.parse(row.result_json);}catch{unknown=true;continue;}
+ for(const row of rows){const r=activeResult(row);if(!r){unknown=true;continue;}
   if(!r||!["retrieval-only","grounded-ai","no-evidence","imported-transcript"].includes(r.status)||!Array.isArray(r.citations)||!r.citations.length){unknown=true;continue;}
   for(const c of r.citations){if(!c||!REF.test(c.ref??"")||!permit(c.path)){foreign=true;continue;}refs.add(c.ref);if(c.ref===ref&&!paths.has(c.path))unknown=true;}
  }
@@ -29,7 +45,7 @@ function createFabricHistory({db,base,ref,indexedPaths,readPage=null,clock=Date.
  // One transaction, preserve IDs and source data. Newly seen rows (e.g. a
  // rollback legacy chat) are classified without reassigning existing bindings.
  tx(()=>{for(const chat of db.prepare("SELECT c.id,c.subject FROM demo_chats c LEFT JOIN hosted_fabric_chat_scope s ON s.chat_id=c.id WHERE s.chat_id IS NULL").all()){
-  const result=classify(db.prepare("SELECT result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid").all(chat.id,chat.subject),ref,paths);insert.run(chat.id,chat.subject,result.ref,result.kind);
+  const result=classify(db.prepare("SELECT result_json,mode FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid").all(chat.id,chat.subject),ref,paths);insert.run(chat.id,chat.subject,result.ref,result.kind);
  }
  if(db.prepare("PRAGMA foreign_key_check(hosted_fabric_chat_scope)").get())throw fail();
  for(const r of db.prepare("SELECT chat_id,subject,ref,kind FROM hosted_fabric_chat_scope").all()){
@@ -37,8 +53,8 @@ function createFabricHistory({db,base,ref,indexedPaths,readPage=null,clock=Date.
   if(!REF.test(r.ref??""))throw fail();
   // A rollback may have appended via the legacy handler. Never expose
   // unexpected citation refs as active just because the chat had a binding.
-  const rows=db.prepare("SELECT result_json FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid").all(r.chat_id,r.subject);
-  let invalid=null;for(const row of rows){let value;try{if(Buffer.byteLength(row.result_json)>128*1024)throw Error();value=JSON.parse(row.result_json);}catch{invalid="unknown";break;}
+  const rows=db.prepare("SELECT result_json,mode FROM demo_chat_turns WHERE chat_id=? AND subject=? ORDER BY created_at,rowid").all(r.chat_id,r.subject);
+  let invalid=null;for(const row of rows){const value=activeResult(row);if(!value){invalid="unknown";break;}
    if(!Array.isArray(value?.citations)||value.status==="grounded-ai"&&!value.citations.length){invalid="unknown";break;}
    if(value.citations.some(c=>!c||!permit(c.path)||c.ref!==r.ref)){invalid="mixed";break;}
    if(r.ref===ref&&value.citations.some(c=>!paths.has(c.path))){invalid="unknown";break;}
@@ -59,8 +75,12 @@ function createFabricHistory({db,base,ref,indexedPaths,readPage=null,clock=Date.
   return shape(db.prepare("SELECT * FROM demo_chats WHERE id=? AND subject=?").get(id,subject));
  });}
  const history={list,create:i=>allocate(i,"New chat"),importTranscript(i,{format,text}={}){own(i);const parsed=parseChatImport(text,format);return allocate(i,safeText(parsed.title,80),parsed.turns);}};
- for(const method of ["read","rename","pin","remove","removeTurn","removeTurns","completed","ensureCapacity"])history[method]=(i,id,...args)=>{guard(i,id);return base[method](i,id,...args);};
- history.context=(i,id,requested)=>{guard(i,id);return requested===ref?base.context(i,id,ref):[];};
+ for(const method of ["rename","pin","remove","removeTurn","removeTurns","ensureCapacity"])history[method]=(i,id,...args)=>{guard(i,id);return base[method](i,id,...args);};
+ const quarantine=(i,id)=>{db.prepare("UPDATE hosted_fabric_chat_scope SET ref=NULL,kind='unknown' WHERE chat_id=? AND subject=?").run(id,own(i));throw fail();};
+ function checkedRows(i,id,clause="",args=[]){const rows=db.prepare("SELECT result_json,mode FROM demo_chat_turns WHERE chat_id=? AND subject=? "+clause).all(id,own(i),...args);for(const row of rows){const r=activeResult(row);if(!r||r.citations.some(c=>c.ref!==ref||!paths.has(c.path)))quarantine(i,id);}}
+ history.read=(i,id)=>{guard(i,id);checkedRows(i,id);return base.read(i,id);};
+ history.completed=(i,id,requestId)=>{guard(i,id);if(!UUID.test(requestId??""))throw fail();checkedRows(i,id,"AND request_id=?",[requestId]);return base.completed(i,id,requestId);};
+ history.context=(i,id,requested)=>{guard(i,id);if(requested!==ref)return [];checkedRows(i,id,"ORDER BY created_at DESC,rowid DESC LIMIT 8");return base.context(i,id,ref);};
  history.append=(i,id,requestId,q,mode,result)=>{guard(i,id);if(!Array.isArray(result?.citations)||result.citations.some(c=>!c||c.ref!==ref||!paths.has(c.path))||result.status==="grounded-ai"&&!result.citations.length)throw fail();db.prepare("UPDATE hosted_fabric_chat_scope SET kind='selected' WHERE chat_id=? AND subject=? AND ref=? AND kind='recorded'").run(id,own(i),ref);return base.append(i,id,requestId,q,mode,result);};
  function archived(i,id){const s=binding(i,id);if(isCurrent(s))throw fail();return s;}
  const archive=Object.freeze({
