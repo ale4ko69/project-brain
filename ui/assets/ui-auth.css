@@ -352,3 +352,11 @@ html.sl-theme-dark #systemInstructionsSave:not([disabled])::part(base){color:var
 .quick-hints-close{justify-self:end;padding:4px 10px;font-size:18px;line-height:1}
 #aboutDialog code,#aboutDialog dd{overflow-wrap:anywhere}
 #sourceViewer::part(body){padding:0;overflow:auto}
+
+
+/* Source revision belongs to the repository selection, not the application version. */
+.source-pin{min-width:0;max-width:100%;margin:0}
+.source-pin summary{cursor:pointer;color:var(--text-secondary);overflow-wrap:anywhere;line-height:1.5}
+.source-pin summary:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+.source-pin-full{display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;margin-top:5px}
+.source-pin-note{margin:6px 0;color:var(--text-muted)}
