@@ -42,4 +42,4 @@ async function verifySnapshot(adapter,row,snapshot,mode,namespace,{expected=null
  const proof=await adapter.verifySnapshot(row.slug,row.source.ref,snapshotPages(adapter,row,snapshot),{signal});
  if(!proofValid(proof,{slug:row.slug,ref:row.source.ref,mode,namespace})||expected!==null&&!equal(proof,expected))throw failure();return proof;
 }
-module.exports={modeLabel,readMode,storeMode,verifySnapshot,verifyNoExternalVectorModes};
+module.exports={modeLabel,readMode,storeMode,verifySnapshot,verifyNoExternalVectorModes,proofValid};
