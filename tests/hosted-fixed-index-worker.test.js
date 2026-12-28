@@ -39,3 +39,15 @@ test("single hosted worker verifies both existing exact pins sequentially; lock,
  ready=false;assert.notEqual((await post(status,{slug:B,ref:brainRef,weekStart},"b")).status,200);
  assert.equal(writes,initialWrites);assert.equal(db.prepare("SELECT count(*) n FROM demo_scan_cycles").get().n,0);assert.equal(db.prepare("SELECT count(*) n FROM demo_fixed_index_checks WHERE state='verified_unchanged'").get().n,4);
 });
+
+test("continuous authorized fixed enqueue cannot starve due tracked sources; fixed priority then round robin",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"pb-fixed-fair-")),db=new DatabaseSync(":memory:");let timer=null,worker;const trace=[],time=Date.now();
+ t.after(async()=>{await worker?.stop();db.close();fs.rmSync(root,{recursive:true,force:true});});
+ const sources=[F,B].map((slug,i)=>({slug,ref:i?brainRef:ref,proof:()=>String(i+1).repeat(64),verify:async()=>{trace.push("fixed:"+slug);return {files:1,graphNodes:1,graphEdges:0,vectors:1,proofLevel:"immutable-publication-proof"};}}));
+ worker=createHostedFixedWorker({db,root,sources,clock:()=>new Date(time),pollMs:1000,timers:{setTimer:fn=>{assert.equal(timer,null);timer=fn;return 1;},clearTimer:()=>timer=null}});
+ for(const slug of [F,B])worker.attachTracking({hasWork:()=>true,status:()=>({}),tick:async()=>{trace.push("tracked:"+slug);return {status:"complete"};}},slug);
+ worker.start();const cycle=async()=>{assert(timer);const fn=timer;timer=null;await fn();};
+ for(let i=0;i<12;i++){worker.enqueue(F,ref);worker.enqueue(B,brainRef);await cycle();}
+ assert.equal(trace.length,12);assert.deepEqual(trace.filter(x=>x.startsWith("tracked:")),["tracked:"+F,"tracked:"+B,"tracked:"+F,"tracked:"+B]);
+ for(let i=0;i<12;i+=3){assert(trace[i].startsWith("fixed:"));assert(trace[i+1].startsWith("fixed:"));assert(trace[i+2].startsWith("tracked:"));}
+});

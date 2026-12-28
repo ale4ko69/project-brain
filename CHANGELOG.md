@@ -6,6 +6,8 @@ This branch contains the hosted demonstration of Project Brain. The standalone p
 
 ### Prepared, not deployed
 
+- Hosted dual optional public repository tracking: same one dispatcher and traffic gate for Fabric and reviewed Brain main; safe ordinary updates promote independently, changed reviewed Brain runtime holds before staging until exact operator review. Retained per-ref Brain histories and Fabric/Brain historical citation viewing use owner scope and verified retained generations. Weekly tracked outcomes and held review paths shown separately. Default off; no deployment.
+
 - Hosted Brain reviewed successor candidate contract: exact reviewed runtime exceptions automatically carry forward only when unchanged; changed, removed or newly eligible runtime files hold until independently SHA-approved per-commit review. Source-only Brain candidates preserve prior immutable SQLite/vector proof and verified bodies. No Brain tracking worker or activation yet.
 
 - Hosted Phase 3c: opt-in approved ordinary public Fabric main tracking in the same shared index worker. Exact descendant candidates use verified unchanged blobs/BGE vectors, durable generation registry and bounded all-request drain before atomic activation; busy candidates defer without rebuild. Current revision-scoped history/group proof and retrieval quota stay isolated. Project Brain remains fixed to reviewed runtime manifest. Default disabled; no production activation.
