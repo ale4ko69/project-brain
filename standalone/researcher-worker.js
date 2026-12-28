@@ -2,18 +2,19 @@
 // One opt-in local worker. No interval overlap, startup auto-dispatch, or
 // retries: every tick is scheduled only after the previous tick settles.
 // The schedule runtime owns durable approval, dedupe and quota enforcement.
-function createResearcherWorker({enabled=false,schedules,pollMs=30000,setTimer=setTimeout,clearTimer=clearTimeout,clock=()=>new Date()}={}){
+function createResearcherWorker({enabled=false,schedules,indexQueue=null,pollMs=30000,setTimer=setTimeout,clearTimer=clearTimeout,clock=()=>new Date()}={}){
  if(typeof enabled!=="boolean"||typeof schedules?.tick!=="function"||!Number.isSafeInteger(pollMs)||pollMs<1000||pollMs>300000||typeof setTimer!=="function"||typeof clearTimer!=="function")throw Error("Invalid local Researcher worker configuration");
+ const canRun=()=>enabled||Boolean(indexQueue?.hasWork());
  let started=false,stopping=false,timer=null,active=null,controller=null,lastTick=null,lastCheckedAt=null;
- const status=()=>({enabled,state:!enabled?"disabled":stopping?(active?"stopping":"stopped"):!started?"not-started":active?"running":"waiting",lastTick,lastCheckedAt,pollMs});
+ const status=()=>({enabled,indexingEnabled:Boolean(indexQueue),indexingPending:Boolean(indexQueue?.hasWork()),state:!enabled?"disabled":stopping?(active?"stopping":"stopped"):!started?"not-started":active?"running":"waiting",lastTick,lastCheckedAt,pollMs});
  function schedule(){
-  if(!enabled||!started||stopping||timer!==null||active)return;
+  if(!canRun()||!started||stopping||timer!==null||active)return;
   timer=setTimer(()=>{timer=null;return run();},pollMs);
  }
  async function run(){
-  if(!enabled||!started||stopping||active)return;
+  if(!canRun()||!started||stopping||active)return;
   controller=new AbortController();
-  const task=Promise.resolve().then(()=>schedules.tick({signal:controller.signal}));
+  const task=Promise.resolve().then(async()=>{if(indexQueue?.hasWork()){const result=await indexQueue.tick({signal:controller.signal});if(result.status!=="idle")return result;}return enabled?schedules.tick({signal:controller.signal}):{status:"idle"};});
   active=task;
   try{
    const result=await task;

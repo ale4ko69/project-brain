@@ -45,7 +45,7 @@ async function fixture(t,mode="semantic-bge",sourceKind="local-folder"){
  // Explicit local service provisioning before first workspace binding. Only
  // disposable synthetic loopback HTTP services are used in this suite.
  fs.writeFileSync(installed.configFile,JSON.stringify(config,null,2)+"\n");
- const start=async(next=config)=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false});return ws;};
+ const start=async(next=config,runtimeOptions={})=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false,...runtimeOptions});return ws;};
  await start();const o=client(config.origin);await o.setup(installed.accessKey);const chat=(await body(await o.post("/auth/chats/create"))).chat;await ws.close();
  const row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
  return {...servicesFixture,base,source,candidate,runtime,config,configFile:installed.configFile,row,chatId:chat.id,start,close:async()=>ws.close()};
@@ -396,4 +396,10 @@ test("shared grant history retention prunes only explicitly retired records acro
   for(const name of ["local_api_grants","local_group_api_grants"]){assert.equal(pruneRetired(db,name,owner,now,10),3);assert.deepEqual(db.prepare("SELECT id FROM "+name+" ORDER BY id").all().map(r=>r.id),["active","foreign"]);}
   assert.deepEqual(db.prepare("SELECT grant_id FROM local_api_candidate_scopes").all().map(r=>r.grant_id),["active"]);
  }finally{db.close();}
+});
+
+test("approved initial semantic queue uses existing one worker, publishes immutable vector proof before selected retrieval without service restart",options,async t=>{
+ const f=await fixture(t);let callback=null;const schedulerTimers={pollMs:1000,setTimer(fn){assert.equal(callback,null);callback=fn;return 1;},clearTimer(){callback=null;}};
+ assert.equal(f.collections.size,1);await f.start(f.config,{schedulerTimers,workloadRequest:async()=>assert.fail("No paid provider")});const o=client(f.config.origin);await o.login();assert.equal((await available(o)).length,0);assert(callback);const fire=callback;callback=null;await fire();
+ const catalog=await available(o);assert.equal(catalog.length,1);assert.equal(catalog[0].sourceId,f.row.id);assert.equal(catalog[0].indexMode,"semantic-bge");assert.equal(f.collections.size,2);assert.notEqual(collection(f,"candidate").id,collection(f,"primary").id);const result=await body(await search(o,f.row));assert.equal(result.result.retrievalStatus.vector,"ready");assert(result.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===f.row.ref));assert(result.result.citations.some(c=>c.channels.includes("vector")));assert.equal(callback,null);assert.deepEqual(f.deletions,[]);await f.close();
 });

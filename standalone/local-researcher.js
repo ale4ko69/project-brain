@@ -17,8 +17,8 @@ const {researchWeek}=require("../shared/research-week");
 // automatic paid calls. Caller must supply live server-side source approval.
 function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed,clock=()=>new Date(),scheduledExecution=false,ownerDirectory=null,heartbeatMs=5000}={}){
  if(!Number.isSafeInteger(heartbeatMs)||heartbeatMs<10||heartbeatMs>60000||!db||typeof auth?.verifyPasswordSession!=="function"||typeof knowledge?.readIndexedFile!=="function"||typeof workloads?.prepare!=="function"||typeof sourceAllowed!=="function"||typeof clock!=="function"||typeof scheduledExecution!=="boolean"||scheduledExecution&&typeof ownerDirectory!=="string"||source?.approvedSource!==true||canonicalSourcePath(source.slug+"/file")!==source.slug||!(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.ref||"")))throw problem("RESEARCHER_UNAVAILABLE");
- const active=new Map();
- const dispatchBusy=()=>active.size>0||!!db.prepare("SELECT 1 FROM local_research_jobs WHERE state='running' LIMIT 1").get();
+ const active=new Map();let indexLease=null;
+ const dispatchBusy=()=>indexLease!==null||active.size>0||!!db.prepare("SELECT 1 FROM local_research_jobs WHERE state='running' LIMIT 1").get();
  db.exec("CREATE TABLE IF NOT EXISTS local_research_jobs (id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed','cancelled','interrupted')),stage TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,lease TEXT,reason TEXT,provider TEXT,model TEXT); CREATE INDEX IF NOT EXISTS local_research_jobs_scope ON local_research_jobs(owner,slug,created_at); CREATE TABLE IF NOT EXISTS local_research_artifacts (job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,summary TEXT NOT NULL,citations_json TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,created_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_schedule_jobs (occurrence_id TEXT PRIMARY KEY,schedule_id TEXT NOT NULL,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_retries (previous_id TEXT PRIMARY KEY,job_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS local_research_heartbeats (job_id TEXT PRIMARY KEY,at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS local_research_wiki(job_id TEXT PRIMARY KEY,owner TEXT NOT NULL,slug TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,evidence_hash TEXT NOT NULL,note_hash TEXT NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL,published_at INTEGER NOT NULL,withdrawn_at INTEGER)");
  db.exec("CREATE TABLE IF NOT EXISTS local_research_job_bindings(job_id TEXT PRIMARY KEY,source_id TEXT NOT NULL,activation_version INTEGER NOT NULL,source_proof TEXT NOT NULL,owner_proof TEXT NOT NULL,workload_version INTEGER NOT NULL)");
  const now=()=>clock().getTime();
@@ -186,7 +186,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
  // under the actual standalone workspace lock; never automatically re-run.
  function recoverInterrupted(input,{previousWorkerStopped=false}={}){
   const principal=owner(input);
-  if(binding||previousWorkerStopped!==true||active.size)throw problem("EXPLICIT_RECOVERY_REQUIRED");
+  if(binding||previousWorkerStopped!==true||active.size||indexLease!==null)throw problem("EXPLICIT_RECOVERY_REQUIRED");
   return db.prepare("UPDATE local_research_jobs SET state='interrupted',stage='interrupted',reason='WORKER_INTERRUPTED',lease=NULL,updated_at=? WHERE owner=? AND state='running' AND id NOT IN (SELECT job_id FROM local_research_schedule_jobs)").run(now(),principal.subject).changes;
  }
  async function run(input,{id,approved=false,signal}={}){
@@ -198,7 +198,7 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
  }
  async function runBound({principal,queued,signal,authorized,preparedOverride=null,commitCompleted=null}){
   const id=queued.id;
-  if(active.size)throw problem("JOB_BUSY");
+  if(active.size||indexLease!==null)throw problem("JOB_BUSY");
   if(queued.ref!==ref||!ready()||authorized()!==true)throw problem("SOURCE_UNAVAILABLE");
   const lease=randomUUID(),controller=new AbortController();
   transaction(()=>{
@@ -321,7 +321,8 @@ function createLocalResearcher({db,auth,knowledge,source,workloads,sourceAllowed
   if(!check(input))throw problem("SOURCE_UNAVAILABLE");
   return scope({approvedSource:true,slug:access.slug,ref:access.ref},(_principal,_source,request)=>Boolean(check(request)),check);
  }
- return Object.freeze({...primary,forSource,dispatchBusy});
+ function tryIndexLease(){if(dispatchBusy())return null;const lease=randomUUID();indexLease=lease;return ()=>{if(indexLease===lease)indexLease=null;};}
+ return Object.freeze({...primary,forSource,dispatchBusy,tryIndexLease});
 }
 function verifyResearchJobBindings(db,{ownerSubject,ownerGeneration,primarySlug}={}){
  const has=name=>Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));

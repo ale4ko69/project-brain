@@ -15,6 +15,7 @@ User-visible changes to Project Brain are recorded here. Entries are grouped by 
 - Optional grounded group AI answers use the configured local Chat workload, exact group evidence, scoped context, source-qualified citations and full authorization rechecks; no hidden fallback (#166).
 - Explicit group AI mode in Chat, presenting complete answers only after validation; retrieval-only mode remains available (#167).
 - Read-only, per-source Researcher status: select an approved repository and inspect its exact revision, indexed files and available capabilities; secondary execution/scheduling is not enabled by this status view (#160).
+- Approved candidate repositories support owner-initiated manual Researcher jobs, exact activation/revision and workload binding, shared sequential dispatch and budget, isolated validated notes, stale approval cancellation, and verified backup/restore (#171).
 
 ### Changed
 
@@ -24,7 +25,7 @@ User-visible changes to Project Brain are recorded here. Entries are grouped by 
 
 ### Scope
 
-- Group retrieval, history and Chat are owner-only local features. Group AI answers require explicit mode selection and a separately configured Chat model; complete-only delivery is supported, streaming group AI is not. Package declaration evidence is not a runtime call graph. Full secondary-repository Researcher execution is not yet verified.
+- Group retrieval, history and Chat are owner-only local features. Group AI answers require explicit mode selection and a separately configured Chat model; complete-only delivery is supported, streaming group AI is not. Package declaration evidence is not a runtime call graph. Manual candidate Researcher execution uses the same existing coordinator and explicit provider cost approval; candidate scheduling and generated Wiki publication remain separate work.
 - The hosted demo has its own deployment and scope; see the demo branch changelog for deployed changes.
 
 The current development package version is 0.1.0. No versioned GitHub release has been published yet. See the [README](README.md) for capabilities and limitations and the [maintainer workflow](docs/maintainer-workflow.md) for release procedures.
