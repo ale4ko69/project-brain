@@ -22,7 +22,7 @@ function renderHostedSource(html,identity,knowledge,sourcePolicy,catalog=null){
 
 // Fixed hosted page selection. The neutral transport performs shared origin,
 // headers and authentication handling before invoking this renderer.
-function createHostedPageRenderer({auth,adminApi,guestObservability,knowledge,sourcePolicy,catalog=null,originalLoginPreview=false}={}){
+function createHostedPageRenderer({auth,adminApi,guestObservability,knowledge,sourcePolicy,catalog=null,fabricArchive=null,originalLoginPreview=false}={}){
  return async({req,res,send:writeResponse,publicInfo,authHttp})=>{
   const send=(...args)=>{writeResponse(...args);return true;};
   if(req.method==="GET"&&req.url==="/original-login"){
@@ -42,7 +42,7 @@ function createHostedPageRenderer({auth,adminApi,guestObservability,knowledge,so
    if(adminPage&&req.url!=="/admin"&&!adminApi)return send(503,{error:"Administration unavailable"});
    const guestPages={"/dashboard":"ui-demo-dashboard.html","/researcher":"ui-demo-researcher.html","/researcher-stats":"ui-demo-stats.html"};const file=(identity?.role==="demo"?guestPages[req.url]:null)||pageMap[req.url]||(identity?"../ui/ui-chat.html":"ui-login.html");
    res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; frame-ancestors 'none'; form-action 'none'");
-   try{let html=fs.readFileSync(path.join(__dirname,file),"utf8");if(file==="../ui/ui-chat.html")html=renderHostedSource(html,identity,knowledge,sourcePolicy,catalog);else if(catalog)html=html.replace('id="hostedCatalogOverview" hidden','id="hostedCatalogOverview" data-hosted-catalog="true"');if(catalog&&identity)html=html.replace("<body>",'<body data-hosted-source-catalog="true">');return send(200,publicInfo.renderShell(html,identity?{kind:identity.role==="admin"?"hosted-admin":identity.role==="demo"?"hosted-guest":null,observability:!!adminApi&&(identity.role==="admin"||!!guestObservability),route:req.url}:null),"text/html");}
+   try{let html=fs.readFileSync(path.join(__dirname,file),"utf8");if(file==="../ui/ui-chat.html")html=renderHostedSource(html,identity,knowledge,sourcePolicy,catalog);else if(catalog)html=html.replace('id="hostedCatalogOverview" hidden','id="hostedCatalogOverview" data-hosted-catalog="true"');if(catalog&&identity)html=html.replace("<body>",'<body data-hosted-source-catalog="true"'+(fabricArchive&&file==="../ui/ui-chat.html"&&sourcePolicy?.proof(identity,"ai-agent-fabric")!=null?' data-hosted-fabric-archive="true"':"") +">");return send(200,publicInfo.renderShell(html,identity?{kind:identity.role==="admin"?"hosted-admin":identity.role==="demo"?"hosted-guest":null,observability:!!adminApi&&(identity.role==="admin"||!!guestObservability),route:req.url}:null),"text/html");}
    catch{return send(503,{error:"Interface unavailable"});}
   }
   if(req.method==="GET"&&req.url==="/"){if(auth){res.writeHead(302,{Location:"/preview","Cache-Control":"no-store"});res.end();return true;}return send(200,publicInfo.renderShell(HTML),"text/html");}

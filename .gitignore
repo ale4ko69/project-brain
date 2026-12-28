@@ -313,6 +313,7 @@
 !/demo/researcher.js
 !/demo/fixed-index-worker.js
 !/demo/fabric-publication.js
+!/demo/fabric-history.js
 !/demo/scanner.js
 !/demo/source-policy.js
 !/demo/ui-admin-observability.js
@@ -384,6 +385,7 @@
 
 !/tools/stage-public-project-brain.js
 !/tests/hosted-publication-candidate.test.js
+!/tests/hosted-fabric-history.test.js
 !/tests/public-project-brain-staging.test.js
 !/demo/group-chat.js
 !/demo/group-history.js
