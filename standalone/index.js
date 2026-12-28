@@ -103,7 +103,7 @@ async function startLocalWorkspace(raw,{vectorRequest=fetch,embeddingRequest=fet
   worker=createResearcherWorker({enabled:schedulerEnabled,schedules,clock:schedulerClock,pollMs:schedulerTimers.pollMs,setTimer:schedulerTimers.setTimer,clearTimer:schedulerTimers.clearTimer});
   const researcherHttp=createResearcherHttp({auth,researcher,schedules,worker,knowledge,source,snapshotFiles:snapshot.files,exclusiveRuntime:true});
   const settings=createProjectSettings({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),runtimeDir,env:workloadEnv,workloads,chat,researcher,researcherWorker:worker});
-  const membersHttp=require("./members-http").createMembersHttp({db,auth,ownerSubject:auth.getAdminSubject(),workspaceIdentity:binding.identity,origin:config.origin,authority:selectedAuthority,ftsKnowledge:selectedFts});
+  const membersHttp=require("./members-http").createMembersHttp({db,auth,ownerSubject:auth.getAdminSubject(),workspaceIdentity:binding.identity,origin:config.origin,authority:selectedAuthority,ftsKnowledge:selectedFts,knowledge,vectorAdapter});
   const teamsHttp=require("./teams-http").createTeamsHttp({db,auth,workspaceIdentity:binding.identity,ownerSubject:auth.getAdminSubject()});
   const sourceManagement=createSourceManagement({db,auth,knowledge,config,workspaceIdentity:binding.identity,workspaceNamespace:binding.namespace});
   const dashboard=createLocalDashboard({db,auth,knowledge,source,vectorMode:vector.mode,vectorHealth:()=>vectorHealth(source.slug,source.ref),workloads,worker});

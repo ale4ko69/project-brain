@@ -624,7 +624,7 @@ async function createSelectedSourceAuthority({db,auth,config,workspaceIdentity,w
  function authorizeTeamBinding(scope){
   try{const ownerAllowed=current=>{const owner=auth.currentApiGrantOwner();return owner.subject===current.owner.subject&&owner.generationProof===scope.owner_generation;};
    const verified=exact(scope.source_id,scope.source_ref,ownerAllowed),access=verified?.access;
-   return access&&access.indexMode==="fts-only"&&access.slug===scope.source_slug&&access.version===scope.activation_version&&verified.sourceProof===scope.source_proof?access:null;
+   return access&&(access.indexMode==="fts-only"||access.vectorProof)&&access.slug===scope.source_slug&&access.version===scope.activation_version&&verified.sourceProof===scope.source_proof?access:null;
   }catch{return null;}
  }
  function available(input){
