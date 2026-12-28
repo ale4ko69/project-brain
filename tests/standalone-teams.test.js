@@ -13,7 +13,7 @@ test("Teams metadata real local password-only create, rename, archive, stale den
  const start=async(config=installed.config)=>workspace=await startLocalWorkspace(config,{requireInstallerConfig:true,schedulerEnabled:false,workloadRequest:async()=>assert.fail("No model for Teams")});
  await start();let owner=client(installed.config.origin);assert.equal((await owner.post(PREFIX+"list")).status,401);assert.equal((await owner.get("/teams")).status,403);
  await owner.login(installed.accessKey,false);assert.equal((await owner.post(PREFIX+"create",{label:"Engineering",description:""})).status,401);
- assert.equal((await owner.post("/auth/local/password/setup",{password:PASSWORD})).status,200);await owner.login();const html=await(await owner.get("/teams")).text();assert(html.includes("Teams do not grant access"));assert(html.includes("membership"));assert((await(await owner.get("/")).text()).includes('id="localTeamsNav"'));
+ assert.equal((await owner.post("/auth/local/password/setup",{password:PASSWORD})).status,200);await owner.login();const html=await(await owner.get("/teams")).text();assert(html.includes("Teams grant no access until explicitly authorized"));assert(html.includes("membership"));assert((await(await owner.get("/")).text()).includes('id="localTeamsNav"'));
  const first=await json(await owner.post(PREFIX+"list"));assert.equal(first.accessModel,"single-owner");assert.equal(first.authorizationEnabled,false);assert.deepEqual(first.teams,[]);
  const getSource=()=>owner.post("/source/read",{path:"orchid/README.md",ref:installed.config.source.ref});assert.equal((await getSource()).status,200);
  const a=(await json(await owner.post(PREFIX+"create",{label:" Engineering ",description:"Private metadata"}))).team;
