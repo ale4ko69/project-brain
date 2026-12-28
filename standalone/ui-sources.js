@@ -7,7 +7,7 @@
  function line(host,name,value){const row=node("div","demo-admin-row");row.append(node("span","demo-admin-label",name),node("span","demo-admin-value",show(value)));host.append(row);}
  function render(d){
   const host=el("sourcesCards");host.replaceChildren();
-  el("sourcesSummary").textContent="Registry: "+(d.registryStatus==="initialized"?"Initialized":"Not initialized (primary shown from verified configuration)")+". Workspace vector mode: "+show(d.workspaceVectorMode)+". Changes require the stopped terminal workflow.";
+  el("sourcesSummary").textContent="Registry: "+(d.registryStatus==="initialized"?"Initialized":"Not initialized (primary shown from verified configuration)")+". Workspace vector mode: "+show(d.workspaceVectorMode)+". New source registration is available here when the workspace is locked and running; other source changes use the stopped terminal workflow.";
   let allowRepin=false;
   for(const s of d.sources){
    const card=node("section","db-card demo-admin-card"),head=node("div","db-card-head");head.append(node("h3","db-card-title",s.label));card.append(head);
@@ -25,12 +25,33 @@
    if(s.state==="primary"&&s.kind==="local-folder"&&(d.workspaceVectorMode==="fts-only"||s.vectorProofStatus==="verified")&&s.indexStatus==="ready")allowRepin=true;
    host.append(card);
   }
-  el("primaryRepinGuide").hidden=!allowRepin;el("primaryVectorGuide").hidden=d.workspaceVectorMode==="fts-only";content.hidden=false;
+  el("sourceRegistration").hidden=!d.liveRegistrationAvailable;el("primaryRepinGuide").hidden=!allowRepin;el("primaryVectorGuide").hidden=d.workspaceVectorMode==="fts-only";content.hidden=false;
  }
  async function load(){
   if(busy||!csrf)return;busy=true;refresh.disabled=true;content.hidden=true;el("primaryRepinGuide").hidden=true;el("primaryVectorGuide").hidden=true;status.textContent="Checking existing source metadata…";
   try{const response=await fetch("/local/source-management/status",{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:"{}"});if(!response.ok)throw Error();render(await response.json());status.textContent="Source inventory updated. No source operation was performed.";}catch{status.textContent="Source inventory unavailable. Reauthenticate with the owner password or refresh manually.";content.hidden=true;}finally{busy=false;refresh.disabled=false;}
  }
+ let registrationPreview=null,registrationBusy=false;
+ const registerField=id=>el("register"+id),registerStatus=registerField("Status");
+ function registrationRequest(action,body){return fetch("/local/source-management/register-"+action,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(body)}).then(async r=>{if(!r.ok)throw Error();return r.json();});}
+ function syncRegistration(){const git=registerField("Kind").value==="git";registerField("Origin").disabled=!git;registerField("Policy").disabled=!git;if(!git)registerField("Policy").value="fixed-pin";registerField("Interval").disabled=!git||registerField("Policy").value!=="tracked-branch";
+  registerField("Preview").disabled=!csrf||registrationBusy||!registerField("ReadApproval").checked||!registerField("Path").value?.trim()||!registerField("Slug").value?.trim()||!registerField("Label").value?.trim();registerField("Confirm").disabled=registrationBusy||!registrationPreview||!registerField("ConfirmApproval").checked;registerField("Cancel").disabled=registrationBusy;
+ }
+ function discardRegistration(){const old=registrationPreview;registrationPreview=null;registerField("Review").hidden=true;registerField("ReviewDetails").replaceChildren();registerField("ConfirmApproval").checked=false;if(old&&csrf)void registrationRequest("cancel",{token:old.token}).catch(()=>{});syncRegistration();}
+ const inputs=["Kind","Path","Slug","Label","Origin","Policy","Interval"];
+ for(const key of inputs){for(const event of ["sl-input","sl-change"])registerField(key).addEventListener(event,()=>{if(registrationBusy)return;registerField("ReadApproval").checked=false;discardRegistration();});}
+ registerField("ReadApproval").addEventListener("sl-change",syncRegistration);registerField("ConfirmApproval").addEventListener("sl-change",syncRegistration);
+ registerField("Cancel").addEventListener("click",()=>{discardRegistration();registerStatus.textContent="Preview cancelled. No registration or indexing.";});
+ registerField("Preview").addEventListener("click",async()=>{if(registrationBusy||registerField("Preview").disabled)return;discardRegistration();registrationBusy=true;syncRegistration();registerStatus.textContent="Reading approved local source for preview…";
+  try{const kind=registerField("Kind").value,policy=kind==="git"?registerField("Policy").value:"fixed-pin";const result=await registrationRequest("preview",{approved:true,kind,policy,location:registerField("Path").value.trim(),slug:registerField("Slug").value.trim(),label:registerField("Label").value.trim(),origin:kind==="git"?registerField("Origin").value.trim()||null:null,intervalMinutes:policy==="tracked-branch"?Number(registerField("Interval").value):null});
+   registrationPreview=result;const rows=registerField("ReviewDetails");rows.replaceChildren();for(const [k,v] of [["Source",result.label],["Permanent slug",result.slug],["Exact revision",result.ref],["Branch",result.branch??result.branchState],["Index mode",result.indexMode],["Files eligible",result.fileCount],["Excluded",result.excluded],["Policy",result.policy],["Check interval",result.intervalMinutes==null?"Not tracked":result.intervalMinutes+" min"]]){rows.append(node("dt",null,k),node("dd",null,show(v)));}
+   registerField("Review").hidden=false;registerField("ConfirmApproval").checked=false;registerStatus.textContent="Review the exact revision and policy. Preview expires in five minutes.";
+  }catch{registerStatus.textContent="Source preview unavailable. Check local path, approved origin and clean Git checkout.";}finally{registrationBusy=false;syncRegistration();}
+ });
+ registerField("Confirm").addEventListener("click",async()=>{if(registrationBusy||registerField("Confirm").disabled||!registrationPreview)return;const selected=registrationPreview;registrationPreview=null;registrationBusy=true;syncRegistration();registerStatus.textContent="Registering exact approved source…";
+  try{const result=await registrationRequest("confirm",{token:selected.token,ref:selected.ref,approved:true});registerField("Review").hidden=true;registerField("ReviewDetails").replaceChildren();registerField("ReadApproval").checked=false;registerField("ConfirmApproval").checked=false;for(const key of ["Path","Slug","Label","Origin"])registerField(key).value="";registerStatus.textContent=result.source.label+" registered and queued. No restart or paid request.";await load();}
+  catch{registerField("Review").hidden=true;registerField("ReviewDetails").replaceChildren();registerField("ConfirmApproval").checked=false;registerField("ReadApproval").checked=false;registerStatus.textContent="Registration refused or expired. Preview again; no automatic retry.";}finally{registrationBusy=false;syncRegistration();}
+ });
  refresh.addEventListener("click",load);
  document.querySelectorAll("[data-source-copy]").forEach(button=>button.addEventListener("click",async()=>{try{const command=el(button.dataset.sourceCopy).textContent;await navigator.clipboard.writeText(command);el("sourcesCopyStatus").textContent="Copied command. Replace the private config path and source slug before running it in your own terminal.";}catch{el("sourcesCopyStatus").textContent="Clipboard unavailable. Select the command text to copy manually.";}}));
  (async()=>{try{const response=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"}),data=await response.json();if(!response.ok||data.status!=="authenticated"||!/^[A-Za-z0-9_-]{43}$/.test(data.csrf??""))throw Error();csrf=data.csrf;void window.PBGroupChat?.renderSavedContext(document.getElementById("selectedChatGroupContext"),csrf,"Source registry below manages individual repositories, not duplicate group indexes.");await load();}catch{status.textContent="Sign in with the local owner password to view Sources.";}})();
