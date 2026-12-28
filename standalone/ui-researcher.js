@@ -189,12 +189,29 @@
   if(!csrf||!weekReport)return;const blob=new Blob([JSON.stringify(weekReport,null,2)+"\n"],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="project-brain-researcher-"+weekReport.weekStartUtc+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
  const week=new Date();week.setUTCHours(0,0,0,0);week.setUTCDate(week.getUTCDate()-((week.getUTCDay()+6)%7));$("researchWeekStart").value=week.toISOString().slice(0,10);
+ let researchSources=[],chosenResearchSource=null,sourceReadGeneration=0;
+ async function sourcePost(action,body){const r=await fetch("/local/researcher/"+action,{method:"POST",headers:{"Content-Type":"application/json","X-AI-Brain-CSRF":csrf},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify(body)});if(!r.ok)throw Error("Selected Researcher source unavailable.");return r.json();}
+ const sourcePicker=$("researchSourcePicker"),candidatePanel=$("candidateResearchStatus"),primaryPanel=$("primaryResearcherControls"),sourceStatus=$("researchSourceStatus");
+ function clearCandidate(){for(const id of ["candidateResearchTitle","candidateResearchPin","candidateResearchCapabilities"])text(id,"");for(const id of ["candidateResearchCounts","candidateResearchFiles","candidateResearchWeekly"])$(id).replaceChildren();}
+ function pairs(id,sections){const host=$(id);host.replaceChildren();for(const [label,values] of sections)for(const [state,count] of Object.entries(values)){const dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label+" · "+state;dd.textContent=String(count);host.append(dt,dd);}}
+ async function readResearchSource(){
+  const generation=++sourceReadGeneration,selected=chosenResearchSource;clearCandidate();
+  if(!selected||selected.primary){candidatePanel.hidden=true;primaryPanel.hidden=false;sourceStatus.textContent=selected?"Primary source: "+selected.label+" (existing Researcher controls).":"Select a source.";return;}
+  primaryPanel.hidden=true;candidatePanel.hidden=false;sourceStatus.textContent="Reading selected source…";
+  try{const result=await sourcePost("source-status",{sourceId:selected.sourceId,ref:selected.ref,weekStart:$("candidateResearchWeek").value.trim()});if(generation!==sourceReadGeneration)return;if(result?.source?.sourceId!==selected.sourceId||result.source.ref!==selected.ref||result.source.slug!==selected.slug)throw Error();text("candidateResearchTitle",selected.label);text("candidateResearchPin","Pinned source revision: "+selected.ref);text("candidateResearchCapabilities",result.capabilities.reason);pairs("candidateResearchCounts",[["Indexed",{files:result.indexedFileCount}],["Current jobs",result.jobs],["Current schedules",result.schedules]]);pairs("candidateResearchWeekly",[["Jobs this UTC week",result.week.jobs],["Scheduled occurrences this UTC week",result.week.occurrences]]);for(const name of result.files){const li=document.createElement("li");li.textContent=name;$("candidateResearchFiles").append(li);}sourceStatus.textContent="Read "+selected.label+" · exact indexed snapshot; no work started.";}catch{if(generation===sourceReadGeneration){clearCandidate();sourceStatus.textContent="Selected source unavailable. Choose an approved source or refresh.";}}
+ }
+ async function loadResearchSources(){
+  $("candidateResearchWeek").value=week.toISOString().slice(0,10);try{const result=await sourcePost("source-catalog",{});researchSources=result.sources;if(!Array.isArray(researchSources)||!researchSources[0]?.primary)throw Error();sourcePicker.replaceChildren();for(const source of researchSources){const option=document.createElement("sl-option");option.value=source.primary?"primary":source.sourceId;option.textContent=source.label+(source.primary?" (workspace primary)":"");sourcePicker.append(option);}sourcePicker.value="primary";sourcePicker.disabled=false;chosenResearchSource=researchSources[0];await readResearchSource();}catch{sourceStatus.textContent="Source catalog unavailable; primary controls unchanged.";}
+ }
+ sourcePicker.addEventListener("sl-change",()=>{chosenResearchSource=researchSources.find(s=>(s.primary?"primary":s.sourceId)===sourcePicker.value);void readResearchSource();});
+ document.querySelector('a[href="#generatedWiki"]')?.addEventListener("click",()=>{if(researchSources[0]?.primary){sourcePicker.value="primary";chosenResearchSource=researchSources[0];void readResearchSource();}});
+ $("candidateResearchRefresh").addEventListener("click",()=>void readResearchSource());
  async function bootstrap(){
   try{
    await Promise.all(["sl-input","sl-select","sl-option","sl-checkbox","sl-button"].map(n=>customElements.whenDefined(n)));
    const r=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"}),session=await r.json();
    if(!r.ok||session.email!==null||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf||""))throw Error("Sign in with owner password.");
-   csrf=session.csrf;await refresh();await loadWiki();
+   csrf=session.csrf;await refresh();await loadWiki();await loadResearchSources();
   }catch(error){status.textContent=error.message;csrf=null;}
  }
  void bootstrap();
