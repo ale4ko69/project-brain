@@ -101,3 +101,24 @@ test("explicit public GitHub policy polls a synthetic remote, fetches exact bran
  time=q().next_due;await tick();assert.equal(q().state,"failed");assert.equal(q().reason,"REMOTE_ANCESTRY_UNVERIFIED");assert.equal(cp().ref,next);assert.equal((await page(next)).status,200);assert.equal(git(repo,"rev-parse","HEAD"),old);
  await ws.close();ws=null;const {backupWorkspace,restoreWorkspace}=require("../standalone/workspace-backup"),backup=path.join(base,"backup"),restored=path.join(base,"restored");await backupWorkspace({configFile:installed.configFile,destination:backup,ask:async()=>"BACKUP",write:()=>{}});assert(!fs.existsSync(path.join(backup,"managed-git")));const sock=net.createServer();sock.listen(0,"127.0.0.1");await once(sock,"listening");const p=sock.address().port;await new Promise(r=>sock.close(r));assert.equal((await restoreWorkspace({backup,destination:restored,port:p,ask:async()=>"RESTORE",write:()=>{}})).status,"restored");const copy=new DatabaseSync(path.join(restored,"workspace.sqlite"));try{const restoredQueue=copy.prepare("SELECT state,next_due,lease FROM local_source_index_queue WHERE slug='remote-fixture'").get();assert.equal(restoredQueue.state,"failed");assert.equal(restoredQueue.next_due,null);assert.equal(restoredQueue.lease,null);assert(!fs.existsSync(path.join(restored,"managed-git")));}finally{copy.close();}
 });
+test("aborted Git group kills a surviving helper even when the Git parent closes and releases stdout",{skip:process.platform!=="linux",timeout:10000},async t=>{
+ const {runBoundedGit}=require("../standalone/approved-github-sync"),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-process-group-")),pidfile=path.join(base,"helper.pid"),script=path.join(base,"helper.py"),controller=new AbortController();let pid;
+ t.after(()=>{if(pid)try{process.kill(pid,"SIGKILL");}catch{}fs.rmSync(base,{recursive:true,force:true});});
+ await runBoundedGit({directory:base,args:["init","--bare","--template="]});
+ // A test-only Git alias launches a helper with closed stdout and SIGTERM ignored.
+ // Production callers only send fixed init/ls-remote/fetch argument lists.
+ fs.writeFileSync(script,"import os, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwith open("+JSON.stringify(pidfile)+",'w') as f: f.write(str(os.getpid()))\nwhile True: time.sleep(1)\n");
+ const running=runBoundedGit({directory:base,args:["-c","alias.fixture=!/usr/bin/python3 "+script+" >/dev/null 2>&1 & wait","fixture"],signal:controller.signal});
+ const rejected=assert.rejects(running,/REMOTE_FETCH_FAILED/);
+ const pause=ms=>new Promise(r=>setTimeout(r,ms));for(let i=0;i<100&&!fs.existsSync(pidfile);i++)await pause(20);assert(fs.existsSync(pidfile));pid=Number(fs.readFileSync(pidfile,"utf8"));assert(pid>0);
+ controller.abort();await rejected;
+ const alive=()=>{try{const stat=fs.readFileSync("/proc/"+pid+"/stat","utf8");return !/^Z\b/.test(stat.slice(stat.lastIndexOf(") ")+2));}catch{return false;}};
+ for(let i=0;i<60&&alive();i++)await pause(20);assert.equal(alive(),false,"surviving helper must be dead or reaped");pid=null;
+});
+test("managed Git store refuses an unexpected graft before remote query",{skip:process.platform!=="linux",timeout:10000},async t=>{
+ const {createApprovedGitHubSync,runBoundedGit}=require("../standalone/approved-github-sync"),base=fs.mkdtempSync(path.join(os.tmpdir(),"pb-graft-store-")),sourceId="12345678-abcd-1234-abcd-123456789abc",ref="a".repeat(40);t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+ const parent=path.join(base,"managed-git"),directory=path.join(parent,sourceId+".git");fs.mkdirSync(parent,{mode:0o700});fs.mkdirSync(directory,{mode:0o700});
+ await runBoundedGit({directory,args:["init","--bare","--template="]});fs.mkdirSync(path.join(directory,"info"),{recursive:true});fs.writeFileSync(path.join(directory,"info","grafts"),ref+" "+"b".repeat(40)+"\n");
+ let requests=0;const sync=createApprovedGitHubSync({runtimeDir:base,execute:async()=>{requests++;assert.fail("Grafted store must never reach remote query");}});
+ await assert.rejects(sync.observe({sourceId,origin:"https://github.com/fixture/repo.git",branch:"main",currentRef:ref}),/REMOTE_STORE_LIMIT/);assert.equal(requests,0);assert.equal(sync.exact({sourceId,ref,directory}),false);
+});

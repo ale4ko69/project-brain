@@ -14,7 +14,7 @@ function privateDirectory(directory,{create=false}={}){
 }
 function inspectStore(directory,{transient=false}={}){
  let count=0,bytes=0;function walk(dir){for(const entry of fs.readdirSync(dir)){const f=path.join(dir,entry);let s;try{s=fs.lstatSync(f);}catch(e){if(transient&&e.code==="ENOENT")continue;throw e;}if(++count>MAX_ENTRIES||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)!==0||!s.isDirectory()&&!s.isFile()||s.isFile()&&s.nlink!==1)throw fail("REMOTE_STORE_LIMIT");if(s.isDirectory())walk(f);else if((bytes+=s.size)>MAX_BYTES)throw fail("REMOTE_STORE_LIMIT");}}
- walk(directory);for(const rel of ["objects/info/alternates","objects/info/http-alternates"])if(fs.existsSync(path.join(directory,rel)))throw fail("REMOTE_STORE_LIMIT");
+ walk(directory);for(const rel of ["objects/info/alternates","objects/info/http-alternates","info/grafts"])if(fs.existsSync(path.join(directory,rel)))throw fail("REMOTE_STORE_LIMIT");
  if(fs.existsSync(path.join(directory,"objects/pack"))&&fs.readdirSync(path.join(directory,"objects/pack")).some(x=>x.endsWith(".promisor")))throw fail("REMOTE_STORE_LIMIT");
  return bytes;
 }
@@ -30,7 +30,11 @@ function runBoundedGit({directory,args,signal,authorize=()=>true}){
  return new Promise((resolve,reject)=>{
   if(signal?.aborted||!authorize())return reject(fail("REMOTE_FETCH_FAILED"));let child,done=false,timer=null,monitor=null,killTimer=null,aborted=false,out=[],size=0;
   function stop(){if(done||aborted)return;aborted=true;try{process.kill(-child.pid,"SIGTERM");}catch{}killTimer=setTimeout(()=>{try{process.kill(-child.pid,"SIGKILL");}catch{}},1000);killTimer.unref?.();}
-  function finish(error,value){if(done)return;done=true;clearTimeout(timer);clearTimeout(killTimer);clearInterval(monitor);signal?.removeEventListener("abort",stop);error?reject(error):resolve(value);}
+  function finish(error,value){if(done)return;done=true;
+   // The Git parent can close while a transport helper that ignored SIGTERM
+   // survives. Kill the exact detached process group before clearing escalation.
+   if((aborted||error)&&Number.isSafeInteger(child?.pid)&&child.pid>0){try{process.kill(-child.pid,"SIGKILL");}catch{}}
+   clearTimeout(timer);clearTimeout(killTimer);clearInterval(monitor);signal?.removeEventListener("abort",stop);error?reject(error):resolve(value);}
   try{const remaining=MAX_BYTES-inspectStore(directory);if(remaining<1024*1024||!fs.statSync("/usr/bin/prlimit").isFile())throw fail("REMOTE_STORE_LIMIT");child=spawn("/usr/bin/prlimit",["--fsize="+remaining+":"+remaining,"--","/usr/bin/git",...controls,...args],{cwd:directory,env:environment(directory),detached:true,stdio:["ignore","pipe","ignore"]});}catch{return finish(fail("REMOTE_FETCH_FAILED"));}
   child.stdout.on("data",chunk=>{size+=chunk.length;if(size>16384)stop();else out.push(chunk);});child.on("error",()=>finish(fail("REMOTE_FETCH_FAILED")));
   child.on("close",code=>{if(aborted||code!==0)return finish(fail("REMOTE_FETCH_FAILED"));try{inspectStore(directory);finish(null,Buffer.concat(out).toString("utf8").trim());}catch(e){finish(e);}});
