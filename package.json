@@ -23,6 +23,7 @@
     "backup:primary-vector": "node standalone/workspace-backup.js backup-primary-vector",
     "verify:primary-vector-backup": "node standalone/workspace-backup.js verify-primary-vector",
     "restore:local": "node standalone/workspace-backup.js restore",
+    "restore:primary-vector": "node standalone/workspace-backup.js restore-primary-vector",
     "sources:list": "node standalone/source-registry.js list",
     "sources:add": "node standalone/source-registry.js add",
     "sources:index": "node standalone/source-registry.js index",
