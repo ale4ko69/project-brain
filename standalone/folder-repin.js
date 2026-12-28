@@ -128,18 +128,20 @@ async function repinPrimary({configFile,ask,write,onPhase=()=>{},vectorRequest=f
   const updateJournal=()=>{const updated=Buffer.from(JSON.stringify(record)+"\n");replaceJournal(dir,journal,updated);journal=updated;};
   const db=openDatabase(dir,false);try{
    const {createKnowledge}=require("../runtime/knowledge");
-   const repinTransaction=registryBound?{
-    bindLease:({slug,ref,lease})=>{if(slug!==fresh.slug||ref!==fresh.ref||!ID.test(lease??"")||record.lease!==null)throw failure("Primary build scope mismatch");record.lease=lease;updateJournal();},
+   const repinTransaction={
+    bindLease:({slug,ref,lease})=>{if(slug!==fresh.slug||ref!==fresh.ref||!ID.test(lease??"")||registryBound&&record.lease!==null)throw failure("Primary build scope mismatch");if(registryBound){record.lease=lease;updateJournal();}},
     ...(isVector?{
      verifyPrior:async({slug,ref,pages})=>{if(slug!==fresh.slug||ref!==config.source.ref)throw failure("Primary prior vector scope mismatch");const proof=await adapter.verifySnapshot(slug,ref,pages);if(JSON.stringify(proof)!==JSON.stringify(oldMode.vectorProof))throw failure("Previous immutable primary vector proof changed");return proof;},
      verifyStaged:async({slug,ref,pages})=>{if(slug!==fresh.slug||ref!==fresh.ref||!record.lease)throw failure("Primary new vector scope mismatch");const proof=await adapter.verifySnapshot(slug,ref,pages);await adapter.verifyProof(slug,ref,proof);record.newVectorProof=proof;updateJournal();await onPhase("vector-verified",{id,ref});await adapter.verifyProof(slug,config.source.ref,oldMode.vectorProof);await adapter.verifyProof(slug,ref,proof);}
     }:{}),
     publish:({slug,ref,manifest:publishedManifest,previous})=>{
      if(slug!==fresh.slug||ref!==fresh.ref||previous?.ref!==config.source.ref||publishedManifest.digest!==manifest.digest||!readPrivate(dir,"config.json").equals(newBytes)||!readPrivate(dir,JOURNAL,32768).equals(journal)||JSON.stringify(ownerAndWorkspace(dir,parseConfig(newBytes,dir,kind,isVector)))!==JSON.stringify(authority))throw failure("Primary publication authority changed");
-     if(isVector)registry.publishPrimaryVectorRepin(db,config,next,publishedManifest,record.oldRegistry,record.newRegistry,oldMode,record.newVectorProof);else registry.publishPrimaryGitRepin(db,config,next,publishedManifest,record.oldRegistry,record.newRegistry);
+     if(isVector)registry.publishPrimaryVectorRepin(db,config,next,publishedManifest,record.oldRegistry,record.newRegistry,oldMode,record.newVectorProof);else if(isGit)registry.publishPrimaryGitRepin(db,config,next,publishedManifest,record.oldRegistry,record.newRegistry);
+     require("./team-source-permissions").revokePrimaryPermissions(db,slug);
+     if(!registryBound)return;
      const phase=onPhase("registry-written",{id,ref:fresh.ref});if(phase?.then)throw failure("Primary publication test hook must be synchronous");
     }
-   }:null;
+   };
    const knowledge=createKnowledge(db,{atomicLocal:true,...(adapter?{vectorAdapter:adapter}:{vectorDisabled:true}),repinTransaction});
    const result=await knowledge.index(fresh.slug,fresh.files,fresh.ref);if(result.state!=="ready"||result.ref!==fresh.ref)throw failure("Approved candidate not published");
    const published=verifiedPublished(db,fresh.slug);if(published.ref!==fresh.ref||published.digest!==manifest.digest||published.build?.state!=="ready"||published.build.ref!==fresh.ref||registryBound&&published.build.lease!==record.lease)throw failure("Candidate publication integrity unavailable");

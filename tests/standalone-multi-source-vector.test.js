@@ -281,3 +281,27 @@ test("candidate vector member permissions use exact semantic or lexical proof an
   assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);if(mode==="lexical-chroma")assert.equal(f.embeds.length,0);await f.close();
  }
 });
+
+test("proof-bound primary team permission only, legacy vector denied and candidate isolation",options,async t=>{
+ for(const mode of ["semantic-bge","lexical-chroma"]){
+  const f=await fixture(t,mode),candidate=await index(f,mode);await activate(f);await f.start();
+  const o=client(f.config.origin);await o.login();const ADMIN="/local/users/",MEMBER="/local/member/";
+  assert(!(await body(await o.post(ADMIN+"source-permissions"))).sources.some(s=>s.sourceRole==="primary"));
+  const primaryOwner=(await body(await o.post(PREFIX+"chats/available"))).sources.find(s=>s.slug==="primary");
+  const team=(await body(await o.post("/local/teams/create",{label:"Primary readers",description:""}))).team;
+  assert.equal((await o.post(ADMIN+"grant-source",{teamId:team.id,teamVersion:team.version,sourceId:primaryOwner.sourceId,ref:primaryOwner.ref,version:0})).status,409);
+  await f.close();const bound=await verifyPrimaryVector({configFile:f.configFile,...terminal()});await f.start();await o.login();
+  const primary=(await body(await o.post(ADMIN+"source-permissions"))).sources.find(s=>s.sourceRole==="primary");assert.equal(primary.sourceId,bound.id);assert.equal(primary.indexMode,mode);
+  const invite=await body(await o.post(ADMIN+"invite",{handle:"primary-reader",label:"Primary reader",ttlMinutes:60})),password="synthetic independent primary member";let cookie="",csrf="";
+  const post=(route,input={})=>fetch(f.config.origin+route,{method:"POST",headers:{"Content-Type":"application/json",Origin:f.config.origin,Connection:"close",...(cookie?{Cookie:cookie}:{}),...(csrf?{"X-AI-Brain-CSRF":csrf}:{})},body:JSON.stringify(input)});
+  const member=(await body(await post(MEMBER+"enroll",{invite:invite.invite,password}))).member,login=await post(MEMBER+"login",{handle:"primary-reader",password});assert.equal(login.status,200);cookie=login.headers.get("set-cookie").split(";")[0];csrf=(await login.json()).csrf;
+  await body(await o.post(ADMIN+"assign-team",{teamId:team.id,teamVersion:team.version,memberId:member.id,memberVersion:member.version,version:0}));
+  const grant=(await body(await o.post(ADMIN+"grant-source",{teamId:team.id,teamVersion:team.version,sourceId:primary.sourceId,ref:primary.ref,version:0}))).permission;
+  const scopes=(await body(await post(MEMBER+"sources"))).sources;assert.deepEqual(scopes.map(s=>s.sourceId),[primary.sourceId]);assert.equal(scopes[0].sourceRole,"primary");
+  const search=()=>post(MEMBER+"search",{sourceId:primary.sourceId,ref:primary.ref,question:"Orchid"}),read=()=>post(MEMBER+"page",{sourceId:primary.sourceId,ref:primary.ref,path:"primary/README.md"}),r=await body(await search());assert.equal(r.result.retrievalStatus.vector,"ready");assert(r.result.citations.some(x=>x.channels.includes("vector")));assert(r.result.citations.every(x=>x.path.startsWith("primary/")&&x.ref===primary.ref));assert.match((await body(await read())).result.text,/Orchid/);
+  assert.equal((await post(MEMBER+"search",payload(candidate,{question:"Cedar"}))).status,403);assert.notEqual((await post("/search",{chatId:f.chatId,question:"Orchid"})).status,200);
+  const col=collection(f,"primary"),digest=col.metadata.snapshotDigest;col.metadata.snapshotDigest="b".repeat(64);const before=f.queries.length;assert.equal((await search()).status,403);assert.equal((await read()).status,403);assert.equal(f.queries.length,before);col.metadata.snapshotDigest=digest;
+  f.setAfterQuery(c=>{if(c===col)c.metadata.snapshotDigest="c".repeat(64);});assert.equal((await search()).status,403);f.setAfterQuery(null);col.metadata.snapshotDigest=digest;
+  await body(await o.post(ADMIN+"revoke-source",{teamId:team.id,sourceId:primary.sourceId,version:grant.version}));assert.equal((await read()).status,403);await f.close();
+ }
+});
