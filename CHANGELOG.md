@@ -22,12 +22,17 @@ The combined UI update was deployed from demo commit `d59416b3470c5159dd302ad681
 
 The source-status update was deployed and verified from demo commit `ba7f7808fe65ac25d90995c04a1dfa13ee07e88d`. Both repository and history stores were available, five protected routes including the new source-status route denied anonymous access, and public/local version and canonical asset checks passed. Three mutable databases were backed up and verified; existing source indexes were retained. No real OTP, paid model requests, scans or schedules were run during release verification.
 
-### Source parity awaiting deployment
+### Standalone source parity
 
-- Standalone owner-only private group history, scoped Chat UI and optional configured Chat model in explicit complete-only AI mode are now included in demo branch source for local regression (#159, #165, #166, #167). Hosted users do not gain group selection, group API access or model privileges. The current hosted deployment remains the verified #164 checkpoint above.
+- Standalone owner-only private group history, scoped Chat UI and optional configured Chat model in explicit complete-only AI mode are now included in demo branch source for local regression (#159, #165, #166, #167). These standalone owner-only functionality changes do not extend hosted access or model privileges.
+
+### Fixed hosted group — live checkpoint
+
+- One fixed logical group, Project Brain + AI Agent Fabric, is available in the Chat source selector when both approved public repositories remain independently authorized (#173, #175). Group retrieval returns bounded source-qualified evidence; the existing shared retrieval allowance charges two operations and no model call. Group history is isolated from each repository’s history. Dashboard, Researcher and Stats identify the selected group separately from per-repository status.
+- The fixed group was explicitly enabled and deployed from demo commit `f1058215f2cfc2c06e012c0345d021751671731a`. Actual startup confirmed the group setting and history schema, both repository/history stores and unchanged indexes; public/local version and nine canonical assets, anonymous group/standalone-machine route denial and protected three-database backup checks passed. Synthetic authenticated HTTP and browser fixtures verified the workflow; no actual OTP or model call was used in deployment verification.
 
 ### Scope and pending work
 
-The hosted demo remains limited to the approved public sources and existing access policies. Standalone project group settings, retrieval, dependency evidence and history are not hosted group capabilities. Full secondary-repository Researcher execution is not claimed as restored. Private group Chat and complete-only AI are standalone capabilities only; hosted groups and group AI streaming are not enabled.
+The hosted demo remains limited to the approved public sources and existing access policies. Standalone arbitrary project group configuration, dependency evidence, machine credentials and group AI are not hosted capabilities. The fixed hosted group is retrieval-only. Full secondary-repository Researcher execution is not claimed as restored. Complete-only group AI is a standalone capability; hosted group AI and group AI streaming are not enabled.
 
 See the [README](README.md) for current hosted and standalone instructions.
