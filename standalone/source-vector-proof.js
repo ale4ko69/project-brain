@@ -1,6 +1,6 @@
 "use strict";
 const {createHash}=require("node:crypto"),{prepareSnapshot}=require("../runtime/knowledge");
-const {BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE}=require("../runtime/semantic");
+const {BGE_MODEL,BGE_DIMENSIONS,CHUNK_SIZE,CHUNK_STRIDE,DEFAULT_VECTOR_CHUNKS,semanticChunkLimit}=require("../runtime/semantic");
 const TABLE="local_source_index_modes",SHA=/^[a-f0-9]{64}$/,NS=/^pb-local-[a-f0-9]{16}$/;
 const hash=v=>createHash("sha256").update(v).digest("hex");
 const keys=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k.split(",").sort().join(",");
@@ -8,9 +8,10 @@ const failure=()=>Error("Invalid or unverified per-source vector mode proof");
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function modeLabel(mode){return mode==="disabled"?"fts-only":mode;}
 function configProof(vector,namespace){if(!NS.test(namespace??""))throw failure();return hash(JSON.stringify([namespace,vector.mode,vector.url??null,vector.embeddingUrl??null]));}
-function proofValid(proof,{slug,ref,mode,namespace}){
+function proofValid(proof,{slug,ref,mode,namespace,brainMaxChunks=DEFAULT_VECTOR_CHUNKS}){
+ let limit;try{limit=semanticChunkLimit(slug,brainMaxChunks);}catch{return false;}
  if(!keys(proof,"version,namespace,slug,ref,mode,model,dimensions,chunkSize,chunkStride,count,snapshotDigest,collectionIdentityHash,bodyContract,artifactDigest")||proof.version!==1||proof.namespace!==namespace||proof.slug!==slug||proof.ref!==ref||!SHA.test(proof.snapshotDigest??"")||!SHA.test(proof.collectionIdentityHash??"")||!Number.isSafeInteger(proof.count)||proof.count<1)return false;
- if(mode==="semantic-bge")return proof.mode==="semantic-bge-small-en-v1.5"&&proof.model===BGE_MODEL&&proof.dimensions===BGE_DIMENSIONS&&proof.chunkSize===CHUNK_SIZE&&proof.chunkStride===CHUNK_STRIDE&&proof.count<=2600&&proof.bodyContract==="semantic-body-v2"&&SHA.test(proof.artifactDigest??"");
+ if(mode==="semantic-bge")return proof.mode==="semantic-bge-small-en-v1.5"&&proof.model===BGE_MODEL&&proof.dimensions===BGE_DIMENSIONS&&proof.chunkSize===CHUNK_SIZE&&proof.chunkStride===CHUNK_STRIDE&&proof.count<=limit&&proof.bodyContract==="semantic-body-v2"&&SHA.test(proof.artifactDigest??"");
  return mode==="lexical-chroma"&&proof.mode==="lexical-hash-v1"&&proof.model==="lexical-hash-v1"&&proof.dimensions===256&&proof.chunkSize===0&&proof.chunkStride===0&&proof.count<=2000&&proof.bodyContract===null&&proof.artifactDigest===null;
 }
 function hasTable(db){return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(TABLE));}
