@@ -90,3 +90,20 @@ test("mobile drawer controller closes and restores focus, keeps desktop collapse
  assert.match(css,/#chatLayout,#chatLayout\.is-collapsed\{grid-template-columns:minmax\(0,1fr\)/);assert.match(css,/transform:translateX\(-100%\);visibility:hidden/);assert.match(css,/#chatLayout\.mobile-drawer-open \.db-sidebar\{transform:translateX\(0\)/);
  assert.match(html,/id="mobileSidebarBackdrop".*aria-label="Close navigation"/);assert.match(html,/id="mobileChatSearch".*aria-label="Find in chat"/);
 });
+
+
+test("scroll-to-top is bound once, shown only beyond the threshold, responds to source/viewport changes and respects reduced motion",()=>{
+ const {bindChatScrollTop}=require("../ui/assets/ui-chat");
+ const make=()=>({handlers:new Map(),addEventListener(name,fn){assert(!this.handlers.has(name));this.handlers.set(name,fn);},removeEventListener(name,fn){assert.equal(this.handlers.get(name),fn);this.handlers.delete(name);}});
+ const messages={...make(),clientHeight:600,scrollHeight:600,scrollTop:0,focus(opts){this.focusOptions=opts},scrollTo(opts){this.scrollOptions=opts;this.scrollTop=0;this.handlers.get("scroll")();}},button={...make(),hidden:true};
+ const observers=[];class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(target,opts){assert.equal(target,messages);this.options=opts;}disconnect(){this.disconnected=true;}}
+ const view={...make(),ResizeObserver:Observer,MutationObserver:Observer,reduced:false,matchMedia(){return {matches:this.reduced}}};
+ const dispose=bindChatScrollTop(messages,button,view);assert(button.hidden);assert.equal(observers.length,2);
+ messages.scrollHeight=2500;observers[1].cb();assert(button.hidden);messages.scrollTop=100;messages.handlers.get("scroll")();assert(button.hidden);
+ messages.scrollTop=400;messages.handlers.get("scroll")();assert(!button.hidden);button.handlers.get("click")();assert.deepEqual(messages.scrollOptions,{top:0,behavior:"smooth"});assert.deepEqual(messages.focusOptions,{preventScroll:true});assert(button.hidden);
+ messages.scrollTop=400;messages.handlers.get("scroll")();view.reduced=true;button.handlers.get("click")();assert.equal(messages.scrollOptions.behavior,"instant");
+ messages.scrollTop=400;messages.handlers.get("scroll")();assert(!button.hidden);messages.scrollHeight=600;messages.scrollTop=0;observers[1].cb();assert(button.hidden);
+ messages.scrollHeight=1100;messages.scrollTop=200;observers[0].cb();assert(button.hidden);messages.clientHeight=400;view.handlers.get("resize")();assert(!button.hidden);
+ dispose();assert(observers.every(o=>o.disconnected));assert.equal(messages.handlers.size,0);assert.equal(button.handlers.size,0);assert.equal(view.handlers.size,0);
+ const html=fs.readFileSync(path.join(__dirname,"../ui/ui-chat.html"),"utf8");assert.match(html,/<button type="button" id="chatScrollTop"[^>]*aria-label="Scroll chat to top"[^>]*hidden/);
+});

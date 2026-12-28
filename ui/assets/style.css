@@ -3755,3 +3755,13 @@ body.login-page {
 .about-notices summary{cursor:pointer;color:var(--accent-2,#80bfff);font-weight:600;line-height:1.5}
 .about-notices summary:focus-visible{outline:2px solid var(--accent-2,#80bfff);outline-offset:3px}
 .about-notices[open] summary{margin-bottom:8px}
+
+
+/* Floating control follows the composer height without adding a layout row. */
+.chat-input-area{position:relative}
+.chat-scroll-top{position:absolute;bottom:calc(100% + 10px);right:32px;z-index:3;width:36px;height:36px;padding:7px;display:grid;place-items:center;background:var(--bg-card);box-shadow:0 2px 8px #0005}
+.chat-scroll-top[hidden]{display:none}
+.chat-scroll-top .db-ico{transform:rotate(180deg)}
+.chat-scroll-top:hover,.chat-scroll-top:focus-visible{color:var(--accent-2);border-color:var(--accent-2)}
+.chat-scroll-top:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+@media(max-width:760px){.chat-scroll-top{right:12px;width:40px;height:40px}}

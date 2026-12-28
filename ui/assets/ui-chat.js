@@ -143,7 +143,18 @@ async function readChatResponse(response,{signal,source=null,onStage=()=>{},onSe
   throw Error("Incomplete stream");
  }finally{signal?.removeEventListener("abort",cancel);cancel();}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,chatJson,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,normalizeHostedOptions,hostedScopeHeaders,validHostedResult,sourceLabel,sameSource,validSelectedResult,verifiedArtifactCode,responseCopyText};
+// This controller is bound once to the persistent message viewport, not to each chat.
+function bindChatScrollTop(messages,button,view=window){
+ if(!messages||!button)return;
+ const update=()=>{const threshold=Math.min(240,Math.max(96,messages.clientHeight*.35));button.hidden=!(messages.scrollHeight>messages.clientHeight+1&&messages.scrollTop>threshold);};
+ const goTop=()=>{messages.focus({preventScroll:true});messages.scrollTo({top:0,behavior:view.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches?"instant":"smooth"});};
+ messages.addEventListener("scroll",update,{passive:true});button.addEventListener("click",goTop);
+ const size=typeof view.ResizeObserver==="function"?new view.ResizeObserver(update):null;size?.observe(messages);
+ const content=typeof view.MutationObserver==="function"?new view.MutationObserver(update):null;content?.observe(messages,{childList:true,subtree:true,characterData:true});
+ messages.addEventListener("load",update,true);view.addEventListener("resize",update,{passive:true});update();
+ return ()=>{size?.disconnect();content?.disconnect();messages.removeEventListener("scroll",update);messages.removeEventListener("load",update,true);button.removeEventListener("click",goTop);view.removeEventListener("resize",update);};
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={deriveInitials,chatMarkdown,chatJson,displayCitation,renderSymbolRelations,elapsedLabel,previewText,savedTurn,readChatResponse,chatStages,normalizeSourceOptions,normalizeHostedOptions,hostedScopeHeaders,validHostedResult,sourceLabel,sameSource,validSelectedResult,verifiedArtifactCode,responseCopyText,bindChatScrollTop};
 if(typeof document!=="undefined")(()=>{
  const localWorkspace=document.body?.dataset?.workspace==="local",hostedSelected=document.getElementById("localSourcePickerWrap")?.dataset?.hostedCatalog==="true";
  const el=id=>document.getElementById(id),messages=el("chatMessages"),input=el("chatInput"),button=el("btnSend");
@@ -349,7 +360,7 @@ if(typeof document!=="undefined")(()=>{
   });
  }
  window.AIBrainShell={ready:bootstrap(),confirmDialog};
- if(!el("chatComposerForm"))return;setupArtifact();
+ if(!el("chatComposerForm"))return;bindChatScrollTop(messages,el("chatScrollTop"));setupArtifact();
  const instructionsDialog=el("systemInstructionsDialog");
  if(instructionsDialog&&menu){
   const item=node("li"),open=actionButton("i-file-text","System Instructions",openInstructions,"");open.append(node("span",null,"System Instructions"));item.append(open);menu.prepend(item);
