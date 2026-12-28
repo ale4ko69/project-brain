@@ -31,6 +31,7 @@
 !/.github/ISSUE_TEMPLATE/config.yml
 !/.github/pull_request_template.md
 !/docs/maintainer-workflow.md
+!/docs/development-project-groups.md
 !/runtime/auth-http.js
 !/runtime/shoelace-assets.json
 !/ui/assets/ui-auth.css
