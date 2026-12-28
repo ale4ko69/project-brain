@@ -45,7 +45,7 @@ async function fixture(t,mode="semantic-bge",sourceKind="local-folder"){
  // Explicit local service provisioning before first workspace binding. Only
  // disposable synthetic loopback HTTP services are used in this suite.
  fs.writeFileSync(installed.configFile,JSON.stringify(config,null,2)+"\n");
- const start=async(next=config)=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false});return ws;};
+ const start=async(next=config,runtimeOptions={})=>{ws=await startLocalWorkspace(next,{requireInstallerConfig:true,schedulerEnabled:false,...runtimeOptions});return ws;};
  await start();const o=client(config.origin);await o.setup(installed.accessKey);const chat=(await body(await o.post("/auth/chats/create"))).chat;await ws.close();
  const row=await addSource({configFile:installed.configFile,...terminal(["local-folder",candidate,"candidate","docs"])});
  return {...servicesFixture,base,source,candidate,runtime,config,configFile:installed.configFile,row,chatId:chat.id,start,close:async()=>ws.close()};
@@ -340,4 +340,66 @@ test("group retrieval Chat exact replay makes no new vector query and scope revo
   const pending={...query,requestId:randomUUID()};f.setAfterQuery(()=>db.prepare("UPDATE local_project_groups SET version=version+1 WHERE id=?").run(g.id));const response=await o.post(GROUP+"chat",pending);assert.equal(response.status,403);assert(!JSON.stringify(await response.json()).includes("Orchid"));assert.equal(db.prepare("SELECT count(*) n FROM local_group_chat_turns WHERE chat_id=?").get(chat.id).n,1);
  }finally{f.setAfterQuery(null);db.close();}
  assert.equal((await o.post(CHATS+"get",{...base,id:chat.id})).status,403);assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);await f.close();
+});
+
+test("explicit group machine grant mixed proof, shared caps, old token isolation, no cache writes and restore revocation",options,async t=>{
+ const f=await fixture(t,"semantic-bge"),candidate=await index(f,"fts-only");await activate(f);await verifyPrimaryVector({configFile:f.configFile,...terminal()});await f.start();
+ const o=client(f.config.origin);await o.login();const G="/local/project-groups/",CHATS=G+"chats/",MANAGE="/auth/local/group-api-grants/",OLD="/auth/local/api-grants/",sources=(await body(await o.post(G+"list"))).sources,primary=sources.find(s=>s.slug==="primary");
+ const group=(await body(await o.post(G+"create",{label:"Machine group",mainSourceId:primary.sourceId,sourceIds:[primary.sourceId,candidate.id]}))).group,scope=(await body(await o.post(CHATS+"open",{groupId:group.id,version:group.version}))).scope;
+ let binding={groupId:group.id,version:group.version,scopeDigest:scope.scopeDigest};const issue=async()=> (await body(await o.post(MANAGE+"issue",{...binding,ttlMinutes:60}))).result;
+ const single=(await body(await o.post(OLD+"issue",{clientKind:"sdk-cli",extensionOrigin:null,ttlMinutes:60}))).result;
+ const token=await issue(),call=(credential,op,input={},extra={},prefix="/api/knowledge/v1/group/")=>fetch(f.config.origin+prefix+op,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+credential,...extra},body:JSON.stringify(input)});
+ assert(!JSON.stringify(token.grant).includes(token.credential));assert.deepEqual((await body(await call(token.credential,"capabilities"))).result.scope,scope);
+ assert.notEqual((await call(single.credential,"capabilities")).status,200);assert.notEqual((await call(token.credential,"capabilities",{},{}, "/api/knowledge/v1/")).status,200);
+ assert.equal((await call(token.credential,"capabilities",{},{Cookie:"test=invalid"})).status,401);assert.equal((await call(token.credential,"capabilities",{},{Origin:f.config.origin})).status,401);assert.equal((await call(token.credential,"capabilities",{},{ "X-Forwarded-For":"127.0.0.1"})).status,401);
+ const query={...binding,question:"Orchid Cedar"},result=(await body(await call(token.credential,"search",query))).result;
+ assert.equal(result.status,"retrieval-only");assert(result.citations.some(c=>c.sourceId===candidate.id&&c.channels.includes("fts")));assert(result.citations.some(c=>c.sourceId===primary.sourceId&&c.channels.includes("vector")));assert(!f.queries.includes(candidate.slug));
+ for(const c of result.citations){const page=(await body(await call(token.credential,"page",{...binding,sourceId:c.sourceId,ref:c.ref,path:c.path}))).result;assert.equal(page.source.sourceId,c.sourceId);assert.equal(page.result.path,c.path);}
+ assert.equal((await call(token.credential,"search",{...query,scopeDigest:"f".repeat(64)})).status,403);assert.equal((await call(token.credential,"page",{...binding,sourceId:candidate.id,ref:candidate.ref,path:"primary/README.md"})).status,403);
+ const another=(await body(await o.post(G+"create",{label:"Separate group",mainSourceId:primary.sourceId,sourceIds:[primary.sourceId,candidate.id]}))).group;assert.equal((await call(token.credential,"search",{...query,groupId:another.id})).status,403);
+ const db=new DatabaseSync(path.join(f.runtime,"workspace.sqlite"));try{
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='local_group_dependency_evidence'").get(),undefined);assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='local_group_chat_turns'").get(),undefined);
+  const raw=db.prepare("SELECT * FROM local_group_api_grants WHERE id=?").get(token.grant.id);assert.notEqual(raw.token_hash,token.credential);assert(!JSON.stringify(raw).includes(token.credential));const pins=JSON.parse(raw.members_json);pins[1].proof="0".repeat(64);db.prepare("UPDATE local_group_api_grants SET members_json=? WHERE id=?").run(JSON.stringify(pins),raw.id);assert.equal((await call(token.credential,"capabilities")).status,401);db.prepare("UPDATE local_group_api_grants SET members_json=? WHERE id=?").run(raw.members_json,raw.id);
+  // Revocation during actual vector I/O invalidates the entire response.
+  f.setAfterQuery(()=>db.prepare("UPDATE local_group_api_grants SET revoked_at=? WHERE id=?").run(Date.now(),raw.id));assert.equal((await call(token.credential,"search",query)).status,403);f.setAfterQuery(null);assert.equal((await call(token.credential,"capabilities")).status,401);
+  const fresh=await issue();const expiry=Date.now()-360000;db.prepare("UPDATE local_group_api_grants SET created_at=?,expires_at=? WHERE id=?").run(expiry,expiry+300000,fresh.grant.id);assert.equal((await call(fresh.credential,"capabilities")).status,401);
+  const staleSource=await issue(),activation=db.prepare("SELECT enabled,version,updated_at FROM local_source_activation WHERE source_id=?").get(candidate.id);
+  f.setAfterQuery(()=>db.prepare("UPDATE local_source_activation SET enabled=0,version=version+1 WHERE source_id=?").run(candidate.id));assert.equal((await call(staleSource.credential,"search",query)).status,403);f.setAfterQuery(null);assert.equal((await call(staleSource.credential,"capabilities")).status,401);
+  db.prepare("UPDATE local_source_activation SET enabled=?,version=?,updated_at=? WHERE source_id=?").run(activation.enabled,activation.version,activation.updated_at,candidate.id);await body(await o.post(MANAGE+"revoke",{id:staleSource.grant.id}));
+  const active=await issue();assert.equal((await body(await o.post(MANAGE+"list"))).result.grants.find(g=>g.id===active.grant.id).status,"active");
+  // Six additional grants fill the shared cap with one source + one group.
+  const otherTokens=[];for(let i=0;i<6;i++)otherTokens.push((await body(await o.post(OLD+"issue",{clientKind:"sdk-cli",extensionOrigin:null,ttlMinutes:60}))).result);
+  assert.equal((await o.post(MANAGE+"issue",{...binding,ttlMinutes:60})).status,403);assert.equal((await o.post(OLD+"issue",{clientKind:"sdk-cli",extensionOrigin:null,ttlMinutes:60})).status,403);
+  await body(await o.post(MANAGE+"revoke",{id:active.grant.id}));assert.equal((await call(active.credential,"capabilities")).status,401);
+  const staleGroup=await issue();assert.equal((await call(staleGroup.credential,"capabilities")).status,200);
+  const changed=(await body(await o.post(G+"update",{id:group.id,version:group.version,label:"Renamed machine group",mainSourceId:primary.sourceId,sourceIds:[primary.sourceId,candidate.id]}))).group;assert.equal((await call(staleGroup.credential,"capabilities")).status,401);await body(await o.post(MANAGE+"revoke",{id:staleGroup.grant.id}));
+  const current=(await body(await o.post(CHATS+"open",{groupId:changed.id,version:changed.version}))).scope;binding={groupId:changed.id,version:changed.version,scopeDigest:current.scopeDigest};const last=await issue();assert.equal((await call(last.credential,"capabilities")).status,200);
+  const nextPassword="synthetic group machine replacement password";await body(await o.post("/auth/local/password/change",{currentPassword:PASSWORD,password:nextPassword}));assert.equal((await call(last.credential,"capabilities")).status,401);
+  await o.login(nextPassword);assert.equal((await body(await o.post(MANAGE+"list"))).result.grants.find(g=>g.id===last.grant.id).status,"invalidated");
+ }finally{db.close();f.setAfterQuery(null);}
+ await f.close();const backup=path.join(f.base,"group-machine-backup"),restored=path.join(f.base,"group-machine-restored");
+ await backupWorkspace({configFile:f.configFile,destination:backup,vectorExport:"all",ask:async()=>"BACKUP VECTOR",write:()=>{}});
+ await restorePrimaryVectorWorkspace({backup,destination:restored,allVectors:true,port:await port(),ask:async()=>"RESTORE VECTOR",write:()=>{}});
+ const copy=new DatabaseSync(path.join(restored,"workspace.sqlite"),{readOnly:true});try{assert.equal(copy.prepare("SELECT count(*) n FROM local_group_api_grants WHERE revoked_at IS NULL").get().n,0);assert.equal(copy.prepare("SELECT count(*) n FROM local_api_grants WHERE revoked_at IS NULL").get().n,0);}finally{copy.close();}
+ assert.equal(f.embedding.server.failure,undefined);assert.equal(f.chroma.server.failure,undefined);
+});
+
+test("shared grant history retention prunes only explicitly retired records across stores",()=>{
+ const {pruneRetired}=require("../standalone/group-api-grants"),db=new DatabaseSync(":memory:"),owner={subject:"owner",generationProof:"current"},now=1000;
+ try{
+  for(const name of ["local_api_grants","local_group_api_grants"]){
+   db.exec("CREATE TABLE "+name+"(id TEXT PRIMARY KEY,owner_subject TEXT,owner_generation TEXT,created_at INTEGER,expires_at INTEGER,revoked_at INTEGER)");
+   const insert=db.prepare("INSERT INTO "+name+" VALUES(?,?,?,?,?,?)");
+   insert.run("active","owner","current",1,2000,null);insert.run("expired","owner","current",2,900,null);insert.run("revoked","owner","current",3,2000,500);insert.run("old","owner","old",4,2000,null);insert.run("foreign","other","old",5,2000,null);
+  }
+  db.exec("CREATE TABLE local_api_candidate_scopes(grant_id TEXT PRIMARY KEY); INSERT INTO local_api_candidate_scopes VALUES('expired'),('active')");
+  for(const name of ["local_api_grants","local_group_api_grants"]){assert.equal(pruneRetired(db,name,owner,now,10),3);assert.deepEqual(db.prepare("SELECT id FROM "+name+" ORDER BY id").all().map(r=>r.id),["active","foreign"]);}
+  assert.deepEqual(db.prepare("SELECT grant_id FROM local_api_candidate_scopes").all().map(r=>r.grant_id),["active"]);
+ }finally{db.close();}
+});
+
+test("approved initial semantic queue uses existing one worker, publishes immutable vector proof before selected retrieval without service restart",options,async t=>{
+ const f=await fixture(t);let callback=null;const schedulerTimers={pollMs:1000,setTimer(fn){assert.equal(callback,null);callback=fn;return 1;},clearTimer(){callback=null;}};
+ assert.equal(f.collections.size,1);await f.start(f.config,{schedulerTimers,workloadRequest:async()=>assert.fail("No paid provider")});const o=client(f.config.origin);await o.login();assert.equal((await available(o)).length,0);assert(callback);const fire=callback;callback=null;await fire();
+ const catalog=await available(o);assert.equal(catalog.length,1);assert.equal(catalog[0].sourceId,f.row.id);assert.equal(catalog[0].indexMode,"semantic-bge");assert.equal(f.collections.size,2);assert.notEqual(collection(f,"candidate").id,collection(f,"primary").id);const result=await body(await search(o,f.row));assert.equal(result.result.retrievalStatus.vector,"ready");assert(result.result.citations.every(c=>c.path.startsWith("candidate/")&&c.ref===f.row.ref));assert(result.result.citations.some(c=>c.channels.includes("vector")));assert.equal(callback,null);assert.deepEqual(f.deletions,[]);await f.close();
 });

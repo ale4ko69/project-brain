@@ -415,3 +415,9 @@
 !/ui/assets/ui-group-chat.js
 !/standalone/group-ai.js
 !/tests/standalone-group-ai.test.js
+
+!/sdk/group-client.mjs
+!/standalone/group-api-grants.js
+!/mcp/group-stdio.js
+!/tests/standalone-group-clients.test.js
+!/tests/standalone-index-queue.test.js

@@ -24,10 +24,11 @@ function prepareSnapshot(slug,files,ref,{skipEdges=false}={}){
  const pages=files.map(f=>({path:slug+"/"+f.relativePath,title:f.relativePath,category:slug,teams:",demo,",content:"Source ref: "+ref+"\nSHA256: "+f.hash+"\n\n"+f.content}));
  return {pages,nodes,edges};
 }
-function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=false,repinTransaction=null}={}){
+function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=false,repinTransaction=null,initialPublication=null}={}){
  if(typeof vectorDisabled!=="boolean"||vectorDisabled&&vectorAdapter||typeof atomicLocal!=="boolean"||atomicLocal&&!vectorDisabled&&vectorAdapter?.versionedSnapshot!==true)throw Error("Local atomic indexing requires an immutable versioned vector adapter or disabled vectors");
  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS wiki_search USING fts5(path,title,category,content,teams UNINDEXED); CREATE TABLE IF NOT EXISTS wiki_page_hashes (path TEXT PRIMARY KEY,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_nodes(id TEXT PRIMARY KEY,slug TEXT NOT NULL,file_path TEXT NOT NULL); CREATE TABLE IF NOT EXISTS demo_graph_edges(slug TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(slug,source,target));");
  if(repinTransaction!==null&&(!atomicLocal||(!vectorDisabled&&(typeof repinTransaction.verifyPrior!=="function"||typeof repinTransaction.verifyStaged!=="function"))||typeof repinTransaction.bindLease!=="function"||typeof repinTransaction.publish!=="function"))throw Error("Private atomic repin transaction required");
+ if(initialPublication!==null&&(!atomicLocal||repinTransaction||typeof initialPublication.guard!=="function"||typeof initialPublication.staged!=="function"||typeof initialPublication.publish!=="function"))throw Error("Private initial publication required");
  const checkpoint=createKnowledgeCheckpoint(db),graphSearch=createGraphSearch(db,{localRelations:atomicLocal}),manifestStore=atomicLocal?createLocalIndexManifest(db):null,parseCache=atomicLocal?createLocalGraphParseCache(db):null;
  function scope(slug){return createSourceAccessPolicy({principalId:"demo-reviewer",teamKeys:["demo"],sources:checkpoint.readySources([{slug,enabled:true,teamKeys:["demo"]}])});}
  function replaceGraph(slug,snapshot,{transactionManaged=false}={}){
@@ -47,6 +48,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
    const manifest=sourceManifest(slug,files),wikiPages=snapshot.pages.map((page,i)=>({...page,content:files[i].content})),candidateMaterialize=materializer(slug,ref,manifest.entries);
    return checkpoint.publishLocal({slug,ref,...(repinTransaction?{onLease:repinTransaction.bindLease}:{}),
     stage:async({previous})=>{
+     if(initialPublication){if(previous||initialPublication.guard({slug,ref,manifest})!==true)throw Error("Initial source approval changed");}
      manifestStore.assertSameRef(slug,ref,manifest);
      if(!vectorDisabled){
       let previousPages=null,previousProof=null;
@@ -62,9 +64,11 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
       else await vectorAdapter.replace(slug,ref,snapshot.pages);
       if(repinTransaction)await repinTransaction.verifyStaged({slug,ref,pages:vectorAdapter.bodyOnlySemantic===true?wikiPages:snapshot.pages});
      }
+     if(initialPublication){await initialPublication.staged({slug,ref,pages:vectorAdapter?.bodyOnlySemantic===true?wikiPages:snapshot.pages});if(initialPublication.guard({slug,ref,manifest})!==true)throw Error("Initial source approval changed");}
      return {ref,complete:true};
     },
     publish:({previous})=>{
+     if(initialPublication&&(previous||initialPublication.guard({slug,ref,manifest})!==true))throw Error("Initial source approval changed");
      // Reuse a verified identical SQLite snapshot; vector stage has independently
      // verified or rebuilt the exact immutable collection for this source/ref.
      if(!repinTransaction&&previous?.ref===ref&&graphSearch.relationCoverage(slug,ref)&&graphSearch.tsCoverage(slug,ref)&&(!parseCache.astEnabled||!files.some(f=>/\.[cm]?[jt]sx?$/.test(f.relativePath))||graphSearch.jsAstCoverage(slug,ref))&&manifestStore.canReuse(slug,ref,manifest))return {ref,complete:true};
@@ -76,6 +80,7 @@ function createKnowledge(db,{vectorAdapter,vectorDisabled=false,atomicLocal=fals
      const candidateScope=createSourceAccessPolicy({principalId:"local-owner",teamKeys:["demo"],sources:[{slug,enabled:true,teamKeys:["demo"]}]});
      graphSearch.reconcile(slug,ref,candidateScope,{transactionManaged:true,materialize:candidateMaterialize,localDescriptors:parsed.descriptors});
      manifestStore.publish(slug,ref,manifest,previous?.ref,ftsDelta);
+     if(initialPublication){const result=initialPublication.publish({slug,ref,manifest});if(result?.then||!db.isTransaction)throw Error("Invalid private initial publication");}
      if(repinTransaction){const result=repinTransaction.publish({slug,ref,manifest,previous});if(result?.then||!db.isTransaction)throw Error("Invalid private repin publication");}
      return {ref,complete:true};
     }
