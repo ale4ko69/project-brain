@@ -12,7 +12,8 @@
  function action(label,handler,disabled=false){
   const button=document.createElement("sl-button");button.textContent=label;button.disabled=disabled;button.addEventListener("click",handler);return button;
  }
- function hideNote(){$("researchNotePanel").hidden=true;text("researchNoteText","");text("researchNoteModel","");text("researchCitationText","");$("researchCitationText").hidden=true;$("researchCitations").replaceChildren();}
+ let noteId=null,wikiGeneration=0;
+ function hideNote(){noteId=null;$("wikiApprove").checked=false;$("wikiPublish").disabled=true;$("researchNotePanel").hidden=true;text("researchNoteText","");text("researchNoteModel","");text("researchCitationText","");$("researchCitationText").hidden=true;$("researchCitations").replaceChildren();}
  function renderFiles(){
   const selected=$("researchFile").value,filter=$("researchFilter").value.trim().toLowerCase(),matches=(data?.files||[]).filter(p=>!filter||p.toLowerCase().includes(filter));
   const select=$("researchFile");select.replaceChildren();
@@ -99,6 +100,7 @@
  async function openNote(id){
   hideNote();try{
    const {note}=await endpoint("note",{id});if(!csrf)return;
+   noteId=note.jobId;$("wikiTitle").value=note.path.split("/").pop().slice(0,100);$("wikiCategory").value="general";$("wikiApprove").checked=false;$("wikiPublish").disabled=true;
    text("researchNoteText",note.summary);text("researchNoteModel",note.provider+" / "+note.model+" · "+note.ref);$("researchNotePanel").hidden=false;
    for(const path of note.citations){$("researchCitations").append(action("View source: "+path,async()=>{
     try{const file=await post("/source/read",{path,ref:note.ref});text("researchCitationText",file.text);$("researchCitationText").hidden=false;}
@@ -138,6 +140,34 @@
   $("scheduleCostApproval").checked=false;void scheduleAction("schedule-approve",{path:$("researchFile").value,ref:data.source.ref,intervalMinutes,maxOccurrences,approved:true});
  });
  $("scheduleRecover").addEventListener("click",()=>{if($("scheduleStopped").checked){$("scheduleStopped").checked=false;void scheduleAction("schedule-recover",{previousWorkerStopped:true});}});
+ function closeWiki(){ $("wikiReadPanel").hidden=true;text("wikiReadText","");text("wikiReadSource","");$("wikiReadSource").hidden=true;$("wikiReadCitations").replaceChildren(); }
+ async function loadWiki(){
+  if(!csrf)return;const generation=++wikiGeneration;closeWiki();$("wikiPages").replaceChildren();text("wikiStatus","Loading generated Wiki…");
+  try{
+   const result=await endpoint("wiki-list",{query:$("wikiSearch").value.trim()});if(generation!==wikiGeneration||!csrf)return;
+   const c=result.counts;text("wikiStatus",c.published+" published · "+c["held-stale"]+" held stale · "+c["held-invalid"]+" held invalid · "+c.withdrawn+" withdrawn");
+   for(const page of result.pages){
+    const card=document.createElement("section");card.className="local-workload";const title=document.createElement("h4"),info=document.createElement("p");
+    title.textContent=page.title;info.textContent=page.category+" · "+page.state+" · "+page.path+" · "+page.ref;card.append(title,info);
+    if(page.state==="published")card.append(action("Read generated page",()=>void readWiki(page.id)));
+    if(page.state!=="withdrawn")card.append(action("Withdraw page",async()=>{if(!window.confirm("Withdraw this Wiki page? The original note and history are retained."))return;try{await endpoint("wiki-withdraw",{id:page.id,approved:true});await loadWiki();}catch(error){text("wikiStatus",error.message);}}));
+    $("wikiPages").append(card);
+   }
+  }catch(error){if(generation===wikiGeneration)text("wikiStatus",error.message);}
+ }
+ async function readWiki(id){
+  closeWiki();try{const {page}=await endpoint("wiki-read",{id});if(!csrf)return;text("wikiReadTitle",page.title);text("wikiReadMeta","Generated research (not verified source facts) · "+page.category+" · "+page.ref);text("wikiReadText",page.summary);$("wikiReadPanel").hidden=false;
+   for(const citation of page.citations)$("wikiReadCitations").append(action("View exact source: "+citation.path,async()=>{try{const file=await post("/source/read",citation);text("wikiReadSource",file.text);$("wikiReadSource").hidden=false;}catch(error){text("wikiStatus",error.message);}}));
+  }catch(error){text("wikiStatus",error.message);}
+ }
+ $("wikiReadClose").addEventListener("click",closeWiki);
+ $("wikiSearchForm").addEventListener("submit",e=>{e.preventDefault();void loadWiki();});
+ $("wikiApprove").addEventListener("sl-change",()=>{$("wikiPublish").disabled=!csrf||!noteId||!$("wikiApprove").checked;});
+ $("wikiPublishForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(!csrf||!noteId||!$("wikiApprove").checked)return;$("wikiApprove").checked=false;$("wikiPublish").disabled=true;
+  try{await endpoint("wiki-publish",{id:noteId,title:$("wikiTitle").value.trim(),category:$("wikiCategory").value,approved:true});$("wikiSearch").value="";await loadWiki();text("researchStatus","Published private generated Wiki page.");}
+  catch(error){text("researchStatus",error.message);}
+ });
  let weekReport=null,weekGeneration=0;
  function clearWeek(){weekReport=null;$("researchWeekExport").disabled=true;$("researchWeekFiles").replaceChildren();}
  $("researchWeekStart").addEventListener("sl-input",()=>{weekGeneration++;clearWeek();text("researchWeekStatus","Load the selected week.");});
@@ -164,7 +194,7 @@
    await Promise.all(["sl-input","sl-select","sl-option","sl-checkbox","sl-button"].map(n=>customElements.whenDefined(n)));
    const r=await fetch("/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error"}),session=await r.json();
    if(!r.ok||session.email!==null||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf||""))throw Error("Sign in with owner password.");
-   csrf=session.csrf;await refresh();
+   csrf=session.csrf;await refresh();await loadWiki();
   }catch(error){status.textContent=error.message;csrf=null;}
  }
  void bootstrap();

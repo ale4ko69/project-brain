@@ -283,3 +283,19 @@ downloads the complete loaded metadata as JSON; no note text, source content,
 owner identifier, lease, secret or evidence hash is included. Reports above
 1,000 jobs or 1,000 occurrence records are refused, not silently truncated.
 No model or schedule dispatch is triggered by viewing or exporting.
+
+### Owner-published Generated Wiki
+
+Open a complete current Researcher note, review its exact citation, choose a
+page title and category (general, architecture, module, API), and explicitly
+approve Publish. The separate Generated Wiki area lists published, stale-held,
+invalid-held and withdrawn pages; search is bounded literal matching across
+validated current note text, title, category and path. There are at most 100
+publication records per source including held and withdrawn records. Every
+read/search revalidates exact approved ref, source file fingerprint, citation
+and published note digest. Refresh to another ref holds earlier publications
+without exposing their body; a new reviewed note is needed for publication.
+Withdraw hides the page, retaining the original note and job. Publication
+metadata is stored in the private workspace database and is covered by its
+existing whole-database backup. No provider call, source index change, or
+automatic RAG injection occurs. Generated notes remain unverified text.
