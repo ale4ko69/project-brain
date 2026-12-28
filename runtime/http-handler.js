@@ -13,7 +13,7 @@ const {createPublicInfo}=require("./public-info");
 const assetRoot=path.resolve(__dirname,"..");
 const shoelaceAssets=new Set(require("./shoelace-assets.json"));
 function digest(value){return createHash("sha256").update(String(value)).digest();}
-function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null,hostedPageRenderer=null,hostedAdmissionRoutes=null}){
+function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,chat=null,auth=null,invitations=null,adminApi=null,history=null,profiles=null,sourcePolicy=null,scanner=null,providerSettings=null,guestObservability=null,notifications=null,retrievalFallback=false,originalLoginPreview=false,localWorkspace=null,hostedAssetResolver=null,hostedPageRenderer=null,hostedAdmissionRoutes=null,hostedSourceGuard=null,hostedGate=null}){
  if(!["local","hosted"].includes(profile)||typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug)throw Error("Explicit runtime profile and approved source required");
  if(profile==="local"&&(!localWorkspace||retrievalAdmission!==null)||profile==="hosted"&&(localWorkspace!==null||!retrievalAdmission||typeof retrievalAdmission.admit!=="function"||typeof retrievalAdmission.retryAfterSeconds!=="function"))throw Error("Explicit profile-specific admission required; local-only workspace cannot use hosted admission");
  if(profile==="local"&&hostedAssetResolver!==null||profile==="hosted"&&typeof hostedAssetResolver!=="function")throw Error("Explicit profile-specific asset resolver required");
@@ -21,9 +21,10 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
  if(profile==="local"&&hostedAdmissionRoutes!==null||profile==="hosted"&&hostedAdmissionRoutes===null)throw Error("Explicit profile-specific auth route adapter required");
  if(!auth&&(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token)))throw Error("Generate ephemeral 32-byte hex access token");
  if(localWorkspace!==null&&(auth?.method!==LOCAL_OWNER_METHOD||auth.otp&&localWorkspace.allowLocalOtp!==true||localWorkspace.sourceSlug!==sourceSlug||typeof localWorkspace.loginHtml!=="string"||typeof localWorkspace.setupHtml!=="string"||typeof auth.status!=="function"||typeof localWorkspace.renderChat!=="function"||!history||chat&&(chat.kind!=="local-grounded-chat"||chat.sourceSlug!==localWorkspace.sourceSlug||typeof chat.resultCurrent!=="function")||sourcePolicy||invitations||adminApi||scanner||providerSettings||guestObservability||notifications||originalLoginPreview||retrievalFallback||token))throw Error("Explicit local-only retrieval workspace required");
+ if(profile==="local"&&(hostedSourceGuard!==null||hostedGate!==null)||hostedGate!==null&&typeof hostedGate.tryAcquire!=="function")throw Error("Explicit hosted source selection gate required");
  const slug=sourceSlug;
  const publicInfo=createPublicInfo(profile==="local"?"production":"demo");
- const authHttp=createAuthHttp({adapter:auth,history,profiles,sourcePolicy,sourceSlug:slug,chatProvider:chat,hostedAdmissionRoutes,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
+ const authHttp=createAuthHttp({adapter:auth,history,profiles,sourcePolicy,sourceSlug:slug,chatProvider:chat,hostedAdmissionRoutes,hostedSourceGuard,capabilities:{retrievalAvailable:true,aiAnswerAvailable:Boolean(chat)}});
  const proof=auth?null:digest("Bearer "+token);const expiresAt=Date.now()+2*60*60*1000;let busy=false;
  return async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
@@ -89,8 +90,8 @@ function createHandler({profile,sourceSlug,retrievalAdmission,token,knowledge,ch
   if(req.headers["content-type"]!=="application/json")return send(415,{error:"JSON required"});
   // One shared local gate also covers explicitly selected source Chat.
   // Hosted admission and introspection behavior are unchanged.
-  const releaseGate=localWorkspace?.chatGate?localWorkspace.chatGate.tryAcquire():null;
-  if(localWorkspace?.chatGate&&!releaseGate)return send(429,{error:"One search at a time"});
+  const gate=localWorkspace?.chatGate||hostedGate,releaseGate=gate?gate.tryAcquire():null;
+  if(gate&&!releaseGate)return send(429,{error:"One search at a time"});
   busy=true;let accessFailure=0;const sendRetrievalLimit=()=>{if(!streaming)res.setHeader("Retry-After",String(retrievalAdmission?.retryAfterSeconds()??1));return send(429,{error:"Knowledge retrieval request limit reached. Please retry in a minute."});};const sendAccessFailure=()=>send(accessFailure||403,{error:accessFailure===503?"Authentication service temporarily unavailable. The incomplete response was not saved. Please retry when available.":accessFailure===401?"Authentication required":"Source access unavailable"});
   try{
    let raw="";for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){req.destroy();return;}}

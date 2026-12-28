@@ -23,8 +23,9 @@ async function json(req,maxBytes=2048){
 }
 // Never read forwarding headers here. Deployment-specific ingress may provide a
 // separately verified requestKey callback; the default uses the actual socket.
-function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=null,sourceSlug=null,chatProvider=null,hostedAdmissionRoutes=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
+function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=null,sourceSlug=null,chatProvider=null,hostedAdmissionRoutes=null,hostedSourceGuard=null,capabilities={retrievalAvailable:true,aiAnswerAvailable:false},requestKey=req=>req.socket?.remoteAddress||""}={}){
  const localOwner=adapter?.method===LOCAL_OWNER_METHOD;
+ if(hostedSourceGuard!==null&&(localOwner||typeof hostedSourceGuard!=="function"))throw Error("Explicit hosted source guard required");
  if(sourcePolicy&&(typeof sourceSlug!=="string"||canonicalSourcePath(sourceSlug+"/file")!==sourceSlug))throw Error("Explicit approved source scope required");
  if(hostedAdmissionRoutes!==null&&(localOwner||typeof hostedAdmissionRoutes.matches!=="function"||typeof hostedAdmissionRoutes.handle!=="function"||typeof hostedAdmissionRoutes.recover!=="function"))throw Error("Explicit hosted auth route adapter required");
  const localCookieName=localOwner?adapter.cookieName:null;
@@ -37,7 +38,8 @@ function createAuthHttp({adapter=null,history=null,profiles=null,sourcePolicy=nu
  async function authenticateRequest(req){
   if(!adapter)throw Error("Auth disabled");
   checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName,localOtp?otpName:null);
-  return adapter.authenticate({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
+  const identity=await adapter.authenticate({sessionId:jar.get(sessionName),csrf:req.headers["x-ai-brain-csrf"],requestOrigin:req.headers.origin});
+  if(hostedSourceGuard&&hostedSourceGuard(req,identity)!==true)throw Error("Source access unavailable");return identity;
  }
  async function resumeRequest(req){if(!adapter||req.headers["sec-fetch-site"]==="cross-site"||req.headers["sec-fetch-site"]==="same-site")throw Error("Session unavailable");checkLocalRequest(req);const jar=cookies(req.headers.cookie,localCookieName,localOtp?otpName:null);return adapter.resume({sessionId:jar.get(sessionName)});}
  async function handle(req,res){
